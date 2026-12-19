@@ -19,7 +19,7 @@ function localDate() { const d = new Date(); return `${d.getFullYear()}-${String
 function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
 function newIdempotencyToken() {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? newIdempotencyToken()
+    ? crypto["randomUUID"]()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
