@@ -8,8 +8,7 @@ if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed to start. On a new offli
 
 $port = 8080
 Get-Content ".env" | ForEach-Object {
-  if ($_ -match '^\s*APP_PORT\s*=\s*(\d+)\s*
-) { $port = [int]$matches[1] }
+  if ($_ -match '^APP_PORT=([0-9]+)$') { $port = [int]$matches[1] }
 }
 $healthUrl = "http://localhost:$port/api/health/"
 $deadline = (Get-Date).AddSeconds(90)
