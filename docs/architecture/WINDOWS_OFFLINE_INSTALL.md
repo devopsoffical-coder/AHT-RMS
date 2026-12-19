@@ -19,13 +19,13 @@
 7. Open `http://localhost:8080/api/health/` to verify the API and database health endpoint.
 8. Open `http://localhost:8080` from the server, then from another PC on the same LAN using the server IP.
 
-The first image build downloads base images and JavaScript/Python dependencies. Therefore, perform this initial build while internet access is available.
+The first image build downloads base images and JavaScript/Python dependencies. Therefore, perform this initial build while internet access is available. To move the finished images to a machine with no internet, run `./scripts/export-images-windows.ps1` on the connected build machine, copy the `offline-bundle` folder and project files to the offline server, then run `./scripts/import-images-windows.ps1` there. Create the server's private `.env` file and start the application.
 
 ## Running without internet
 
 After all images have been built and dependencies are present locally, normal start/stop and application use do not need internet access. Do not run `docker compose pull` while offline. Verify offline readiness by disconnecting the WAN connection and testing all workflows.
 
-For moving the installation to another computer with no internet, export the built Docker images on the connected build machine and import them on the target machine. A dedicated image export/import script and a fully tested restore package will be added before declaring the offline installer complete.
+For moving the installation to another computer with no internet, use the image export/import scripts. The exported bundle contains application images and the PostgreSQL image; it does not contain business data or private secrets. Copy backups separately when migrating an existing installation.
 
 ## Daily operation
 
