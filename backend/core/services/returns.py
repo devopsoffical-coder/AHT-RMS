@@ -87,9 +87,7 @@ def calculate_return(
 ) -> list[ReturnCalculation]:
     calculation_date = calculation_date or timezone.localdate()
     manual_inputs = manual_inputs or {}
-    header = ReturnHeader.objects.select_for_update().select_related(
-        "original_sales_invoice", "original_purchase_invoice"
-    ).get(pk=return_id)
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
 
     if header.status != "inspecting":
         raise ValidationError("يجب أن يكون المرتجع في حالة قيد الفحص قبل الحساب.")
