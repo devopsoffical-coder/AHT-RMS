@@ -215,3 +215,50 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.direction, -1)
         self.assertEqual(movement.quantity, Decimal("1.000"))
         self.assertEqual(movement.unit_cost, Decimal("20.0000"))
+
+
+
+class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
+    def setUp(self):
+        super().setUp()
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+
+        user = get_user_model().objects.create_user(
+            username=f"api-{self.token}", password="test-password"
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=user)
+
+    def test_authenticated_operator_can_create_and_read_a_return(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales",
+            "invoice_id": self.invoice.pk,
+            "return_no": f"API-SR-{self.token}",
+            "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [{
+                "source_line_id": self.invoice_line.pk,
+                "requested_quantity": "2.000",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        return_id = response.data["id"]
+        detail = self.client.get(f"/api/returns/{return_id}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["lines"][0]["requested_quantity"], "2.000")
+
+    def test_invalid_return_quantity_does_not_leave_a_header(self):
+        return_no = f"API-BAD-{self.token}"
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales",
+            "invoice_id": self.invoice.pk,
+            "return_no": return_no,
+            "request_date": "2026-02-10",
+            "lines": [{
+                "source_line_id": self.invoice_line.pk,
+                "requested_quantity": "99.000",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
