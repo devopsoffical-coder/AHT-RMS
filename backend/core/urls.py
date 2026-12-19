@@ -1,4 +1,17 @@
 from django.urls import path
 from .views import health
+from .api import (
+    CustomerCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
+    ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView,
+)
 
-urlpatterns = [path("health/", health, name="health")]
+urlpatterns = [
+    path("health/", health, name="health"),
+    path("dashboard/", DashboardAPIView.as_view(), name="dashboard"),
+    path("lookups/", LookupAPIView.as_view(), name="lookups"),
+    path("invoices/", InvoiceLookupAPIView.as_view(), name="invoice-lookup"),
+    path("returns/", ReturnListCreateAPIView.as_view(), name="return-list-create"),
+    path("returns/<int:return_id>/", ReturnDetailAPIView.as_view(), name="return-detail"),
+    path("returns/<int:return_id>/<str:action>/", ReturnActionAPIView.as_view(), name="return-action"),
+    path("customers/<int:customer_id>/credit/", CustomerCreditAPIView.as_view(), name="customer-credit"),
+]
