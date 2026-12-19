@@ -193,26 +193,31 @@ class ReturnListCreateAPIView(APIView):
                 header_values.update(customer_id=invoice.customer_id, original_sales_invoice=invoice)
             else:
                 header_values.update(supplier_id=invoice.supplier_id, original_purchase_invoice=invoice)
-            header = ReturnHeader.objects.create(**header_values)
+            prepared_lines = []
             seen = set()
+            source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
             for raw in raw_lines:
                 source_id = int(raw["source_line_id"])
                 if source_id in seen:
                     return _error("لا يمكن تكرار نفس سطر الفاتورة في طلب المرتجع.")
                 seen.add(source_id)
-                source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
                 source = get_object_or_404(source_model, pk=source_id, invoice=invoice)
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
                 available = _available_source_quantity(source.pk, kind)
                 if qty <= 0 or qty > available:
                     return _error(f"الكمية المطلوبة للصنف {source.item.name} أكبر من الكمية القابلة للارتجاع ({available}).")
+                prepared_lines.append((source, qty))
+            # Validate every line before creating the header, so a rejected request
+            # can never leave an empty or partially-created return document.
+            header = ReturnHeader.objects.create(**header_values)
+            for source, qty in prepared_lines:
                 ReturnLine.objects.create(
                     return_header=header, item_id=source.item_id,
                     original_invoice_line_id=source.pk, requested_quantity=qty,
                     original_unit_price=(source.unit_price if kind == "sales" else source.unit_cost),
                 )
             return Response(_return_data(header), status=201)
-        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
 
