@@ -456,10 +456,12 @@ def use_supplier_credit(
     supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
     existing = SupplierBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
     if existing:
+        if existing.supplier_id != supplier.pk or existing.transaction_type != "settlement_use":
+            raise ValidationError("مفتاح التنفيذ مستخدم في حركة أخرى أو لمورد آخر.")
         settlement = SupplierCreditSettlement.objects.filter(balance_transaction=existing).first()
         if settlement:
             return settlement
-        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+        raise ValidationError("حركة التسوية السابقة غير مكتملة.")
     if value > supplier_available_credit(supplier_id=supplier.pk):
         raise ValidationError("قيمة التسوية أكبر من رصيد المورد المتاح.")
     movement = SupplierBalanceTransaction.objects.create(
@@ -490,10 +492,12 @@ def refund_supplier_credit(
     supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
     existing = SupplierBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
     if existing:
+        if existing.supplier_id != supplier.pk or existing.transaction_type != "cash_refund":
+            raise ValidationError("مفتاح التنفيذ مستخدم في حركة أخرى أو لمورد آخر.")
         refund = SupplierRefund.objects.filter(balance_transaction=existing).first()
         if refund:
             return refund
-        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+        raise ValidationError("حركة الاسترداد السابقة غير مكتملة.")
     if value > supplier_available_credit(supplier_id=supplier.pk):
         raise ValidationError("قيمة الاسترداد أكبر من رصيد المورد المتاح.")
     movement = SupplierBalanceTransaction.objects.create(
