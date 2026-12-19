@@ -13,6 +13,7 @@ from .models import (
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
+    refund_supplier_credit, supplier_available_credit, use_supplier_credit,
 )
 
 
@@ -28,8 +29,9 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             "sales_invoice_lines", "purchase_invoices", "purchase_invoice_lines",
             "return_headers", "return_lines", "return_calculations",
             "customer_balance_transactions", "customer_credit_usages",
-            "customer_refunds", "stock_movements", "audit_logs",
-            "v_customer_credit_balances", "v_stock_balances",
+            "customer_refunds", "supplier_balance_transactions", "supplier_credit_settlements",
+            "supplier_refunds", "stock_movements", "audit_logs",
+            "v_customer_credit_balances", "v_supplier_credit_balances", "v_stock_balances",
         }
         self.assertTrue(expected.issubset(names), f"Missing schema objects: {sorted(expected - names)}")
 
@@ -227,6 +229,17 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.direction, -1)
         self.assertEqual(movement.quantity, Decimal("1.000"))
         self.assertEqual(movement.unit_cost, Decimal("20.0000"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        use_supplier_credit(
+            supplier_id=supplier.pk, amount=Decimal("5.00"),
+            document_reference=f"SUP-SET-{self.token}", idempotency_key=f"sup-use-{self.token}",
+        )
+        refund_supplier_credit(
+            supplier_id=supplier.pk, amount=Decimal("3.00"),
+            refund_no=f"SUP-RF-{self.token}", payment_method="bank",
+            idempotency_key=f"sup-refund-{self.token}",
+        )
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("18.00"))
 
 
 
