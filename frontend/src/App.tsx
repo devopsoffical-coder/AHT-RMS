@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
+type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
+type StockMovementRow = { id: number; created_at: string; movement_type: string; quantity: string; direction: number; unit_cost: string; reference_no: string | null; item_code: string; item_name: string; warehouse_name: string; signed_quantity: string; movement_value: string };
+type ReportSummary = { total_returns: number; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
+type ReportRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; party_name: string; branch_name: string; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
 type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
@@ -16,6 +20,7 @@ type ReturnDetail = { id: number; return_no: string; return_type: string; status
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
 const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP", maximumFractionDigits: 2 }).format(Number(v || 0));
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
+function monthStartDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-01`; }
 function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
 function newIdempotencyToken() {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -71,6 +76,13 @@ export default function App() {
   const [warehouseId, setWarehouseId] = useState("");
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
+  const [stockRows, setStockRows] = useState<StockRow[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovementRow[]>([]);
+  const [stockSearch, setStockSearch] = useState("");
+  const [reportFrom, setReportFrom] = useState(monthStartDate());
+  const [reportTo, setReportTo] = useState(localDate());
+  const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null);
+  const [reportRows, setReportRows] = useState<ReportRow[]>([]);
 
   const loadDashboard = useCallback(async () => {
     const data = await api<Summary>("/api/dashboard/");
@@ -85,7 +97,30 @@ export default function App() {
     try { const [, , wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
   }, [loadDashboard, loadReturns]);
+  const loadStock = useCallback(async () => {
+    const [balances, movements] = await Promise.all([
+      api<StockRow[]>("/api/stock/"),
+      api<StockMovementRow[]>("/api/stock/movements/"),
+    ]);
+    setStockRows(balances);
+    setStockMovements(movements);
+  }, []);
+
+  const loadReports = useCallback(async () => {
+    const query = new URLSearchParams({ date_from: reportFrom, date_to: reportTo });
+    const data = await api<{ summary: ReportSummary; rows: ReportRow[] }>(`/api/reports/returns/?${query.toString()}`);
+    setReportSummary(data.summary);
+    setReportRows(data.rows);
+  }, [reportFrom, reportTo]);
+
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (tab === "stock") {
+      void loadStock().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل بيانات المخزون."));
+    } else if (tab === "reports") {
+      void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل التقارير."));
+    }
+  }, [tab, loadStock, loadReports]);
 
   const openReturn = async (id: number) => {
     setError("");
@@ -242,6 +277,11 @@ export default function App() {
   };
 
   const totalDue = useMemo(() => selected?.lines.reduce((sum, line) => sum + Number(line.calculation?.customer_due || 0), 0) || 0, [selected]);
+  const filteredStockRows = useMemo(() => {
+    const term = stockSearch.trim().toLowerCase();
+    if (!term) return stockRows;
+    return stockRows.filter(row => [row.item_code, row.item_name, row.branch_name, row.warehouse_name].some(value => value.toLowerCase().includes(term)));
+  }, [stockRows, stockSearch]);
 
   return (
     <main className="shell">
@@ -254,14 +294,14 @@ export default function App() {
           <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
           <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>
           <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ الأصناف وسياسة الاستهلاك</button>
-          <button className="nav-disabled" disabled>▥ المخزون</button>
-          <button className="nav-disabled" disabled>▤ التقارير</button>
+          <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>
+          <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>
           <a href="/admin/">إدارة النظام والإعدادات ↗</a>
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button>{error.includes("تسجيل الدخول") && <a href="/admin/">تسجيل الدخول</a>}</div>}
         {selected ? (
           <section className="panel">
@@ -317,6 +357,38 @@ export default function App() {
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>من تاريخ</th><th>حتى تاريخ</th><th>الحالة</th><th>الشرائح</th></tr></thead><tbody>
               {policies.map(p => <tr key={p.id}><td>{p.item_code} · {p.item_name}</td><td>{p.effective_from}</td><td>{p.effective_to || "مفتوحة"}</td><td><span className="status">{p.is_active ? "نشطة" : "تاريخية"}</span></td><td>{p.tiers.length}/12</td></tr>)}
               {!policies.length && <tr><td colSpan={5} className="empty">لا توجد سياسات استهلاك مسجلة.</td></tr>}
+            </tbody></table></div>
+          </section>
+        ) : tab === "stock" ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">STOCK INQUIRY</span><h2>أرصدة المخزون حسب المخزن</h2><p>الأرصدة الفعلية المحسوبة من حركات المخزون المرحلة.</p></div><button className="secondary" disabled={busy} onClick={() => void loadStock().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث المخزون."))}>تحديث البيانات ↻</button></div>
+            <div className="form-grid"><label>بحث بالصنف أو الفرع أو المخزن<input value={stockSearch} onChange={e => setStockSearch(e.target.value)} placeholder="اكتب كود أو اسم الصنف"/></label></div>
+            <div className="table-wrap"><table><thead><tr><th>كود الصنف</th><th>الصنف</th><th>الفرع</th><th>المخزن</th><th>الرصيد المتاح</th></tr></thead><tbody>
+              {filteredStockRows.map(row => <tr key={`${row.warehouse_id}-${row.item_id}`}><td>{row.item_code}</td><td>{row.item_name}</td><td>{row.branch_name}</td><td>{row.warehouse_name}</td><td><b>{row.on_hand_quantity}</b></td></tr>)}
+              {!filteredStockRows.length && <tr><td colSpan={5} className="empty">لا توجد أرصدة مخزون مطابقة.</td></tr>}
+            </tbody></table></div>
+            <h3>آخر حركات المخزون</h3>
+            <div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>الصنف</th><th>المخزن</th><th>نوع الحركة</th><th>الكمية</th><th>تكلفة الوحدة</th><th>المرجع</th></tr></thead><tbody>
+              {stockMovements.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.item_name}<small>{row.item_code}</small></td><td>{row.warehouse_name}</td><td>{row.movement_type}</td><td>{row.signed_quantity}</td><td>{money(row.unit_cost)}</td><td>{row.reference_no || "—"}</td></tr>)}
+              {!stockMovements.length && <tr><td colSpan={7} className="empty">لا توجد حركات مخزون مسجلة.</td></tr>}
+            </tbody></table></div>
+          </section>
+        ) : tab === "reports" ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
+            <div className="form-grid"><label>من تاريخ<input type="date" value={reportFrom} onChange={e => setReportFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={reportTo} onChange={e => setReportTo(e.target.value)}/></label></div>
+            <button className="primary" disabled={busy || reportFrom > reportTo} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."))}>عرض التقرير</button>
+            {reportSummary && <div className="stats">
+              <article><span>عدد المرتجعات</span><strong>{reportSummary.total_returns}</strong><small>داخل الفترة المحددة</small></article>
+              <article><span>الكمية المقبولة</span><strong>{reportSummary.accepted_quantity}</strong><small>وحدات أصناف</small></article>
+              <article><span>الكمية المرفوضة</span><strong>{reportSummary.rejected_quantity}</strong><small>وحدات أصناف</small></article>
+              <article><span>مستحقات العملاء</span><strong>{money(reportSummary.customer_due)}</strong><small>مرتجعات المبيعات</small></article>
+              <article><span>استهلاك المرتجعات</span><strong>{money(reportSummary.consumption_total)}</strong><small>مرتجعات المبيعات</small></article>
+              <article><span>مستحقات الموردين</span><strong>{money(reportSummary.supplier_credit_total)}</strong><small>مرتجعات المشتريات</small></article>
+            </div>}
+            <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th>مقبول</th><th>مرفوض</th><th>مستحق العميل</th><th>مستحق المورد</th></tr></thead><tbody>
+              {reportRows.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.party_name}</td><td>{row.branch_name}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td>{row.accepted_quantity}</td><td>{row.rejected_quantity}</td><td>{money(row.customer_due)}</td><td>{money(row.supplier_credit_total)}</td></tr>)}
+              {!reportRows.length && <tr><td colSpan={10} className="empty">لا توجد مرتجعات في الفترة المحددة.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "credit" ? (
