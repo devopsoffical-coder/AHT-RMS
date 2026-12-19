@@ -43,7 +43,10 @@ def _audit(entity_type: str, entity_id: int, action: str, details: dict) -> None
 def _months_elapsed(start: date, end: date) -> int:
     if end < start:
         raise ValidationError("تاريخ الحساب لا يمكن أن يسبق تاريخ الفاتورة الأصلية.")
-    return (end.year - start.year) * 12 + end.month - start.month
+    months = (end.year - start.year) * 12 + end.month - start.month
+    if end.day < start.day:
+        months -= 1
+    return max(0, months)
 
 
 @transaction.atomic
