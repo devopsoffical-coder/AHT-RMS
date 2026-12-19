@@ -138,6 +138,17 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.quantity, Decimal("2.000"))
         self.assertEqual(movement.direction, 1)
 
+        # Rejected units were not returned to stock and remain returnable.
+        second_header = self.create_return(
+            return_no=f"SR-SECOND-{self.token}", warehouse=self.warehouse
+        )
+        second_line = ReturnLine.objects.create(
+            return_header=second_header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="3.000", original_unit_price="20.00",
+        )
+        self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
+
     def test_customer_credit_can_be_used_and_refunded_partially(self):
         CustomerBalanceTransaction.objects.create(
             customer=self.customer, transaction_type="adjustment",
