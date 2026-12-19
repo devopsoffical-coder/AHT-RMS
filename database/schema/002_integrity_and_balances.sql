@@ -38,6 +38,11 @@ CREATE INDEX IF NOT EXISTS ix_return_headers_purchase_invoice
 CREATE INDEX IF NOT EXISTS ix_return_lines_return_item
   ON return_lines(return_id, item_id);
 
+-- One source invoice line may appear only once within a single return.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_return_line_source_per_return
+  ON return_lines(return_id, original_invoice_line_id)
+  WHERE original_invoice_line_id IS NOT NULL;
+
 -- A warehouse used by a return must belong to the selected branch.
 CREATE OR REPLACE FUNCTION aht_rms_validate_return_header()
 RETURNS TRIGGER
@@ -46,6 +51,11 @@ AS $$
 DECLARE
   v_warehouse_branch BIGINT;
 BEGIN
+  IF TG_OP = 'INSERT' AND NEW.status <> 'received' THEN
+    RAISE EXCEPTION 'A new return must start in received status'
+      USING ERRCODE = '23514';
+  END IF;
+
   IF NEW.warehouse_id IS NOT NULL THEN
     SELECT branch_id INTO v_warehouse_branch
     FROM warehouses WHERE id = NEW.warehouse_id;
@@ -115,6 +125,14 @@ BEGIN
 
   IF v_return_type IS NULL THEN
     RAISE EXCEPTION 'Return header does not exist' USING ERRCODE = '23503';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM return_headers
+    WHERE id = NEW.return_id AND status IN ('approved', 'posted', 'cancelled')
+  ) THEN
+    RAISE EXCEPTION 'Lines of an approved, posted, or cancelled return are immutable'
+      USING ERRCODE = '23514';
   END IF;
 
   IF NEW.original_invoice_line_id IS NULL THEN
