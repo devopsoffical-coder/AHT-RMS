@@ -12,7 +12,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,\n    ItemConsumptionTier, PurchaseInvoice,
+    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
+    ItemConsumptionTier, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine,
     SalesInvoice, SalesInvoiceLine, Supplier, Warehouse,
 )
