@@ -1,5 +1,9 @@
 name: AHT RMS backend tests
 
+concurrency:
+  group: aht-rms-backend-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
