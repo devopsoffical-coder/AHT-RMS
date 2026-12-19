@@ -7,8 +7,8 @@ from django.test import TransactionTestCase
 
 from .models import (
     Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
-    ItemConsumptionTier, ReturnHeader, ReturnLine, SalesInvoice, SalesInvoiceLine,
-    StockMovement, Unit, Warehouse,
+    ItemConsumptionTier, PurchaseInvoice, PurchaseInvoiceLine, ReturnHeader,
+    ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, Unit, Warehouse,
 )
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
@@ -154,3 +154,64 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             idempotency_key=f"refund-{self.token}",
         )
         self.assertEqual(customer_available_credit(customer_id=self.customer.pk), Decimal("50.00"))
+
+    def test_manual_consumption_after_twelve_months_requires_reason(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        result = calculate_return(
+            return_id=header.pk, calculation_date=date(2027, 2, 10),
+            manual_inputs={line.pk: {"amount": "5.00", "reason": "فحص يدوي"}},
+        )[0]
+        self.assertEqual(result.elapsed_months, 13)
+        self.assertEqual(result.consumption_type, "manual")
+        self.assertEqual(result.consumption_amount, Decimal("5.00"))
+        self.assertEqual(result.customer_due, Decimal("15.00"))
+
+    def test_purchase_return_reduces_stock_and_preserves_original_cost(self):
+        supplier = Supplier.objects.create(code=f"S-{self.token}", name="Test Supplier")
+        purchase = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-{self.token}", supplier=supplier, branch=self.branch,
+            warehouse=self.warehouse, invoice_date=date(2026, 1, 10),
+            status="posted", total_amount="100.00",
+        )
+        source_line = PurchaseInvoiceLine.objects.create(
+            invoice=purchase, item=self.item, quantity="5.000", unit_cost="20.00",
+        )
+        StockMovement.objects.create(
+            warehouse=self.warehouse, item=self.item, movement_type="purchase_receipt",
+            quantity="5.000", direction=1, unit_cost="20.0000",
+            reference_no=f"RCV-{self.token}",
+        )
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-{self.token}", return_type="purchase", supplier=supplier,
+            original_purchase_invoice=purchase, branch=self.branch,
+            warehouse=self.warehouse, request_date=date(2026, 2, 10),
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=source_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="1.000",
+            rejection_reason="تالف",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"purchase-post-{self.token}")
+        movement = StockMovement.objects.get(return_header=header)
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("20.0000"))
