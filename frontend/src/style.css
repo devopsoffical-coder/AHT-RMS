@@ -4,3 +4,5 @@ nav button{border:1px solid transparent;background:transparent;color:#9ba9bd;tex
 @media(max-width:700px){.panel{padding:16px}.panel-head{flex-direction:column}.detail-grid{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.alert{align-items:flex-start;flex-wrap:wrap}}
 
 .credit-balance{display:flex;justify-content:space-between;align-items:center;padding:18px 20px;border:1px solid #2c6870;background:#102e38;border-radius:12px;margin:12px 0 18px}.credit-balance small{color:#9bc5c8;font-size:12px}.credit-balance strong{font-size:24px;color:#c8fff2}.notice{padding:12px 14px;margin:12px 0;background:#123a31;border:1px solid #23745e;color:#b8f7db;border-radius:9px;font-size:12px}
+
+td select{width:100%;min-width:120px;background:#0a1424;border:1px solid #34455e;color:#edf5ff;border-radius:7px;padding:8px;font:inherit}.policy-note{color:#8fa3ba;font-size:11px;line-height:1.8;margin:14px 0}
