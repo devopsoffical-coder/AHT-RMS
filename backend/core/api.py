@@ -49,6 +49,7 @@ def _return_data(header):
             "accepted_quantity": str(line.accepted_quantity),
             "rejected_quantity": str(line.rejected_quantity),
             "original_unit_price": str(line.original_unit_price),
+            "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
@@ -111,6 +112,7 @@ class InvoiceLookupAPIView(APIView):
                     "source_line_id": line.id, "item_id": line.item_id,
                     "item_code": line.item.code, "item_name": line.item.name,
                     "quantity": str(line.quantity), "unit_price": str(line.unit_price),
+                    "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
                     "available_quantity": str(_available_source_quantity(line.id, "sales")),
                 } for line in inv.lines.select_related("item").all()],
             } for inv in invoices.select_related("customer").order_by("-invoice_date")[:50]])
@@ -314,6 +316,7 @@ class ReturnListCreateAPIView(APIView):
                     return_header=header, item_id=source.item_id,
                     original_invoice_line_id=source.pk, requested_quantity=qty,
                     original_unit_price=(source.unit_price if kind == "sales" else source.unit_cost),
+                    original_unit_cost=(source.original_unit_cost if kind == "sales" else None),
                 )
             AuditLog.objects.create(
                 entity_type="return",
