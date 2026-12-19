@@ -6,6 +6,7 @@ from typing import Mapping
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from ..models import (
@@ -118,27 +119,18 @@ def calculate_return(
         elapsed = _months_elapsed(invoice.invoice_date, calculation_date)
 
         if line.accepted_quantity > 0 and header.return_type == "sales":
+            # Select the policy effective on the original invoice date, including
+            # inactive historical versions. Calculated return rows preserve their
+            # own rate/amount snapshots and are not changed by later policy edits.
             rule = (
                 ItemConsumptionRule.objects.filter(
                     item_id=line.item_id,
-                    is_active=True,
                     effective_from__lte=invoice.invoice_date,
                 )
-                .filter(effective_to__isnull=True)
+                .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice.invoice_date))
                 .order_by("-effective_from")
                 .first()
             )
-            if rule is None:
-                rule = (
-                    ItemConsumptionRule.objects.filter(
-                        item_id=line.item_id,
-                        is_active=True,
-                        effective_from__lte=invoice.invoice_date,
-                    )
-                    .filter(effective_to__gte=invoice.invoice_date)
-                    .order_by("-effective_from")
-                    .first()
-                )
 
             if rule:
                 rule_id = rule.pk
