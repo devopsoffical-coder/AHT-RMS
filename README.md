@@ -16,7 +16,7 @@
 - نماذج Django غير المدارة، مع SQL كمصدر إنشاء الجداول.
 - خدمات دورة المرتجع: الفحص، الحساب، الاعتماد، الترحيل، رصيد العميل، الاستخدام والاسترداد الجزئي.
 - واجهات REST محمية بمصادقة Django Session للمستخدم المسجل.
-- لوحة React عربية RTL متصلة بالـAPI، تعرض مؤشرات فعلية، وسجل المرتجعات، وإنشاء طلب مرتجع من فاتورة مرحلة، وفحص المقبول/المرفوض، والحساب والاعتماد والترحيل.
+- لوحة React عربية RTL متصلة بالـAPI، تعرض مؤشرات فعلية، وسجل المرتجعات، وإنشاء طلب مرتجع من فاتورة مرحلة، وفحص المقبول/المرفوض، والحساب والاعتماد والترحيل.\n- شاشة لإدارة سياسات الاستهلاك ذات 12 شريحة، مع إصدارات مؤرخة تحفظ السياسات السابقة وتستخدم السياسة السارية بتاريخ الفاتورة الأصلية.
 - API للبيانات المرجعية، والبحث في الفواتير، ورصيد العميل، مع منع تجاوز الكميات المرتجعة.
 - GitHub Actions يشغّل اختبارات PostgreSQL واختبارات API، ثم يبني واجهة React/TypeScript.
 
@@ -41,7 +41,7 @@
 جميع المسارات التالية تتطلب جلسة دخول Django:
 - `GET /api/dashboard/`
 - `GET /api/lookups/?kind=branches|warehouses|customers|suppliers|items`
-- `GET /api/invoices/?type=sales|purchase&number=...`
+- `GET /api/invoices/?type=sales|purchase&number=...`\n- `GET, POST /api/consumption-policies/`
 - `GET, POST /api/returns/`
 - `GET /api/returns/{id}/`
 - `POST /api/returns/{id}/inspect|calculate|approve|post/`
