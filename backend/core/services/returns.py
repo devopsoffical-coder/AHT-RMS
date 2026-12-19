@@ -21,6 +21,10 @@ from ..models import (
     ReturnHeader,
     ReturnLine,
     StockMovement,
+    Supplier,
+    SupplierBalanceTransaction,
+    SupplierCreditSettlement,
+    SupplierRefund,
     Warehouse,
 )
 
@@ -290,6 +294,20 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     else:
         movement_type = "purchase_return"
         direction = -1
+        supplier_credit = money(sum(
+            (line.accepted_quantity * line.original_unit_price for line in lines), ZERO
+        ))
+        if supplier_credit > 0:
+            SupplierBalanceTransaction.objects.create(
+                supplier=header.supplier,
+                return_header=header,
+                transaction_type="purchase_return_credit",
+                amount=supplier_credit,
+                direction=1,
+                reference_no=header.return_no,
+                notes="رصيد مستحق من المورد بسبب مرتجع مشتريات",
+                idempotency_key=f"return:{header.pk}:supplier-credit",
+            )
 
     for line in lines:
         if line.accepted_quantity <= 0:
@@ -407,6 +425,85 @@ def refund_customer_credit(
     _audit("customer", customer.pk, "credit_refunded", {
         "amount": str(value), "refund_no": refund_no,
         "payment_method": payment_method,
+        "balance_transaction_id": movement.pk,
+    })
+    return refund
+
+
+
+def supplier_available_credit(*, supplier_id: int) -> Decimal:
+    Supplier.objects.get(pk=supplier_id)
+    signed_total = ZERO
+    rows = SupplierBalanceTransaction.objects.filter(
+        supplier_id=supplier_id
+    ).values_list("amount", "direction")
+    for amount, direction in rows:
+        signed_total += amount * direction
+    return money(signed_total)
+
+
+@transaction.atomic
+def use_supplier_credit(
+    *, supplier_id: int, amount: Decimal, document_reference: str, idempotency_key: str,
+) -> SupplierCreditSettlement:
+    value = money(Decimal(amount))
+    if value <= 0:
+        raise ValidationError("قيمة التسوية يجب أن تكون أكبر من صفر.")
+    if not document_reference.strip() or not idempotency_key:
+        raise ValidationError("مرجع التسوية ومفتاح منع التكرار مطلوبان.")
+    supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
+    existing = SupplierBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
+    if existing:
+        settlement = SupplierCreditSettlement.objects.filter(balance_transaction=existing).first()
+        if settlement:
+            return settlement
+        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+    if value > supplier_available_credit(supplier_id=supplier.pk):
+        raise ValidationError("قيمة التسوية أكبر من رصيد المورد المتاح.")
+    movement = SupplierBalanceTransaction.objects.create(
+        supplier=supplier, transaction_type="settlement_use", amount=value,
+        direction=-1, reference_no=document_reference, idempotency_key=idempotency_key,
+    )
+    settlement = SupplierCreditSettlement.objects.create(
+        supplier=supplier, balance_transaction=movement,
+        document_reference=document_reference, amount=value,
+    )
+    _audit("supplier", supplier.pk, "credit_settled", {
+        "amount": str(value), "document_reference": document_reference,
+        "balance_transaction_id": movement.pk,
+    })
+    return settlement
+
+
+@transaction.atomic
+def refund_supplier_credit(
+    *, supplier_id: int, amount: Decimal, refund_no: str,
+    payment_method: str, idempotency_key: str,
+) -> SupplierRefund:
+    value = money(Decimal(amount))
+    if value <= 0:
+        raise ValidationError("قيمة الاسترداد يجب أن تكون أكبر من صفر.")
+    if not refund_no.strip() or not payment_method.strip() or not idempotency_key:
+        raise ValidationError("رقم الاسترداد وطريقة الدفع ومفتاح منع التكرار مطلوبة.")
+    supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
+    existing = SupplierBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
+    if existing:
+        refund = SupplierRefund.objects.filter(balance_transaction=existing).first()
+        if refund:
+            return refund
+        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+    if value > supplier_available_credit(supplier_id=supplier.pk):
+        raise ValidationError("قيمة الاسترداد أكبر من رصيد المورد المتاح.")
+    movement = SupplierBalanceTransaction.objects.create(
+        supplier=supplier, transaction_type="cash_refund", amount=value,
+        direction=-1, reference_no=refund_no, idempotency_key=idempotency_key,
+    )
+    refund = SupplierRefund.objects.create(
+        supplier=supplier, balance_transaction=movement, refund_no=refund_no,
+        amount=value, payment_method=payment_method, paid_at=timezone.now(),
+    )
+    _audit("supplier", supplier.pk, "credit_refunded", {
+        "amount": str(value), "refund_no": refund_no, "payment_method": payment_method,
         "balance_transaction_id": movement.pk,
     })
     return refund
