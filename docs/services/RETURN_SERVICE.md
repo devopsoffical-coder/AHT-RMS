@@ -40,12 +40,12 @@ If no active policy effective on the original invoice date exists, the service c
 
 - Purchase returns currently post the inventory decrease only. A supplier-credit ledger and supplier-credit settlement flow are not yet present in the database schema.
 - The sales invoice line schema does not retain original inventory cost, so a sales-return stock movement currently records zero unit cost. This does not provide inventory valuation accounting.
-- Service functions are not yet exposed through REST API endpoints or connected to the React screens.
+- REST API endpoints and the first React return-workflow screens are now connected. Manual end-to-end acceptance on a Windows server is still pending.
 - No supplier settlement, payment gateway, or general ledger posting is implemented.
 
 These limitations must be addressed before describing AHT RMS as production-ready.
 
-## PostgreSQL tests
+## Current implementation status\n\n- The backend API supports authenticated dashboard metrics, lookups, posted-invoice search, return intake, return detail, line inspection, calculation, approval, posting, and customer credit use/refund.\n- The React dashboard is connected to live API data and supports return intake, inspection, manual consumption input, calculation, approval, and posting.\n- The API uses Django session authentication. Create the local operator with `scripts/create-admin-windows.ps1`, sign in at `/admin/`, then use the dashboard.\n- The current UI does not yet include a full customer-credit settlement screen, supplier-credit ledger, consumption-policy editor, or reports.\n\n## PostgreSQL tests
 
 Run from the `backend` directory:
 
