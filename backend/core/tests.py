@@ -423,11 +423,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"report-post-{self.token}")
 
-        stock = self.client.get("/api/stock/")
+        stock = self.client.get(f"/api/stock/?branch_id={self.branch.pk}")
         self.assertEqual(stock.status_code, 200, stock.data)
         self.assertEqual(stock.data[0]["on_hand_quantity"], "6.000")
 
-        movements = self.client.get("/api/stock/movements/")
+        movements = self.client.get(f"/api/stock/movements/?warehouse_id={self.warehouse.pk}")
         self.assertEqual(movements.status_code, 200, movements.data)
         self.assertGreaterEqual(len(movements.data), 2)
 
