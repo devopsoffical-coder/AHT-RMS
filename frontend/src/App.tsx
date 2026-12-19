@@ -180,7 +180,8 @@ export default function App() {
   const submitCredit = async (operation: "use" | "refund") => {
     if (!creditCustomerId || !creditAmount.trim()) { setError("اختر العميل وأدخل المبلغ."); return; }
     setBusy(true); setError(""); setNotice("");
-    const key = customerActionKey || `credit-${operation}-${creditCustomerId}-${crypto.randomUUID()}`;
+    const keyScope = `customer:${operation}:${creditCustomerId}`;
+    const key = customerActionKey?.startsWith(`${keyScope}:`) ? customerActionKey : `${keyScope}:${crypto.randomUUID()}`;
     setCustomerActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
@@ -210,7 +211,8 @@ export default function App() {
     if (operation === "use" && !creditReference.trim()) { setError("أدخل مرجع تسوية المورد."); return; }
     if (operation === "refund" && !refundNo.trim()) { setError("أدخل رقم إيصال الاسترداد."); return; }
     setBusy(true); setError(""); setNotice("");
-    const key = supplierActionKey || `supplier-credit-${operation}-${creditSupplierId}-${crypto.randomUUID()}`;
+    const keyScope = `supplier:${operation}:${creditSupplierId}`;
+    const key = supplierActionKey?.startsWith(`${keyScope}:`) ? supplierActionKey : `${keyScope}:${crypto.randomUUID()}`;
     setSupplierActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
@@ -317,9 +319,9 @@ export default function App() {
             <div className="panel-head"><div><span className="eyebrow">CUSTOMER CREDIT</span><h2>أرصدة العملاء وتسوية المستحقات</h2><p>استخدم الرصيد جزئيًا في مستند جديد أو سجّل استردادًا نقديًا جزئيًا.</p></div></div>
             <div className="form-grid">
               <label>العميل<select value={creditCustomerId} onChange={e => void loadCustomerCredit(e.target.value)}><option value="">اختر العميل</option>{customers.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>
-              <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
-              <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => setCreditReference(e.target.value)} placeholder="رقم الفاتورة أو المستند"/></label>
-              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => setRefundNo(e.target.value)} placeholder="رقم الإيصال"/></label>
+              <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="0.00"/></label>
+              <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الفاتورة أو المستند"/></label>
+              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الإيصال"/></label>
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
