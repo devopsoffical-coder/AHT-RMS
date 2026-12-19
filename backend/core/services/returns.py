@@ -359,12 +359,17 @@ def use_customer_credit(
         reference_no=document_reference,
         idempotency_key=idempotency_key,
     )
-    return CustomerCreditUsage.objects.create(
+    usage = CustomerCreditUsage.objects.create(
         customer=customer,
         balance_transaction=movement,
         document_reference=document_reference,
         amount=value,
     )
+    _audit("customer", customer.pk, "credit_used", {
+        "amount": str(value), "document_reference": document_reference,
+        "balance_transaction_id": movement.pk,
+    })
+    return usage
 
 
 @transaction.atomic
@@ -395,7 +400,7 @@ def refund_customer_credit(
         reference_no=refund_no,
         idempotency_key=idempotency_key,
     )
-    return CustomerRefund.objects.create(
+    refund = CustomerRefund.objects.create(
         customer=customer,
         balance_transaction=movement,
         refund_no=refund_no,
@@ -403,3 +408,9 @@ def refund_customer_credit(
         payment_method=payment_method,
         paid_at=timezone.now(),
     )
+    _audit("customer", customer.pk, "credit_refunded", {
+        "amount": str(value), "refund_no": refund_no,
+        "payment_method": payment_method,
+        "balance_transaction_id": movement.pk,
+    })
+    return refund
