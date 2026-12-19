@@ -131,14 +131,19 @@ class InvoiceLookupAPIView(APIView):
 
 
 def _available_source_quantity(source_line_id, return_type):
-    source = ReturnLine.objects.filter(
+    base = ReturnLine.objects.filter(
         original_invoice_line_id=source_line_id,
         return_header__return_type=return_type,
-        return_header__status__in=["received", "inspecting", "calculated", "approved", "posted"],
+    )
+    pending = base.filter(
+        return_header__status__in=["received", "inspecting", "calculated", "approved"],
     ).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+    posted_accepted = base.filter(
+        return_header__status="posted",
+    ).aggregate(total=Sum("accepted_quantity"))["total"] or Decimal("0")
     model = SalesInvoiceLine if return_type == "sales" else PurchaseInvoiceLine
     quantity = model.objects.values_list("quantity", flat=True).get(pk=source_line_id)
-    return quantity - source
+    return quantity - pending - posted_accepted
 
 
 class ReturnListCreateAPIView(APIView):
