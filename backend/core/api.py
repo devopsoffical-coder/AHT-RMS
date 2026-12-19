@@ -415,6 +415,7 @@ class SupplierCreditAPIView(APIView):
         })
 
     def post(self, request, supplier_id):
+        get_object_or_404(Supplier, pk=supplier_id)
         try:
             operation = request.data.get("operation")
             if operation == "use":
