@@ -98,6 +98,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                     original_invoice_line_id=self.invoice_line.pk,
                     requested_quantity="1.000",
                     original_unit_price="19.99",
+            original_unit_cost="7.5000",
                 )
 
  
@@ -114,6 +115,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             return_header=header, item=self.item,
             original_invoice_line_id=self.invoice_line.pk,
             requested_quantity="3.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
         )
         inspect_return_line(
             return_id=header.pk, line_id=line.pk,
@@ -150,6 +152,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             return_header=second_header, item=self.item,
             original_invoice_line_id=self.invoice_line.pk,
             requested_quantity="3.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
         )
         second_line.refresh_from_db()
         self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
@@ -202,6 +205,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             return_header=header, item=self.item,
             original_invoice_line_id=self.invoice_line.pk,
             requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
         )
         inspect_return_line(
             return_id=header.pk, line_id=line.pk,
@@ -296,6 +300,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         detail = self.client.get(f"/api/returns/{return_id}/")
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.data["lines"][0]["requested_quantity"], "2.000")
+        self.assertEqual(detail.data["lines"][0]["original_unit_cost"], "7.5000")
 
     def test_invalid_return_quantity_does_not_leave_a_header(self):
         return_no = f"API-BAD-{self.token}"
@@ -383,6 +388,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             return_header=header, item=self.item,
             original_invoice_line_id=self.invoice_line.pk,
             requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
         )
         inspect_return_line(
             return_id=header.pk, line_id=line.pk,
