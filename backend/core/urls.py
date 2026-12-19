@@ -1,7 +1,7 @@
 from django.urls import path
 from .views import health
 from .api import (
-    ConsumptionPolicyAPIView, CustomerCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
+    ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView,
 )
 
@@ -15,4 +15,5 @@ urlpatterns = [
     path("returns/<int:return_id>/", ReturnDetailAPIView.as_view(), name="return-detail"),
     path("returns/<int:return_id>/<str:action>/", ReturnActionAPIView.as_view(), name="return-action"),
     path("customers/<int:customer_id>/credit/", CustomerCreditAPIView.as_view(), name="customer-credit"),
+    path("suppliers/<int:supplier_id>/credit/", SupplierCreditAPIView.as_view(), name="supplier-credit"),
 ]
