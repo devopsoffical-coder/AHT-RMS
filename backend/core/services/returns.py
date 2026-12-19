@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
 
-from .models import (
+from ..models import (
     AuditLog,
     Customer,
     CustomerBalanceTransaction,
