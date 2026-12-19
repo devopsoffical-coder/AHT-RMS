@@ -45,7 +45,7 @@ If no active policy effective on the original invoice date exists, the service c
 
 These limitations must be addressed before describing AHT RMS as production-ready.
 
-## Current implementation status\n\n- The backend API supports authenticated dashboard metrics, lookups, posted-invoice search, return intake, return detail, line inspection, calculation, approval, posting, and customer credit use/refund.\n- The React dashboard is connected to live API data and supports return intake, inspection, manual consumption input, calculation, approval, and posting.\n- The API uses Django session authentication. Create the local operator with `scripts/create-admin-windows.ps1`, sign in at `/admin/`, then use the dashboard.\n- The current UI does not yet include a full customer-credit settlement screen, supplier-credit ledger, consumption-policy editor, or reports.\n\n## PostgreSQL tests
+## Current implementation status\n\n- The backend API supports authenticated dashboard metrics, lookups, posted-invoice search, return intake, return detail, line inspection, calculation, approval, posting, and customer credit use/refund.\n- The React dashboard is connected to live API data and supports return intake, inspection, manual consumption input, calculation, approval, and posting.\n- The API uses Django session authentication. Create the local operator with `scripts/create-admin-windows.ps1`, sign in at `/admin/`, then use the dashboard.\n- The current UI includes customer credit balance lookup and partial use/refund actions. A supplier-credit ledger, consumption-policy editor, and reports remain outstanding.\n\n## PostgreSQL tests
 
 Run from the `backend` directory:
 
