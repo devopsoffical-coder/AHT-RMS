@@ -271,6 +271,16 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
                     )
 
     if header.return_type == "sales":
+        missing_cost_items = [
+            line.item.name for line in lines
+            if line.accepted_quantity > 0 and line.original_unit_cost is None
+        ]
+        if missing_cost_items:
+            names = "، ".join(missing_cost_items)
+            raise ValidationError(
+                f"لا يمكن ترحيل مرتجع المبيعات قبل تسجيل تكلفة المخزون التاريخية للأصناف: {names}. "
+                "راجع تكلفة سطر الفاتورة الأصلية ثم أنشئ طلب المرتجع من جديد."
+            )
         calculations = {
             c.return_line_id: c
             for c in ReturnCalculation.objects.filter(return_line__return_header=header)
@@ -321,7 +331,7 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             movement_type=movement_type,
             quantity=line.accepted_quantity,
             direction=direction,
-            unit_cost=(line.original_unit_price if header.return_type == "purchase" else ZERO),
+            unit_cost=(line.original_unit_price if header.return_type == "purchase" else line.original_unit_cost),
             reference_no=header.return_no,
             idempotency_key=f"return:{header.pk}:line:{line.pk}:stock",
         )
