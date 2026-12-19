@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string };
+type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
@@ -352,6 +352,7 @@ export default function App() {
               <article><span>طلبات تحت الفحص</span><strong>{summary?.inspecting_returns ?? "—"}</strong><small>قيد استكمال الفحص</small></article>
               <article><span>مستحقات قيد الاعتماد</span><strong>{summary ? money(summary.pending_customer_due) : "—"}</strong><small>من المرتجعات المحسوبة والمعتمدة</small></article>
               <article><span>إجمالي أرصدة العملاء</span><strong>{summary ? money(summary.customer_credit_total) : "—"}</strong><small>الرصيد الحالي من دفتر الحركات</small></article>
+              <article><span>إجمالي أرصدة الموردين</span><strong>{summary ? money(summary.supplier_credit_total) : "—"}</strong><small>مستحقات الشركة من مرتجعات المشتريات</small></article>
             </div>
             <div className="section-title"><h3>الإجراءات السريعة</h3></div><div className="quick-actions"><button onClick={() => { setTab("returns"); setNewOpen(true); }}>＋ استلام طلب مرتجع</button><button onClick={() => setTab("returns")}>⌕ متابعة طلبات المرتجعات</button></div>
           </>
