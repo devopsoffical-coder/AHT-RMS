@@ -1,0 +1,315 @@
+from django.db import models
+from django.db.models import Q
+
+
+class TimeStampedModel(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        abstract = True
+
+
+class Branch(TimeStampedModel):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "branches"
+        ordering = ["code"]
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class Warehouse(models.Model):
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id", related_name="warehouses")
+    code = models.CharField(max_length=30)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "warehouses"
+        constraints = [models.UniqueConstraint(fields=["branch", "code"], name="uq_warehouse_branch_code")]
+
+    def __str__(self):
+        return f"{self.branch.code}/{self.code}"
+
+
+class Customer(TimeStampedModel):
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=200)
+    phone = models.CharField(max_length=40, blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    opening_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "customers"
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class Supplier(TimeStampedModel):
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=200)
+    phone = models.CharField(max_length=40, blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "suppliers"
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class ItemCategory(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+
+    class Meta:
+        db_table = "item_categories"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Unit(models.Model):
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        db_table = "units"
+
+    def __str__(self):
+        return self.name
+
+
+class Item(TimeStampedModel):
+    code = models.CharField(max_length=50, unique=True)
+    barcode = models.CharField(max_length=80, blank=True, null=True)
+    name = models.CharField(max_length=200)
+    category = models.ForeignKey(ItemCategory, on_delete=models.PROTECT, db_column="category_id", blank=True, null=True)
+    unit = models.ForeignKey(Unit, on_delete=models.PROTECT, db_column="unit_id")
+    is_active = models.BooleanField(default=True)
+    track_lot = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "items"
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class ItemConsumptionRule(TimeStampedModel):
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id", related_name="consumption_rules")
+    effective_from = models.DateField()
+    effective_to = models.DateField(blank=True, null=True)
+    after_month_12_mode = models.CharField(max_length=12, default="manual")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "item_consumption_rules"
+        constraints = [
+            models.CheckConstraint(condition=Q(after_month_12_mode="manual"), name="ck_consumption_after_12_manual"),
+            models.CheckConstraint(condition=Q(effective_to__isnull=True) | Q(effective_to__gte=models.F("effective_from")), name="ck_consumption_effective_dates"),
+            models.UniqueConstraint(fields=["item"], condition=Q(is_active=True), name="uq_item_active_consumption_rule"),
+        ]
+
+
+class ItemConsumptionTier(models.Model):
+    rule = models.ForeignKey(ItemConsumptionRule, on_delete=models.CASCADE, db_column="rule_id", related_name="tiers")
+    month_number = models.PositiveSmallIntegerField()
+    value_type = models.CharField(max_length=10)
+    value = models.DecimalField(max_digits=14, decimal_places=4)
+
+    class Meta:
+        db_table = "item_consumption_tiers"
+        constraints = [
+            models.UniqueConstraint(fields=["rule", "month_number"], name="uq_rule_month_tier"),
+            models.CheckConstraint(condition=Q(month_number__gte=1, month_number__lte=12), name="ck_tier_month_1_12"),
+            models.CheckConstraint(condition=Q(value_type__in=["percent", "fixed"]), name="ck_tier_value_type"),
+            models.CheckConstraint(condition=Q(value__gte=0), name="ck_tier_value_nonnegative"),
+            models.CheckConstraint(condition=Q(value_type="fixed") | Q(value__lte=100), name="ck_tier_percent_max_100"),
+        ]
+
+
+class SalesInvoice(TimeStampedModel):
+    STATUS_CHOICES = [("draft", "مسودة"), ("posted", "مرحّلة"), ("cancelled", "ملغاة")]
+    invoice_no = models.CharField(max_length=50, unique=True)
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id")
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id")
+    invoice_date = models.DateField()
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
+    currency_code = models.CharField(max_length=3, default="EGP")
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "sales_invoices"
+
+
+class SalesInvoiceLine(models.Model):
+    invoice = models.ForeignKey(SalesInvoice, on_delete=models.PROTECT, db_column="invoice_id", related_name="lines")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        db_table = "sales_invoice_lines"
+
+
+class PurchaseInvoice(TimeStampedModel):
+    STATUS_CHOICES = [("draft", "مسودة"), ("posted", "مرحّلة"), ("cancelled", "ملغاة")]
+    invoice_no = models.CharField(max_length=50, unique=True)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id")
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, db_column="warehouse_id", blank=True, null=True)
+    invoice_date = models.DateField()
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "purchase_invoices"
+
+
+class PurchaseInvoiceLine(models.Model):
+    invoice = models.ForeignKey(PurchaseInvoice, on_delete=models.PROTECT, db_column="invoice_id", related_name="lines")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    unit_cost = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        db_table = "purchase_invoice_lines"
+
+
+class ReturnHeader(TimeStampedModel):
+    TYPE_CHOICES = [("sales", "مرتجع مبيعات"), ("purchase", "مرتجع مشتريات")]
+    STATUS_CHOICES = [
+        ("received", "مستلم"), ("inspecting", "قيد الفحص"), ("calculated", "تم الحساب"),
+        ("approved", "معتمد"), ("posted", "مرحّل"), ("rejected", "مرفوض"), ("cancelled", "ملغي"),
+    ]
+    return_no = models.CharField(max_length=50, unique=True)
+    return_type = models.CharField(max_length=10, choices=TYPE_CHOICES)
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id", blank=True, null=True)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id", blank=True, null=True)
+    original_sales_invoice = models.ForeignKey(SalesInvoice, on_delete=models.PROTECT, db_column="original_sales_invoice_id", blank=True, null=True)
+    original_purchase_invoice = models.ForeignKey(PurchaseInvoice, on_delete=models.PROTECT, db_column="original_purchase_invoice_id", blank=True, null=True)
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, db_column="warehouse_id", blank=True, null=True)
+    request_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="received")
+    notes = models.TextField(blank=True, null=True)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    posted_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        db_table = "return_headers"
+
+
+class ReturnLine(models.Model):
+    return_header = models.ForeignKey(ReturnHeader, on_delete=models.PROTECT, db_column="return_id", related_name="lines")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id")
+    original_invoice_line_id = models.BigIntegerField(blank=True, null=True)
+    requested_quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    accepted_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    rejected_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    original_unit_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    rejection_reason = models.TextField(blank=True, null=True)
+
+    class Meta:
+        db_table = "return_lines"
+
+
+class ReturnCalculation(TimeStampedModel):
+    return_line = models.OneToOneField(ReturnLine, on_delete=models.PROTECT, db_column="return_line_id", related_name="calculation")
+    policy_rule_id = models.BigIntegerField(blank=True, null=True)
+    invoice_date_snapshot = models.DateField()
+    calculation_date = models.DateField()
+    elapsed_months = models.IntegerField()
+    applied_tier = models.PositiveSmallIntegerField(blank=True, null=True)
+    consumption_type = models.CharField(max_length=10, blank=True, null=True)
+    consumption_rate_or_unit = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    accepted_gross = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    consumption_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    customer_due = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    manual_reason = models.TextField(blank=True, null=True)
+
+    class Meta:
+        db_table = "return_calculations"
+
+
+class CustomerBalanceTransaction(TimeStampedModel):
+    TYPE_CHOICES = [
+        ("return_credit", "إضافة رصيد مرتجع"), ("purchase_use", "استخدام رصيد"),
+        ("cash_refund", "استرداد نقدي"), ("adjustment", "تسوية"), ("reversal", "عكس حركة"),
+    ]
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id")
+    return_header = models.ForeignKey(ReturnHeader, on_delete=models.PROTECT, db_column="return_id", blank=True, null=True)
+    transaction_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    direction = models.SmallIntegerField()
+    reference_no = models.CharField(max_length=60, blank=True, null=True)
+    notes = models.TextField(blank=True, null=True)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+
+    class Meta:
+        db_table = "customer_balance_transactions"
+
+
+class CustomerCreditUsage(TimeStampedModel):
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id")
+    balance_transaction = models.ForeignKey(CustomerBalanceTransaction, on_delete=models.PROTECT, db_column="balance_transaction_id")
+    document_reference = models.CharField(max_length=60)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        db_table = "customer_credit_usages"
+
+
+class CustomerRefund(models.Model):
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id")
+    balance_transaction = models.ForeignKey(CustomerBalanceTransaction, on_delete=models.PROTECT, db_column="balance_transaction_id")
+    refund_no = models.CharField(max_length=50, unique=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    payment_method = models.CharField(max_length=20)
+    paid_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "customer_refunds"
+
+
+class StockMovement(TimeStampedModel):
+    TYPE_CHOICES = [
+        ("purchase_receipt", "استلام مشتريات"), ("sales_issue", "صرف مبيعات"),
+        ("sales_return", "مرتجع مبيعات"), ("purchase_return", "مرتجع مشتريات"),
+        ("adjustment", "تسوية"), ("reversal", "عكس حركة"),
+    ]
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, db_column="warehouse_id")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id")
+    return_header = models.ForeignKey(ReturnHeader, on_delete=models.PROTECT, db_column="return_id", blank=True, null=True)
+    movement_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    direction = models.SmallIntegerField()
+    unit_cost = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    reference_no = models.CharField(max_length=60, blank=True, null=True)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+
+    class Meta:
+        db_table = "stock_movements"
+
+
+class AuditLog(models.Model):
+    entity_type = models.CharField(max_length=60)
+    entity_id = models.BigIntegerField()
+    action = models.CharField(max_length=40)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "audit_logs"
+        indexes = [models.Index(fields=["entity_type", "entity_id", "created_at"], name="ix_audit_entity_history")]
