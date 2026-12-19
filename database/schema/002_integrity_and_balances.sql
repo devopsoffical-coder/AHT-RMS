@@ -206,6 +206,16 @@ DECLARE
   v_line_count BIGINT;
   v_incomplete_count BIGINT;
 BEGIN
+  IF OLD.status IS DISTINCT FROM NEW.status AND NOT (
+    (OLD.status = 'received' AND NEW.status IN ('inspecting', 'rejected', 'cancelled'))
+    OR (OLD.status = 'inspecting' AND NEW.status IN ('calculated', 'rejected', 'cancelled'))
+    OR (OLD.status = 'calculated' AND NEW.status IN ('approved', 'rejected', 'cancelled'))
+    OR (OLD.status = 'approved' AND NEW.status IN ('posted', 'cancelled'))
+  ) THEN
+    RAISE EXCEPTION 'Invalid return status transition: % -> %', OLD.status, NEW.status
+      USING ERRCODE = '23514';
+  END IF;
+
   IF NEW.status IN ('approved', 'posted') AND OLD.status IS DISTINCT FROM NEW.status THEN
     SELECT COUNT(*),
            COUNT(*) FILTER (
