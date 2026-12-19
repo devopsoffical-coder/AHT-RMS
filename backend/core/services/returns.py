@@ -140,7 +140,13 @@ def calculate_return(
                         raise ValidationError(
                             f"الصنف {line.item.name}: يلزم إدخال الاستهلاك اليدوي وسببه بعد 12 شهرًا."
                         )
-                    consumption = money(Decimal(str(supplied.get("amount", "0"))))
+                    try:
+                        manual_amount = Decimal(str(supplied.get("amount", "0")))
+                    except (InvalidOperation, TypeError, ValueError):
+                        raise ValidationError("قيمة الاستهلاك اليدوي غير صحيحة.")
+                    if not manual_amount.is_finite():
+                        raise ValidationError("قيمة الاستهلاك اليدوي غير صحيحة.")
+                    consumption = money(manual_amount)
                     manual_reason = str(supplied.get("reason", "")).strip()
                     if not manual_reason:
                         raise ValidationError("سبب الاستهلاك اليدوي مطلوب.")
