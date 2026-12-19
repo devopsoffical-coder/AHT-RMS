@@ -1,0 +1,17 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.py[cod]
+__pycache__/
+.venv/
+venv/
+node_modules/
+dist/
+coverage/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+backend/media/
+backups/
+postgres_data/
