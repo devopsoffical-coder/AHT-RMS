@@ -6,6 +6,7 @@ class TimeStampedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        managed = False
         abstract = True
 
 
@@ -15,6 +16,7 @@ class Branch(TimeStampedModel):
     is_active = models.BooleanField(default=True)
 
     class Meta:
+        managed = False
         db_table = "branches"
         ordering = ["code"]
 
@@ -29,6 +31,7 @@ class Warehouse(models.Model):
     is_active = models.BooleanField(default=True)
 
     class Meta:
+        managed = False
         db_table = "warehouses"
         constraints = [models.UniqueConstraint(fields=["branch", "code"], name="uq_warehouse_branch_code")]
 
@@ -45,6 +48,7 @@ class Customer(TimeStampedModel):
     is_active = models.BooleanField(default=True)
 
     class Meta:
+        managed = False
         db_table = "customers"
         ordering = ["name"]
 
@@ -60,6 +64,7 @@ class Supplier(TimeStampedModel):
     is_active = models.BooleanField(default=True)
 
     class Meta:
+        managed = False
         db_table = "suppliers"
         ordering = ["name"]
 
@@ -71,6 +76,7 @@ class ItemCategory(models.Model):
     name = models.CharField(max_length=120, unique=True)
 
     class Meta:
+        managed = False
         db_table = "item_categories"
         ordering = ["name"]
 
@@ -83,6 +89,7 @@ class Unit(models.Model):
     name = models.CharField(max_length=80)
 
     class Meta:
+        managed = False
         db_table = "units"
 
     def __str__(self):
@@ -99,6 +106,7 @@ class Item(TimeStampedModel):
     track_lot = models.BooleanField(default=False)
 
     class Meta:
+        managed = False
         db_table = "items"
         ordering = ["name"]
 
@@ -114,6 +122,7 @@ class ItemConsumptionRule(TimeStampedModel):
     is_active = models.BooleanField(default=True)
 
     class Meta:
+        managed = False
         db_table = "item_consumption_rules"
         constraints = [
             models.CheckConstraint(condition=Q(after_month_12_mode="manual"), name="ck_consumption_after_12_manual"),
@@ -129,6 +138,7 @@ class ItemConsumptionTier(models.Model):
     value = models.DecimalField(max_digits=14, decimal_places=4)
 
     class Meta:
+        managed = False
         db_table = "item_consumption_tiers"
         constraints = [
             models.UniqueConstraint(fields=["rule", "month_number"], name="uq_rule_month_tier"),
@@ -150,6 +160,7 @@ class SalesInvoice(TimeStampedModel):
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
     class Meta:
+        managed = False
         db_table = "sales_invoices"
 
 
@@ -160,6 +171,7 @@ class SalesInvoiceLine(models.Model):
     unit_price = models.DecimalField(max_digits=14, decimal_places=2)
 
     class Meta:
+        managed = False
         db_table = "sales_invoice_lines"
 
 
@@ -174,6 +186,7 @@ class PurchaseInvoice(TimeStampedModel):
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
     class Meta:
+        managed = False
         db_table = "purchase_invoices"
 
 
@@ -184,6 +197,7 @@ class PurchaseInvoiceLine(models.Model):
     unit_cost = models.DecimalField(max_digits=14, decimal_places=2)
 
     class Meta:
+        managed = False
         db_table = "purchase_invoice_lines"
 
 
@@ -208,6 +222,7 @@ class ReturnHeader(TimeStampedModel):
     posted_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
+        managed = False
         db_table = "return_headers"
 
 
@@ -222,6 +237,7 @@ class ReturnLine(models.Model):
     rejection_reason = models.TextField(blank=True, null=True)
 
     class Meta:
+        managed = False
         db_table = "return_lines"
 
 
@@ -240,6 +256,7 @@ class ReturnCalculation(TimeStampedModel):
     manual_reason = models.TextField(blank=True, null=True)
 
     class Meta:
+        managed = False
         db_table = "return_calculations"
 
 
@@ -258,6 +275,7 @@ class CustomerBalanceTransaction(TimeStampedModel):
     idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
 
     class Meta:
+        managed = False
         db_table = "customer_balance_transactions"
 
 
@@ -268,6 +286,7 @@ class CustomerCreditUsage(TimeStampedModel):
     amount = models.DecimalField(max_digits=14, decimal_places=2)
 
     class Meta:
+        managed = False
         db_table = "customer_credit_usages"
 
 
@@ -280,6 +299,7 @@ class CustomerRefund(models.Model):
     paid_at = models.DateTimeField()
 
     class Meta:
+        managed = False
         db_table = "customer_refunds"
 
 
@@ -300,6 +320,7 @@ class StockMovement(TimeStampedModel):
     idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
 
     class Meta:
+        managed = False
         db_table = "stock_movements"
 
 
@@ -311,5 +332,6 @@ class AuditLog(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        managed = False
         db_table = "audit_logs"
         indexes = [models.Index(fields=["entity_type", "entity_id", "created_at"], name="ix_audit_entity_history")]
