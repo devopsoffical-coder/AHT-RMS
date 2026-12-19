@@ -1,0 +1,8 @@
+$ErrorActionPreference = "Stop"
+if (-not (Test-Path ".env")) {
+  Copy-Item ".env.example" ".env"
+  Write-Host "Created .env. Edit the database password and Django secret before first production use."
+}
+docker compose up -d --build
+if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed to start." }
+Write-Host "AHT RMS started. Open http://localhost:8080 or http://SERVER-IP:8080 from a PC on the office LAN."
