@@ -143,7 +143,7 @@ def calculate_return(
             if rule:
                 rule_id = rule.pk
                 if elapsed > 12:
-                    supplied = manual_inputs.get(line.pk)
+                    supplied = manual_inputs.get(line.pk) or manual_inputs.get(str(line.pk))
                     if not supplied:
                         raise ValidationError(
                             f"الصنف {line.item.name}: يلزم إدخال الاستهلاك اليدوي وسببه بعد 12 شهرًا."
