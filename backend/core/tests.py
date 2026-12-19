@@ -5,8 +5,13 @@ from django.db import IntegrityError, connection, transaction
 from django.test import TransactionTestCase
 
 from .models import (
-    Branch, Customer, Item, ReturnHeader, ReturnLine, SalesInvoice,
-    SalesInvoiceLine, Unit, Warehouse,
+    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
+    ItemConsumptionTier, ReturnHeader, ReturnLine, SalesInvoice, SalesInvoiceLine,
+    StockMovement, Unit, Warehouse,
+)
+from .services.returns import (
+    approve_return, calculate_return, customer_available_credit,
+    inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
 )
 
 
@@ -90,3 +95,61 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                     requested_quantity="1.000",
                     original_unit_price="19.99",
                 )
+
+ 
+class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
+    def test_partial_inspection_consumption_snapshot_and_idempotent_posting(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="3.000", original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="2.000", rejected_quantity="1.000",
+            rejection_reason="تالف",
+        )
+        results = calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        self.assertEqual(results[0].accepted_gross, Decimal("40.00"))
+        self.assertEqual(results[0].consumption_amount, Decimal("4.00"))
+        self.assertEqual(results[0].customer_due, Decimal("36.00"))
+        self.assertEqual(results[0].applied_tier, 1)
+
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
+        post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
+
+        header.refresh_from_db()
+        self.assertEqual(header.status, "posted")
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="return_credit"
+            ).count(), 1,
+        )
+        movement = StockMovement.objects.get(return_header=header)
+        self.assertEqual(movement.quantity, Decimal("2.000"))
+        self.assertEqual(movement.direction, 1)
+
+    def test_customer_credit_can_be_used_and_refunded_partially(self):
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment",
+            amount="100.00", direction=1, reference_no="OPEN",
+            idempotency_key=f"seed-{self.token}",
+        )
+        use_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("30.00"),
+            document_reference="INV-NEW", idempotency_key=f"use-{self.token}",
+        )
+        refund_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("20.00"),
+            refund_no=f"RF-{self.token}", payment_method="cash",
+            idempotency_key=f"refund-{self.token}",
+        )
+        self.assertEqual(customer_available_credit(customer_id=self.customer.pk), Decimal("50.00"))
