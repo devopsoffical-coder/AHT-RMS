@@ -43,7 +43,7 @@ requires verification on a real Windows/LAN installation.
   restart have not been physically verified.
 - Live historical sales invoice costs still need a trusted data backfill. Existing
   invoice lines with NULL cost cannot post accepted sales returns until corrected.
-- Reports and dedicated stock inquiry / movement screens are not yet complete.
+- Stock inquiry, recent stock movements, and a date-filtered returns report are now implemented in the API and Arabic UI; their new CI run is pending.
 
 ## Release blockers
 
