@@ -5,7 +5,8 @@
 Run these files against a **disposable PostgreSQL 16 database first**:
 
 1. `database/schema/001_initial_schema.sql`
-2. `database/schema/002_integrity_and_balances.sql`\n3. `database/schema/003_posted_return_quantity_reservation.sql`
+2. `database/schema/002_integrity_and_balances.sql`
+3. `database/schema/003_posted_return_quantity_reservation.sql`
 
 Do not run migration 002 against a production database until the full test checklist below passes and a backup exists. Both scripts use transactions; PostgreSQL rolls back a failed script transaction.
 
@@ -21,7 +22,8 @@ Do not run migration 002 against a production database until the full test check
 - Protection against posting a return before approval.
 - `posted_at` timestamp on posted returns.
 - `v_customer_credit_balances` view, including customer opening balance and immutable ledger movements.
-- `v_stock_balances` view, derived from stock movement history.\n- Migration 003 changes source-line reservation math: open returns reserve requested quantities, while posted returns consume only accepted quantities. Rejected quantities are released for a later return request.
+- `v_stock_balances` view, derived from stock movement history.
+- Migration 003 changes source-line reservation math: open returns reserve requested quantities, while posted returns consume only accepted quantities. Rejected quantities are released for a later return request.
 
 ## Important application responsibilities still required
 
@@ -51,7 +53,8 @@ Run on a fresh disposable database and record the PostgreSQL version and results
 9. A return cannot be posted before approval.
 10. Lines cannot be changed after approval/posting/cancellation.
 11. Reusing an idempotency key fails with a unique constraint violation.
-12. Customer credit and stock balance views return the expected ledger-derived totals.\n13. A posted return reserves only accepted quantities; rejected quantities can be returned later.
+12. Customer credit and stock balance views return the expected ledger-derived totals.
+13. A posted return reserves only accepted quantities; rejected quantities can be returned later.
 
 ## Current verification status
 
