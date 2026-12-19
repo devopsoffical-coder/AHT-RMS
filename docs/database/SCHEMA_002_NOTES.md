@@ -29,9 +29,9 @@ Do not run migration 002 against a production database until the full test check
 
 Database constraints are a safety net, not a replacement for transactional business services. The Django services must:
 
-- Wrap approval and posting in `transaction.atomic()` and lock the return, source invoice lines, customer credit balance, and affected stock rows as appropriate.
+- Wrap approval and posting in `transaction.atomic()` and lock the return, source invoice lines, customer/supplier credit balance, and affected stock rows as appropriate.
 - Recalculate and persist return calculation snapshots from the applicable policy; never trust client-submitted totals.
-- Create the customer credit transaction, stock movement, and return status transition in one transaction.
+- Create the customer/supplier credit transaction, stock movement, and return status transition in one transaction.
 - Enforce that the sum of credit usage and cash refunds never exceeds the available credit. The current schema does not yet have a database trigger for this cross-ledger aggregate.
 - Ensure stock does not become negative where the business policy forbids it. The current stock view reports balances but does not itself prevent negative balances.
 - Supply idempotency keys on every posting/credit/refund/movement operation.
@@ -58,4 +58,4 @@ Run on a fresh disposable database and record the PostgreSQL version and results
 
 ## Current verification status
 
-The migration files have been reviewed and committed to GitHub, but **have not been executed against PostgreSQL in this environment**. No claim is made that SQL execution, Docker startup, or the checklist has passed. The local execution environment used for this work does not currently expose `psql` or `docker`. The next implementation step is to build Django models/migrations and automated PostgreSQL integration tests that exercise this schema.
+The migration files have been reviewed and committed to GitHub, but **have not been executed against PostgreSQL in this environment**. No claim is made that SQL execution, Docker startup, or the checklist has passed. The local execution environment used for this work does not currently expose `psql` or `docker`. The Django ORM mappings, migration, supplier settlement API, Arabic UI, and PostgreSQL integration assertions have been added; the next step is to confirm the latest CI run passes and complete Windows/LAN acceptance testing.
