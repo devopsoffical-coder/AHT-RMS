@@ -44,6 +44,8 @@ export default function App() {
   const [policyTiers, setPolicyTiers] = useState<PolicyTier[]>(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent", value: "0" })));
   const [creditCustomerId, setCreditCustomerId] = useState("");
   const [creditSupplierId, setCreditSupplierId] = useState("");
+  const [customerActionKey, setCustomerActionKey] = useState<string | null>(null);
+  const [supplierActionKey, setSupplierActionKey] = useState<string | null>(null);
   const [supplierCreditBalance, setSupplierCreditBalance] = useState<string | null>(null);
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditAmount, setCreditAmount] = useState("");
@@ -178,14 +180,15 @@ export default function App() {
   const submitCredit = async (operation: "use" | "refund") => {
     if (!creditCustomerId || !creditAmount.trim()) { setError("اختر العميل وأدخل المبلغ."); return; }
     setBusy(true); setError(""); setNotice("");
-    const key = `credit-${operation}-${creditCustomerId}-${Date.now()}`;
+    const key = customerActionKey || `credit-${operation}-${creditCustomerId}-${crypto.randomUUID()}`;
+    setCustomerActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
       : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
     try {
       await api(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/customers/${creditCustomerId}/credit/`);
-      setCreditBalance(result.available_credit); setCreditAmount("");
+      setCreditBalance(result.available_credit); setCreditAmount(""); setCustomerActionKey(null);
       setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : "تم تسجيل الاسترداد النقدي.");
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية الرصيد."); }
@@ -207,14 +210,15 @@ export default function App() {
     if (operation === "use" && !creditReference.trim()) { setError("أدخل مرجع تسوية المورد."); return; }
     if (operation === "refund" && !refundNo.trim()) { setError("أدخل رقم إيصال الاسترداد."); return; }
     setBusy(true); setError(""); setNotice("");
-    const key = `supplier-credit-${operation}-${creditSupplierId}-${crypto.randomUUID()}`;
+    const key = supplierActionKey || `supplier-credit-${operation}-${creditSupplierId}-${crypto.randomUUID()}`;
+    setSupplierActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
       : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
     try {
       await api(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/suppliers/${creditSupplierId}/credit/`);
-      setSupplierCreditBalance(result.available_credit); setCreditAmount("");
+      setSupplierCreditBalance(result.available_credit); setCreditAmount(""); setSupplierActionKey(null);
       setNotice(operation === "use" ? "تم تسجيل تسوية رصيد المورد." : "تم تسجيل استرداد المورد نقديًا.");
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية رصيد المورد."); }
