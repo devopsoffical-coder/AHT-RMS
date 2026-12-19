@@ -141,7 +141,7 @@ def calculate_return(
 
             if rule:
                 rule_id = rule.pk
-                if elapsed >= 12:
+                if elapsed > 12:
                     supplied = manual_inputs.get(line.pk)
                     if not supplied:
                         raise ValidationError(
@@ -156,7 +156,7 @@ def calculate_return(
                     consumption_type = "manual"
                     rate_or_unit = consumption
                 else:
-                    tier_number = max(1, elapsed)
+                    tier_number = min(12, max(1, elapsed))
                     tier = ItemConsumptionTier.objects.filter(
                         rule=rule, month_number=tier_number
                     ).first()
@@ -209,8 +209,10 @@ def approve_return(*, return_id: int) -> ReturnHeader:
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
     if header.status != "calculated":
         raise ValidationError("لا يمكن اعتماد المرتجع قبل إتمام الحساب.")
-    if not ReturnCalculation.objects.filter(return_line__return_header=header).exists():
-        raise ValidationError("لا توجد نتائج حساب محفوظة لهذا المرتجع.")
+    line_count = ReturnLine.objects.filter(return_header=header).count()
+    calculation_count = ReturnCalculation.objects.filter(return_line__return_header=header).count()
+    if line_count == 0 or calculation_count != line_count:
+        raise ValidationError("يجب حفظ نتيجة حساب لكل صنف قبل اعتماد المرتجع.")
     header.status = "approved"
     header.save(update_fields=["status"])
     _audit("return", header.pk, "approved", {})
