@@ -14,12 +14,13 @@ from rest_framework.views import APIView
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
     ItemConsumptionTier, PurchaseInvoice,
-    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine,
+    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
     SalesInvoice, SalesInvoiceLine, Supplier, Warehouse,
 )
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
+    refund_supplier_credit, supplier_available_credit, use_supplier_credit,
 )
 
 
@@ -393,6 +394,39 @@ class CustomerCreditAPIView(APIView):
             if operation == "refund":
                 result = refund_customer_credit(
                     customer_id=customer_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
+                    refund_no=str(request.data.get("refund_no", "")),
+                    payment_method=str(request.data.get("payment_method", "")),
+                    idempotency_key=str(request.data.get("idempotency_key", "")),
+                )
+                return Response({"refund_id": result.pk, "refund_no": result.refund_no, "amount": str(result.amount)})
+            return _error("العملية يجب أن تكون use أو refund.")
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class SupplierCreditAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, supplier_id):
+        supplier = get_object_or_404(Supplier, pk=supplier_id)
+        return Response({
+            "supplier_id": supplier.pk, "supplier": supplier.name,
+            "available_credit": str(supplier_available_credit(supplier_id=supplier.pk)),
+        })
+
+    def post(self, request, supplier_id):
+        try:
+            operation = request.data.get("operation")
+            if operation == "use":
+                result = use_supplier_credit(
+                    supplier_id=supplier_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
+                    document_reference=str(request.data.get("document_reference", "")),
+                    idempotency_key=str(request.data.get("idempotency_key", "")),
+                )
+                return Response({"settlement_id": result.pk, "amount": str(result.amount)})
+            if operation == "refund":
+                result = refund_supplier_credit(
+                    supplier_id=supplier_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
                     refund_no=str(request.data.get("refund_no", "")),
                     payment_method=str(request.data.get("payment_method", "")),
                     idempotency_key=str(request.data.get("idempotency_key", "")),
