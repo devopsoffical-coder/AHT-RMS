@@ -568,6 +568,7 @@ class ReturnsReportAPIView(APIView):
             date_to = _query_date(request, "date_to")
             return_type = request.query_params.get("return_type", "").strip()
             status = request.query_params.get("status", "").strip()
+            branch_id = _query_int(request, "branch_id")
             if date_from:
                 clauses.append("rh.request_date >= %s")
                 params.append(date_from)
@@ -576,6 +577,9 @@ class ReturnsReportAPIView(APIView):
                 params.append(date_to)
             if date_from and date_to and date_from > date_to:
                 return _error("تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.")
+            if branch_id:
+                clauses.append("rh.branch_id = %s")
+                params.append(branch_id)
             if return_type:
                 if return_type not in ("sales", "purchase"):
                     return _error("نوع المرتجع يجب أن يكون sales أو purchase.")
