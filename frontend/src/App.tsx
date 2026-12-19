@@ -1,34 +1,192 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string };
+type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
+type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
+type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
+type ReturnLine = { id: number; item_name: string; item_code: string; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
+type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; lines: ReturnLine[] };
+
+const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
+const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP", maximumFractionDigits: 2 }).format(Number(v || 0));
+function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
+
+async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (options.body) headers.set("Content-Type", "application/json");
+  const token = csrf();
+  if (token && options.method && options.method !== "GET") headers.set("X-CSRFToken", token);
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 403 || response.status === 401) throw new Error("يلزم تسجيل الدخول أولاً من صفحة إدارة النظام.");
+  if (!response.ok) throw new Error(data.error || data.detail || "حدث خطأ أثناء تنفيذ الطلب.");
+  return data as T;
+}
+
 export default function App() {
+  const [tab, setTab] = useState("dashboard");
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [returns, setReturns] = useState<ReturnRow[]>([]);
+  const [selected, setSelected] = useState<ReturnDetail | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [returnType, setReturnType] = useState<"sales" | "purchase">("sales");
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [returnNo, setReturnNo] = useState("");
+  const [warehouseId, setWarehouseId] = useState("");
+  const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
+
+  const loadDashboard = useCallback(async () => {
+    const data = await api<Summary>("/api/dashboard/");
+    setSummary(data);
+  }, []);
+  const loadReturns = useCallback(async () => {
+    const data = await api<ReturnRow[]>("/api/returns/");
+    setReturns(data);
+  }, []);
+  const refresh = useCallback(async () => {
+    setError("");
+    try { await Promise.all([loadDashboard(), loadReturns()]); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
+  }, [loadDashboard, loadReturns]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const openReturn = async (id: number) => {
+    setError("");
+    try {
+      const data = await api<ReturnDetail>(`/api/returns/${id}/`);
+      setSelected(data);
+      setInspection(Object.fromEntries(data.lines.map(line => [line.id, {
+        accepted: line.accepted_quantity, rejected: line.rejected_quantity, reason: line.rejection_reason || ""
+      }])));
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
+  };
+
+  const searchInvoices = async () => {
+    setBusy(true); setError("");
+    try {
+      const data = await api<Invoice[]>(`/api/invoices/?type=${returnType}&number=${encodeURIComponent(invoiceSearch)}`);
+      setInvoices(data);
+      setInvoice(null); setQuantities({});
+      if (!data.length) setError("لم يتم العثور على فواتير مرحلة مطابقة.");
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر البحث عن الفواتير."); }
+    finally { setBusy(false); }
+  };
+
+  const createReturn = async () => {
+    if (!invoice) return;
+    const lines = invoice.lines.filter(x => Number(quantities[x.source_line_id] || 0) > 0)
+      .map(x => ({ source_line_id: x.source_line_id, requested_quantity: quantities[x.source_line_id] }));
+    if (!lines.length) { setError("حدد كمية مرتجع لصنف واحد على الأقل."); return; }
+    setBusy(true); setError("");
+    try {
+      const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify({
+        return_type: returnType, invoice_id: invoice.id, return_no: returnNo,
+        request_date: new Date().toISOString().slice(0, 10), branch_id: invoice.branch_id,
+        warehouse_id: warehouseId || null, lines
+      }) });
+      setNewOpen(false); setInvoice(null); setInvoices([]); setReturnNo(""); setWarehouseId("");
+      await refresh(); await openReturn(created.id);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنشاء طلب المرتجع."); }
+    finally { setBusy(false); }
+  };
+
+  const action = async (name: string, body: unknown = {}) => {
+    if (!selected) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/api/returns/${selected.id}/${name}/`, { method: "POST", body: JSON.stringify(body) });
+      await openReturn(selected.id); await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
+    finally { setBusy(false); }
+  };
+
+  const inspectLine = async (line: ReturnLine) => {
+    const value = inspection[line.id];
+    if (!value) return;
+    await action("inspect", {
+      line_id: line.id, accepted_quantity: value.accepted, rejected_quantity: value.rejected,
+      rejection_reason: value.reason
+    });
+  };
+
+  const totalDue = useMemo(() => selected?.lines.reduce((sum, line) => sum + Number(line.calculation?.customer_due || 0), 0) || 0, [selected]);
+
   return (
     <main className="shell">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
         <nav>
-          <a className="active" href="#">لوحة التحكم</a>
-          <a href="#">طلبات المرتجعات</a>
-          <a href="#">فحص المرتجعات</a>
-          <a href="#">أرصدة العملاء</a>
-          <a href="#">مرتجعات الموردين</a>
-          <a href="#">الأصناف وسياسة الاستهلاك</a>
-          <a href="#">المخزون</a>
-          <a href="#">التقارير</a>
-          <a href="#">الإعدادات</a>
+          <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>
+          <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>
+          <button className="nav-disabled" disabled>◷ فحص المرتجعات</button>
+          <button className="nav-disabled" disabled>▤ أرصدة العملاء</button>
+          <button className="nav-disabled" disabled>⇄ مرتجعات الموردين</button>
+          <button className="nav-disabled" disabled>◇ الأصناف وسياسة الاستهلاك</button>
+          <button className="nav-disabled" disabled>▥ المخزون</button>
+          <button className="nav-disabled" disabled>▤ التقارير</button>
+          <a href="/admin/">إدارة النظام والإعدادات ↗</a>
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">نظام إدارة المرتجعات</span><h1>لوحة التحكم</h1></div><div className="header-meta"><span>السبت، 19 ديسمبر 2026</span><b>المسؤول</b></div></header>
-        <section className="welcome"><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h2>إدارة المرتجعات بوضوح وتحكم كامل</h2><p>تابع طلبات المرتجعات والفحص والمبالغ المستحقة وأرصدة العملاء من مكان واحد.</p></div><div className="welcome-icon">↩</div></section>
-        <div className="section-title"><h3>نظرة عامة</h3><span>ملخص تشغيلي — سيتم ربطه ببيانات PostgreSQL</span></div>
-        <div className="stats">
-          <article><span>طلبات مرتجعات جديدة</span><strong>—</strong><small>بانتظار التسجيل الفعلي</small></article>
-          <article><span>طلبات تحت الفحص</span><strong>—</strong><small>بانتظار ربط دورة الفحص</small></article>
-          <article><span>مستحقات العملاء</span><strong>—</strong><small>تُحسب من المرتجعات المعتمدة</small></article>
-          <article><span>أرصدة العملاء</span><strong>—</strong><small>من دفتر حركات الرصيد</small></article>
-        </div>
-        <div className="section-title"><h3>الإجراءات السريعة</h3></div>
-        <div className="quick-actions"><button>＋ استلام طلب مرتجع</button><button>⌕ فحص طلب مرتجع</button><button>⇄ تسوية رصيد عميل</button></div>
-        <footer>© AHT — Ali Hany Technology <span>نسخة محلية مستقلة</span></footer>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button>{error.includes("تسجيل الدخول") && <a href="/admin/">تسجيل الدخول</a>}</div>}
+        {selected ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>الفاتورة الأصلية: {selected.original_invoice_no} · {selected.request_date}</p></div><span className="status">{labels[selected.status] || selected.status}</span></div>
+            <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>المستحق للعميل</small><b>{money(totalDue)}</b></div></div>
+            <h3>الأصناف والفحص</h3>
+            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>الإجراء</th></tr></thead><tbody>
+              {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}</small></td><td>{line.requested_quantity}</td>
+                <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
+                <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
+                <td><input disabled={!["received", "inspecting"].includes(selected.status)} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
+                <td>{["received", "inspecting"].includes(selected.status) ? <button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}</td>
+              </tr>)}
+            </tbody></table></div>
+            {selected.status === "inspecting" && <button className="primary" disabled={busy} onClick={() => void action("calculate")}>احتساب الاستهلاك والمستحقات</button>}
+            {selected.status === "calculated" && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
+            {selected.status === "approved" && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
+            {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>مستحق العميل: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: إجمالي {money(x.calculation.accepted_gross)} · استهلاك {money(x.calculation.consumption_amount)} · مستحق {money(x.calculation.customer_due)}</small>)}</div> : null}
+            <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
+          </section>
+        ) : tab === "returns" ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">RETURNS REGISTER</span><h2>سجل طلبات المرتجعات</h2><p>استلام الطلب ثم فحص الكميات وحساب المستحقات واعتمادها وترحيلها.</p></div><button className="primary" onClick={() => { setNewOpen(v => !v); setError(""); }}>＋ استلام طلب مرتجع</button></div>
+            {newOpen && <div className="create-box">
+              <h3>طلب مرتجع جديد</h3>
+              <div className="form-grid"><label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
+                <label>رقم المرتجع<input value={returnNo} onChange={e => setReturnNo(e.target.value)} placeholder="مثال: SR-0001"/></label>
+                <label>بحث برقم الفاتورة<input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} placeholder="رقم الفاتورة الأصلية"/></label>
+                <label>مخزن الاستلام/الإرجاع (ID)<input value={warehouseId} onChange={e => setWarehouseId(e.target.value)} placeholder="رقم المخزن"/></label></div>
+              <button className="secondary" disabled={busy} onClick={() => void searchInvoices()}>بحث عن الفاتورة</button>
+              {invoices.length > 0 && <div className="invoice-results">{invoices.map(inv => <button key={inv.id} className={invoice?.id === inv.id ? "chosen" : ""} onClick={() => { setInvoice(inv); setQuantities({}); }}> {inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</button>)}</div>}
+              {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !returnNo.trim()} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+            </div>}
+            <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
+              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
+              {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
+            </tbody></table></div>
+          </section>
+        ) : (
+          <>
+            <section className="welcome"><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h2>إدارة المرتجعات بوضوح وتحكم كامل</h2><p>تابع طلبات المرتجعات والفحص والمبالغ المستحقة وأرصدة العملاء من مكان واحد.</p></div><div className="welcome-icon">↩</div></section>
+            <div className="section-title"><h3>نظرة عامة</h3><button className="secondary" onClick={() => void refresh()}>تحديث البيانات ↻</button></div>
+            <div className="stats">
+              <article><span>طلبات مرتجعات جديدة</span><strong>{summary?.received_returns ?? "—"}</strong><small>بانتظار الفحص</small></article>
+              <article><span>طلبات تحت الفحص</span><strong>{summary?.inspecting_returns ?? "—"}</strong><small>قيد استكمال الفحص</small></article>
+              <article><span>مستحقات قيد الاعتماد</span><strong>{summary ? money(summary.pending_customer_due) : "—"}</strong><small>من المرتجعات المحسوبة والمعتمدة</small></article>
+              <article><span>إجمالي أرصدة العملاء</span><strong>{summary ? money(summary.customer_credit_total) : "—"}</strong><small>الرصيد الحالي من دفتر الحركات</small></article>
+            </div>
+            <div className="section-title"><h3>الإجراءات السريعة</h3></div><div className="quick-actions"><button onClick={() => { setTab("returns"); setNewOpen(true); }}>＋ استلام طلب مرتجع</button><button onClick={() => setTab("returns")}>⌕ متابعة طلبات المرتجعات</button></div>
+          </>
+        )}
+        <footer>© AHT — Ali Hany Technology <span>نسخة محلية مستقلة · البيانات من PostgreSQL</span></footer>
       </section>
     </main>
   );
