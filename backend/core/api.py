@@ -451,7 +451,10 @@ class DashboardAPIView(APIView):
             pending_due = cursor.fetchone()[0]
             cursor.execute("SELECT COALESCE(SUM(available_credit),0) FROM v_customer_credit_balances")
             credit_total = cursor.fetchone()[0]
+            cursor.execute("SELECT COALESCE(SUM(available_credit),0) FROM v_supplier_credit_balances")
+            supplier_credit_total = cursor.fetchone()[0]
         return Response({
             "received_returns": received, "inspecting_returns": inspecting,
             "pending_customer_due": str(pending_due), "customer_credit_total": str(credit_total),
+            "supplier_credit_total": str(supplier_credit_total),
         })
