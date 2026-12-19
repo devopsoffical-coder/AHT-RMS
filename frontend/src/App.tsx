@@ -4,11 +4,13 @@ type Summary = { received_returns: number; inspecting_returns: number; pending_c
 type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
+type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type ReturnLine = { id: number; item_name: string; item_code: string; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; lines: ReturnLine[] };
 
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
 const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP", maximumFractionDigits: 2 }).format(Number(v || 0));
+function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
 function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
 
 async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -27,6 +29,8 @@ export default function App() {
   const [tab, setTab] = useState("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [manualInputs, setManualInputs] = useState<Record<number, { amount: string; reason: string }>>({});
   const [selected, setSelected] = useState<ReturnDetail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,7 +54,7 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { await Promise.all([loadDashboard(), loadReturns()]); }
+    try { const [, , wh] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses")]); setWarehouses(wh); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
   }, [loadDashboard, loadReturns]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -86,7 +90,7 @@ export default function App() {
     try {
       const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify({
         return_type: returnType, invoice_id: invoice.id, return_no: returnNo,
-        request_date: new Date().toISOString().slice(0, 10), branch_id: invoice.branch_id,
+        request_date: localDate(), branch_id: invoice.branch_id,
         warehouse_id: warehouseId || null, lines
       }) });
       setNewOpen(false); setInvoice(null); setInvoices([]); setReturnNo(""); setWarehouseId("");
@@ -141,7 +145,7 @@ export default function App() {
             <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>الفاتورة الأصلية: {selected.original_invoice_no} · {selected.request_date}</p></div><span className="status">{labels[selected.status] || selected.status}</span></div>
             <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>المستحق للعميل</small><b>{money(totalDue)}</b></div></div>
             <h3>الأصناف والفحص</h3>
-            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>الإجراء</th></tr></thead><tbody>
+            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
               {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}</small></td><td>{line.requested_quantity}</td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
@@ -163,7 +167,7 @@ export default function App() {
               <div className="form-grid"><label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
                 <label>رقم المرتجع<input value={returnNo} onChange={e => setReturnNo(e.target.value)} placeholder="مثال: SR-0001"/></label>
                 <label>بحث برقم الفاتورة<input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} placeholder="رقم الفاتورة الأصلية"/></label>
-                <label>مخزن الاستلام/الإرجاع (ID)<input value={warehouseId} onChange={e => setWarehouseId(e.target.value)} placeholder="رقم المخزن"/></label></div>
+                <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label></div>
               <button className="secondary" disabled={busy} onClick={() => void searchInvoices()}>بحث عن الفاتورة</button>
               {invoices.length > 0 && <div className="invoice-results">{invoices.map(inv => <button key={inv.id} className={invoice?.id === inv.id ? "chosen" : ""} onClick={() => { setInvoice(inv); setQuantities({}); }}> {inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</button>)}</div>}
               {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !returnNo.trim()} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
