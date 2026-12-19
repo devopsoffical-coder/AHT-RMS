@@ -303,7 +303,7 @@ class DashboardAPIView(APIView):
             received = cursor.fetchone()[0]
             cursor.execute("SELECT COUNT(*) FROM return_headers WHERE status='inspecting'")
             inspecting = cursor.fetchone()[0]
-            cursor.execute("SELECT COALESCE(SUM(customer_due),0) FROM return_calculations rc JOIN return_lines rl ON rl.id=rc.return_line_id JOIN return_headers rh ON rh.id=rl.return_id WHERE rh.status IN ('calculated','approved')")
+            cursor.execute("SELECT COALESCE(SUM(customer_due),0) FROM return_calculations rc JOIN return_lines rl ON rl.id=rc.return_line_id JOIN return_headers rh ON rh.id=rl.return_id WHERE rh.return_type='sales' AND rh.status IN ('calculated','approved')")
             pending_due = cursor.fetchone()[0]
             cursor.execute("SELECT COALESCE(SUM(available_credit),0) FROM v_customer_credit_balances")
             credit_total = cursor.fetchone()[0]
