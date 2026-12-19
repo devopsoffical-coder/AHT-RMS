@@ -41,7 +41,7 @@ requires verification on a real Windows/LAN installation.
   restart have not been physically verified.
 - Live historical sales invoice costs still need a trusted data backfill. Existing
   invoice lines with NULL cost cannot post accepted sales returns until corrected.
-- Stock inquiry, recent stock movements, and a date-filtered returns report are implemented in the API and Arabic UI. Run #89 exposed cross-test fixture aggregation in the report test; branch filtering was added and run #92 is validating the correction.
+- Stock inquiry, recent stock movements, and a date-filtered returns report are implemented in the API and Arabic UI. Run #89 exposed cross-test fixture aggregation in the report test; branch filtering was added and run #93 is validating the correction.
 
 ## Release blockers
 
@@ -56,7 +56,7 @@ requires verification on a real Windows/LAN installation.
 
 - [x] GitHub Actions run 76 succeeded end-to-end.
 - [x] GitHub Actions run 77 (historical sales-cost snapshot change) succeeds end-to-end.
-- [ ] GitHub Actions run 92 (stock and returns report integration) succeeds end-to-end.
+- [ ] GitHub Actions run 93 (stock and returns report integration) succeeds end-to-end.
 - [ ] Historical costs are backfilled and verified for the live invoice dataset.
 - [ ] Reports and stock inquiry / movement screens pass end-to-end verification with representative data.
 - [ ] Windows installation succeeds on a clean target machine.
