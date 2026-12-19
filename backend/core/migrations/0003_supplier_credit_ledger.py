@@ -8,6 +8,7 @@ SQL_FILE = Path(__file__).resolve().parents[1] / "sql" / "004_supplier_credit_le
 
 
 class Migration(migrations.Migration):
+    atomic = False
     dependencies = [("core", "0002_posted_return_quantity_reservation")]
     operations = [
         migrations.RunSQL(
