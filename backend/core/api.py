@@ -15,7 +15,7 @@ from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
     ItemConsumptionTier, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
-    SalesInvoice, SalesInvoiceLine, Supplier, Warehouse,
+    SalesInvoice, SalesInvoiceLine, Warehouse,
 )
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
