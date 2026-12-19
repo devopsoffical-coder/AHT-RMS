@@ -5,8 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Mapping
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db import connection, transaction
 from django.utils import timezone
 
 from .models import (
@@ -21,6 +20,7 @@ from .models import (
     ReturnHeader,
     ReturnLine,
     StockMovement,
+    Warehouse,
 )
 
 MONEY = Decimal("0.01")
@@ -173,7 +173,7 @@ def calculate_return(
                         consumption = money(line.accepted_quantity * tier.value)
                     consumption = min(consumption, gross)
 
-        due = money(gross - consumption) if header.return_type == "sales" else ZERO
+        due = money(gross - consumption)
         calculation, _ = ReturnCalculation.objects.update_or_create(
             return_line=line,
             defaults={
@@ -233,6 +233,9 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         raise ValidationError("يجب اعتماد المرتجع قبل الترحيل.")
     if not header.warehouse_id:
         raise ValidationError("يجب تحديد مخزن للمرتجع قبل الترحيل.")
+    # Serialize stock postings into the same warehouse before checking an outbound
+    # purchase return, preventing concurrent returns from overselling available stock.
+    Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
 
     collision = ReturnHeader.objects.filter(idempotency_key=idempotency_key).exclude(pk=header.pk).exists()
     if collision:
@@ -245,6 +248,24 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     )
     if not lines:
         raise ValidationError("لا يمكن ترحيل مرتجع بدون أصناف.")
+
+    if header.return_type == "purchase":
+        requested_by_item: dict[int, Decimal] = {}
+        for line in lines:
+            requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + line.accepted_quantity
+        with connection.cursor() as cursor:
+            for item_id, requested_qty in requested_by_item.items():
+                cursor.execute(
+                    "SELECT COALESCE(on_hand_quantity, 0) FROM v_stock_balances "
+                    "WHERE warehouse_id = %s AND item_id = %s",
+                    [header.warehouse_id, item_id],
+                )
+                row = cursor.fetchone()
+                on_hand = row[0] if row else Decimal("0")
+                if requested_qty > on_hand:
+                    raise ValidationError(
+                        f"لا يمكن ترحيل مرتجع المشتريات: الرصيد المتاح للصنف رقم {item_id} غير كافٍ."
+                    )
 
     if header.return_type == "sales":
         calculations = {
@@ -281,7 +302,7 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             movement_type=movement_type,
             quantity=line.accepted_quantity,
             direction=direction,
-            unit_cost=ZERO,
+            unit_cost=(line.original_unit_price if header.return_type == "purchase" else ZERO),
             reference_no=header.return_no,
             idempotency_key=f"return:{header.pk}:line:{line.pk}:stock",
         )
@@ -301,9 +322,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
 
 def customer_available_credit(*, customer_id: int) -> Decimal:
     customer = Customer.objects.get(pk=customer_id)
-    movement_total = CustomerBalanceTransaction.objects.filter(
-        customer_id=customer_id
-    ).aggregate(total=Sum("amount"))["total"] or ZERO
     signed_total = ZERO
     rows = CustomerBalanceTransaction.objects.filter(customer_id=customer_id).values_list("amount", "direction")
     for amount, direction in rows:
