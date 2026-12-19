@@ -32,10 +32,11 @@ For moving the installation to another computer with no internet, use the image 
 - Start: `./scripts/start-windows.ps1`
 - Stop: `./scripts/stop-windows.ps1`
 - Create operator: `./scripts/create-admin-windows.ps1` (first setup only)\n- Backup: `./scripts/backup-windows.ps1`
+- Restore (destructive; requires explicit `RESTORE` confirmation): `./scripts/restore-windows.ps1 -DumpFile .\\backups\\aht-rms-YYYYMMDD-HHMMSS.dump -MediaFolder .\\backups\\media-YYYYMMDD-HHMMSS`
 - Access from LAN: `http://SERVER-IP:8080`
 
 Do not expose PostgreSQL port 5432 to the office LAN. Only the web application port should be reachable by workstations.
 
 ## Backup caution
 
-The backup script is an initial operational helper. Verify the generated dump and attachment copy, and complete a restore test before relying on it for production. Keep backups on a separate physical disk.
+The backup script creates a PostgreSQL custom-format dump and a media copy. The restore script replaces the current database and clears/replaces `/app/media`, so run it only after confirming the exact backup paths and typing `RESTORE`. First test restore on a disposable server/database. Verify login, return history, customer/supplier balances, stock balances, and attachments before production use. Keep backups on a separate physical disk.
