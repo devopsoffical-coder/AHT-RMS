@@ -432,7 +432,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertGreaterEqual(len(movements.data), 2)
 
         report = self.client.get(
-            "/api/reports/returns/?date_from=2026-02-01&date_to=2026-02-28&return_type=sales&branch_id={self.branch.pk}"
+            f"/api/reports/returns/?date_from=2026-02-01&date_to=2026-02-28&return_type=sales&branch_id={self.branch.pk}"
         )
         self.assertEqual(report.status_code, 200, report.data)
         self.assertEqual(report.data["summary"]["total_returns"], 1)
