@@ -441,6 +441,208 @@ class SupplierCreditAPIView(APIView):
             return _error(getattr(exc, "message", str(exc)))
 
 
+
+def _query_date(request, key):
+    value = request.query_params.get(key, "").strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError(f"تاريخ {key} غير صحيح. استخدم YYYY-MM-DD.")
+
+
+def _query_int(request, key):
+    value = request.query_params.get(key, "").strip()
+    if not value:
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise ValidationError(f"قيمة {key} غير صحيحة.")
+    if parsed <= 0:
+        raise ValidationError(f"قيمة {key} يجب أن تكون رقمًا موجبًا.")
+    return parsed
+
+
+class StockInquiryAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            clauses, params = [], []
+            branch_id = _query_int(request, "branch_id")
+            warehouse_id = _query_int(request, "warehouse_id")
+            item_id = _query_int(request, "item_id")
+            if branch_id:
+                clauses.append("sb.branch_id = %s")
+                params.append(branch_id)
+            if warehouse_id:
+                clauses.append("sb.warehouse_id = %s")
+                params.append(warehouse_id)
+            if item_id:
+                clauses.append("sb.item_id = %s")
+                params.append(item_id)
+            where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT sb.branch_id, b.name AS branch_name, "
+                    "sb.warehouse_id, w.name AS warehouse_name, sb.item_id, "
+                    "sb.item_code, sb.item_name, sb.on_hand_quantity "
+                    "FROM v_stock_balances sb "
+                    "JOIN branches b ON b.id = sb.branch_id "
+                    "JOIN warehouses w ON w.id = sb.warehouse_id"
+                    + where_sql +
+                    " ORDER BY b.name, w.name, sb.item_name LIMIT 2000",
+                    params,
+                )
+                rows = cursor.fetchall()
+            return Response([{
+                "branch_id": row[0], "branch_name": row[1],
+                "warehouse_id": row[2], "warehouse_name": row[3],
+                "item_id": row[4], "item_code": row[5], "item_name": row[6],
+                "on_hand_quantity": str(row[7]),
+            } for row in rows])
+        except ValidationError as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class StockMovementsAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            clauses, params = [], []
+            date_from = _query_date(request, "date_from")
+            date_to = _query_date(request, "date_to")
+            warehouse_id = _query_int(request, "warehouse_id")
+            item_id = _query_int(request, "item_id")
+            if date_from:
+                clauses.append("sm.created_at::date >= %s")
+                params.append(date_from)
+            if date_to:
+                clauses.append("sm.created_at::date <= %s")
+                params.append(date_to)
+            if date_from and date_to and date_from > date_to:
+                return _error("تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.")
+            if warehouse_id:
+                clauses.append("sm.warehouse_id = %s")
+                params.append(warehouse_id)
+            if item_id:
+                clauses.append("sm.item_id = %s")
+                params.append(item_id)
+            where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT sm.id, sm.created_at, sm.movement_type, sm.quantity, "
+                    "sm.direction, sm.unit_cost, sm.reference_no, "
+                    "i.code, i.name, w.name, (sm.quantity * sm.direction)::numeric(14,3), "
+                    "(sm.quantity * sm.unit_cost)::numeric(14,2) "
+                    "FROM stock_movements sm "
+                    "JOIN items i ON i.id = sm.item_id "
+                    "JOIN warehouses w ON w.id = sm.warehouse_id"
+                    + where_sql +
+                    " ORDER BY sm.created_at DESC, sm.id DESC LIMIT 500",
+                    params,
+                )
+                rows = cursor.fetchall()
+            return Response([{
+                "id": row[0], "created_at": row[1].isoformat(),
+                "movement_type": row[2], "quantity": str(row[3]),
+                "direction": row[4], "unit_cost": str(row[5]),
+                "reference_no": row[6], "item_code": row[7], "item_name": row[8],
+                "warehouse_name": row[9], "signed_quantity": str(row[10]),
+                "movement_value": str(row[11]),
+            } for row in rows])
+        except ValidationError as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class ReturnsReportAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            clauses, params = [], []
+            date_from = _query_date(request, "date_from")
+            date_to = _query_date(request, "date_to")
+            return_type = request.query_params.get("return_type", "").strip()
+            status = request.query_params.get("status", "").strip()
+            if date_from:
+                clauses.append("rh.request_date >= %s")
+                params.append(date_from)
+            if date_to:
+                clauses.append("rh.request_date <= %s")
+                params.append(date_to)
+            if date_from and date_to and date_from > date_to:
+                return _error("تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.")
+            if return_type:
+                if return_type not in ("sales", "purchase"):
+                    return _error("نوع المرتجع يجب أن يكون sales أو purchase.")
+                clauses.append("rh.return_type = %s")
+                params.append(return_type)
+            if status:
+                if status not in ("received", "inspecting", "calculated", "approved", "posted", "rejected", "cancelled"):
+                    return _error("حالة المرتجع غير صحيحة.")
+                clauses.append("rh.status = %s")
+                params.append(status)
+            where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+            joins = (
+                " FROM return_headers rh "
+                "LEFT JOIN return_lines rl ON rl.return_id = rh.id "
+                "LEFT JOIN return_calculations rc ON rc.return_line_id = rl.id "
+                "LEFT JOIN branches b ON b.id = rh.branch_id "
+                "LEFT JOIN customers c ON c.id = rh.customer_id "
+                "LEFT JOIN suppliers s ON s.id = rh.supplier_id"
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(DISTINCT rh.id), "
+                    "COALESCE(SUM(rl.accepted_quantity),0), "
+                    "COALESCE(SUM(rl.rejected_quantity),0), "
+                    "COALESCE(SUM(CASE WHEN rh.return_type='sales' THEN rc.customer_due ELSE 0 END),0), "
+                    "COALESCE(SUM(CASE WHEN rh.return_type='sales' THEN rc.consumption_amount ELSE 0 END),0), "
+                    "COALESCE(SUM(CASE WHEN rh.return_type='purchase' THEN rl.accepted_quantity * rl.original_unit_price ELSE 0 END),0)"
+                    + joins + where_sql,
+                    params,
+                )
+                summary = cursor.fetchone()
+                cursor.execute(
+                    "SELECT rh.id, rh.return_no, rh.return_type, rh.status, rh.request_date, "
+                    "COALESCE(c.name, s.name, ''), b.name, "
+                    "COALESCE(SUM(rl.accepted_quantity),0), "
+                    "COALESCE(SUM(rl.rejected_quantity),0), "
+                    "COALESCE(SUM(CASE WHEN rh.return_type='sales' THEN rc.customer_due ELSE 0 END),0), "
+                    "COALESCE(SUM(CASE WHEN rh.return_type='sales' THEN rc.consumption_amount ELSE 0 END),0), "
+                    "COALESCE(SUM(CASE WHEN rh.return_type='purchase' THEN rl.accepted_quantity * rl.original_unit_price ELSE 0 END),0)"
+                    + joins + where_sql +
+                    " GROUP BY rh.id, rh.return_no, rh.return_type, rh.status, rh.request_date, c.name, s.name, b.name "
+                    "ORDER BY rh.request_date DESC, rh.id DESC LIMIT 1000",
+                    params,
+                )
+                rows = cursor.fetchall()
+            return Response({
+                "summary": {
+                    "total_returns": summary[0],
+                    "accepted_quantity": str(summary[1]),
+                    "rejected_quantity": str(summary[2]),
+                    "customer_due": str(summary[3]),
+                    "consumption_total": str(summary[4]),
+                    "supplier_credit_total": str(summary[5]),
+                },
+                "rows": [{
+                    "id": row[0], "return_no": row[1], "return_type": row[2],
+                    "status": row[3], "request_date": row[4].isoformat(),
+                    "party_name": row[5], "branch_name": row[6],
+                    "accepted_quantity": str(row[7]), "rejected_quantity": str(row[8]),
+                    "customer_due": str(row[9]), "consumption_total": str(row[10]),
+                    "supplier_credit_total": str(row[11]),
+                } for row in rows],
+            })
+        except ValidationError as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
 class DashboardAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
