@@ -43,7 +43,7 @@ requires verification on a real Windows/LAN installation.
   restart have not been physically verified.
 - Live historical sales invoice costs still need a trusted data backfill. Existing
   invoice lines with NULL cost cannot post accepted sales returns until corrected.
-- Stock inquiry, recent stock movements, and a date-filtered returns report are now implemented in the API and Arabic UI; their new CI run is pending.
+- Stock inquiry, recent stock movements, and a date-filtered returns report are implemented in the API and Arabic UI. The first report integration test exposed cross-test fixture aggregation; the report API now supports branch filtering and the regression test scopes to its fixture branch.
 
 ## Release blockers
 
