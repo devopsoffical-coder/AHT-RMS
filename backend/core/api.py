@@ -1,0 +1,308 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from uuid import uuid4
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Sum
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import (
+    Branch, Customer, CustomerBalanceTransaction, Item, PurchaseInvoice,
+    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine,
+    SalesInvoice, SalesInvoiceLine, Supplier, Warehouse,
+)
+from .services.returns import (
+    approve_return, calculate_return, customer_available_credit,
+    inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
+)
+
+
+def _error(message, status=400):
+    return Response({"error": str(message)}, status=status)
+
+
+def _decimal(value, field):
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError(f"قيمة {field} غير صحيحة.")
+    if not result.is_finite():
+        raise ValidationError(f"قيمة {field} غير صحيحة.")
+    return result
+
+
+def _return_data(header):
+    lines = []
+    for line in header.lines.select_related("item").all().order_by("id"):
+        calc = getattr(line, "calculation", None)
+        lines.append({
+            "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
+            "item_name": line.item.name, "source_line_id": line.original_invoice_line_id,
+            "requested_quantity": str(line.requested_quantity),
+            "accepted_quantity": str(line.accepted_quantity),
+            "rejected_quantity": str(line.rejected_quantity),
+            "original_unit_price": str(line.original_unit_price),
+            "rejection_reason": line.rejection_reason,
+            "calculation": None if calc is None else {
+                "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
+                "consumption_type": calc.consumption_type,
+                "accepted_gross": str(calc.accepted_gross),
+                "consumption_amount": str(calc.consumption_amount),
+                "customer_due": str(calc.customer_due),
+                "manual_reason": calc.manual_reason,
+            },
+        })
+    return {
+        "id": header.id, "return_no": header.return_no, "return_type": header.return_type,
+        "status": header.status, "request_date": header.request_date.isoformat(),
+        "branch_id": header.branch_id, "warehouse_id": header.warehouse_id,
+        "customer_id": header.customer_id, "supplier_id": header.supplier_id,
+        "original_invoice_no": (
+            header.original_sales_invoice.invoice_no if header.return_type == "sales"
+            else header.original_purchase_invoice.invoice_no
+        ),
+        "notes": header.notes, "posted_at": header.posted_at.isoformat() if header.posted_at else None,
+        "lines": lines,
+    }
+
+
+class LookupAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        kind = request.query_params.get("kind", "")
+        if kind == "branches":
+            rows = Branch.objects.filter(is_active=True).values("id", "code", "name")
+        elif kind == "warehouses":
+            rows = Warehouse.objects.filter(is_active=True).values("id", "branch_id", "code", "name")
+        elif kind == "customers":
+            rows = Customer.objects.filter(is_active=True).values("id", "code", "name", "phone")
+        elif kind == "suppliers":
+            rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
+        elif kind == "items":
+            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "unit_id")
+        else:
+            return _error("نوع البيانات المطلوبة غير معروف.")
+        return Response(list(rows))
+
+
+class InvoiceLookupAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        kind = request.query_params.get("type", "sales")
+        number = request.query_params.get("number", "").strip()
+        if kind == "sales":
+            invoices = SalesInvoice.objects.filter(status="posted")
+            if number:
+                invoices = invoices.filter(invoice_no__icontains=number)
+            return Response([{
+                "id": inv.id, "invoice_no": inv.invoice_no, "invoice_date": inv.invoice_date.isoformat(),
+                "branch_id": inv.branch_id, "customer_id": inv.customer_id,
+                "party_name": inv.customer.name,
+                "lines": [{
+                    "source_line_id": line.id, "item_id": line.item_id,
+                    "item_code": line.item.code, "item_name": line.item.name,
+                    "quantity": str(line.quantity), "unit_price": str(line.unit_price),
+                    "available_quantity": str(_available_source_quantity(line.id, "sales")),
+                } for line in inv.lines.select_related("item").all()],
+            } for inv in invoices.select_related("customer").order_by("-invoice_date")[:50]])
+        if kind == "purchase":
+            invoices = PurchaseInvoice.objects.filter(status="posted")
+            if number:
+                invoices = invoices.filter(invoice_no__icontains=number)
+            return Response([{
+                "id": inv.id, "invoice_no": inv.invoice_no, "invoice_date": inv.invoice_date.isoformat(),
+                "branch_id": inv.branch_id, "supplier_id": inv.supplier_id,
+                "party_name": inv.supplier.name,
+                "lines": [{
+                    "source_line_id": line.id, "item_id": line.item_id,
+                    "item_code": line.item.code, "item_name": line.item.name,
+                    "quantity": str(line.quantity), "unit_price": str(line.unit_cost),
+                    "available_quantity": str(_available_source_quantity(line.id, "purchase")),
+                } for line in inv.lines.select_related("item").all()],
+            } for inv in invoices.select_related("supplier").order_by("-invoice_date")[:50]])
+        return _error("نوع الفاتورة يجب أن يكون sales أو purchase.")
+
+
+def _available_source_quantity(source_line_id, return_type):
+    source = ReturnLine.objects.filter(
+        original_invoice_line_id=source_line_id,
+        return_header__return_type=return_type,
+        return_header__status__in=["received", "inspecting", "calculated", "approved", "posted"],
+    ).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+    model = SalesInvoiceLine if return_type == "sales" else PurchaseInvoiceLine
+    quantity = model.objects.values_list("quantity", flat=True).get(pk=source_line_id)
+    return quantity - source
+
+
+class ReturnListCreateAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = ReturnHeader.objects.all().order_by("-request_date", "-id")
+        kind, status = request.query_params.get("type"), request.query_params.get("status")
+        if kind:
+            rows = rows.filter(return_type=kind)
+        if status:
+            rows = rows.filter(status=status)
+        return Response([{
+            "id": x.id, "return_no": x.return_no, "return_type": x.return_type,
+            "status": x.status, "request_date": x.request_date.isoformat(),
+            "customer": x.customer.name if x.customer_id else None,
+            "supplier": x.supplier.name if x.supplier_id else None,
+            "branch": x.branch.name,
+        } for x in rows.select_related("customer", "supplier", "branch")[:200]])
+
+    @transaction.atomic
+    def post(self, request):
+        data = request.data
+        kind = data.get("return_type")
+        if kind not in ("sales", "purchase"):
+            return _error("نوع المرتجع غير صحيح.")
+        source_id = data.get("invoice_id")
+        if not source_id:
+            return _error("الفاتورة الأصلية مطلوبة.")
+        invoice_model = SalesInvoice if kind == "sales" else PurchaseInvoice
+        invoice = get_object_or_404(invoice_model, pk=source_id, status="posted")
+        return_no = str(data.get("return_no", "")).strip()
+        if not return_no:
+            return _error("رقم المرتجع مطلوب.")
+        try:
+            request_date = date.fromisoformat(str(data.get("request_date", date.today().isoformat())))
+            branch_id = int(data.get("branch_id", invoice.branch_id))
+            if branch_id != invoice.branch_id:
+                return _error("فرع المرتجع يجب أن يطابق فرع الفاتورة الأصلية.")
+            warehouse_id = data.get("warehouse_id") or None
+            if warehouse_id:
+                warehouse = get_object_or_404(Warehouse, pk=warehouse_id, branch_id=branch_id, is_active=True)
+            raw_lines = data.get("lines") or []
+            if not raw_lines:
+                return _error("يجب إضافة صنف واحد على الأقل.")
+            header_values = {
+                "return_no": return_no, "return_type": kind, "branch_id": branch_id,
+                "warehouse_id": warehouse_id, "request_date": request_date,
+                "notes": str(data.get("notes", "")).strip() or None,
+            }
+            if kind == "sales":
+                header_values.update(customer_id=invoice.customer_id, original_sales_invoice=invoice)
+            else:
+                header_values.update(supplier_id=invoice.supplier_id, original_purchase_invoice=invoice)
+            header = ReturnHeader.objects.create(**header_values)
+            seen = set()
+            for raw in raw_lines:
+                source_id = int(raw["source_line_id"])
+                if source_id in seen:
+                    return _error("لا يمكن تكرار نفس سطر الفاتورة في طلب المرتجع.")
+                seen.add(source_id)
+                source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
+                source = get_object_or_404(source_model, pk=source_id, invoice=invoice)
+                qty = _decimal(raw.get("requested_quantity"), "الكمية")
+                available = _available_source_quantity(source.pk, kind)
+                if qty <= 0 or qty > available:
+                    return _error(f"الكمية المطلوبة للصنف {source.item.name} أكبر من الكمية القابلة للارتجاع ({available}).")
+                ReturnLine.objects.create(
+                    return_header=header, item_id=source.item_id,
+                    original_invoice_line_id=source.pk, requested_quantity=qty,
+                    original_unit_price=(source.unit_price if kind == "sales" else source.unit_cost),
+                )
+            return Response(_return_data(header), status=201)
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class ReturnDetailAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, return_id):
+        header = get_object_or_404(ReturnHeader, pk=return_id)
+        return Response(_return_data(header))
+
+
+class ReturnActionAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, return_id, action):
+        try:
+            header = get_object_or_404(ReturnHeader, pk=return_id)
+            if action == "inspect":
+                line = inspect_return_line(
+                    return_id=header.pk, line_id=int(request.data["line_id"]),
+                    accepted_quantity=_decimal(request.data["accepted_quantity"], "الكمية المقبولة"),
+                    rejected_quantity=_decimal(request.data["rejected_quantity"], "الكمية المرفوضة"),
+                    rejection_reason=str(request.data.get("rejection_reason", "")),
+                )
+                return Response({"line_id": line.pk, "accepted_quantity": str(line.accepted_quantity),
+                                 "rejected_quantity": str(line.rejected_quantity)})
+            if action == "calculate":
+                manual = request.data.get("manual_inputs", {})
+                results = calculate_return(return_id=header.pk, manual_inputs=manual)
+                return Response({"status": "calculated", "lines": [{
+                    "return_line_id": x.return_line_id, "accepted_gross": str(x.accepted_gross),
+                    "consumption_amount": str(x.consumption_amount), "customer_due": str(x.customer_due),
+                    "applied_tier": x.applied_tier, "elapsed_months": x.elapsed_months,
+                } for x in results]})
+            if action == "approve":
+                result = approve_return(return_id=header.pk)
+                return Response({"status": result.status})
+            if action == "post":
+                result = post_return(return_id=header.pk, idempotency_key=str(request.data.get("idempotency_key", "")))
+                return Response({"status": result.status, "posted_at": result.posted_at.isoformat() if result.posted_at else None})
+            return _error("الإجراء المطلوب غير معروف.", 404)
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class CustomerCreditAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, customer_id):
+        customer = get_object_or_404(Customer, pk=customer_id)
+        return Response({"customer_id": customer.pk, "customer": customer.name,
+                         "available_credit": str(customer_available_credit(customer_id=customer.pk))})
+
+    def post(self, request, customer_id):
+        try:
+            operation = request.data.get("operation")
+            if operation == "use":
+                result = use_customer_credit(
+                    customer_id=customer_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
+                    document_reference=str(request.data.get("document_reference", "")),
+                    idempotency_key=str(request.data.get("idempotency_key", "")),
+                )
+                return Response({"usage_id": result.pk, "amount": str(result.amount)})
+            if operation == "refund":
+                result = refund_customer_credit(
+                    customer_id=customer_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
+                    refund_no=str(request.data.get("refund_no", "")),
+                    payment_method=str(request.data.get("payment_method", "")),
+                    idempotency_key=str(request.data.get("idempotency_key", "")),
+                )
+                return Response({"refund_id": result.pk, "refund_no": result.refund_no, "amount": str(result.amount)})
+            return _error("العملية يجب أن تكون use أو refund.")
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class DashboardAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM return_headers WHERE status='received'")
+            received = cursor.fetchone()[0]
+            cursor.execute("SELECT COUNT(*) FROM return_headers WHERE status='inspecting'")
+            inspecting = cursor.fetchone()[0]
+            cursor.execute("SELECT COALESCE(SUM(customer_due),0) FROM return_calculations rc JOIN return_lines rl ON rl.id=rc.return_line_id JOIN return_headers rh ON rh.id=rl.return_id WHERE rh.status IN ('calculated','approved')")
+            pending_due = cursor.fetchone()[0]
+            cursor.execute("SELECT COALESCE(SUM(available_credit),0) FROM v_customer_credit_balances")
+            credit_total = cursor.fetchone()[0]
+        return Response({
+            "received_returns": received, "inspecting_returns": inspecting,
+            "pending_customer_due": str(pending_due), "customer_credit_total": str(credit_total),
+        })
