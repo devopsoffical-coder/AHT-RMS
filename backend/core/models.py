@@ -169,6 +169,7 @@ class SalesInvoiceLine(models.Model):
     item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id")
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
     unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    original_unit_cost = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
 
     class Meta:
         managed = False
@@ -234,6 +235,7 @@ class ReturnLine(models.Model):
     accepted_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     rejected_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     original_unit_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    original_unit_cost = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
     rejection_reason = models.TextField(blank=True, null=True)
 
     class Meta:
