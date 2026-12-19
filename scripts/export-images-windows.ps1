@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+if (-not (Test-Path ".env")) { Copy-Item ".env.example" ".env" }
 New-Item -ItemType Directory -Force -Path "offline-bundle" | Out-Null
 docker compose build
 if ($LASTEXITCODE -ne 0) { throw "Build failed. Run this on a connected build machine." }
