@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
     ItemConsumptionTier, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine,
     SalesInvoice, SalesInvoiceLine, Supplier, Warehouse,
@@ -214,6 +214,20 @@ class ConsumptionPolicyAPIView(APIView):
                 )
                 for month, (value_type, value) in sorted(normalized.items())
             ])
+            AuditLog.objects.create(
+                entity_type="consumption_policy",
+                entity_id=rule.pk,
+                action="policy_saved",
+                details={
+                    "item_id": item.pk,
+                    "effective_from": effective_from.isoformat(),
+                    "tiers": [{
+                        "month_number": month,
+                        "value_type": value_type,
+                        "value": str(value),
+                    } for month, (value_type, value) in sorted(normalized.items())],
+                },
+            )
             return Response({
                 "id": rule.pk, "item_id": item.pk, "item_name": item.name,
                 "effective_from": rule.effective_from.isoformat(),
@@ -300,6 +314,17 @@ class ReturnListCreateAPIView(APIView):
                     original_invoice_line_id=source.pk, requested_quantity=qty,
                     original_unit_price=(source.unit_price if kind == "sales" else source.unit_cost),
                 )
+            AuditLog.objects.create(
+                entity_type="return",
+                entity_id=header.pk,
+                action="received",
+                details={
+                    "return_no": return_no,
+                    "return_type": kind,
+                    "invoice_id": invoice.pk,
+                    "line_count": len(prepared_lines),
+                },
+            )
             return Response(_return_data(header), status=201)
         except (KeyError, TypeError, ValueError, ValidationError) as exc:
             return _error(getattr(exc, "message", str(exc)))
