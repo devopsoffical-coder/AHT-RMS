@@ -303,6 +303,51 @@ class CustomerRefund(models.Model):
         db_table = "customer_refunds"
 
 
+
+class SupplierBalanceTransaction(TimeStampedModel):
+    TYPE_CHOICES = [
+        ("purchase_return_credit", "رصيد مرتجع مشتريات"),
+        ("settlement_use", "تسوية مع المورد"), ("cash_refund", "استرداد نقدي"),
+        ("adjustment", "تسوية"), ("reversal", "عكس حركة"),
+    ]
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id")
+    return_header = models.ForeignKey(ReturnHeader, on_delete=models.PROTECT, db_column="return_id", blank=True, null=True)
+    transaction_type = models.CharField(max_length=24, choices=TYPE_CHOICES)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    direction = models.SmallIntegerField()
+    reference_no = models.CharField(max_length=60, blank=True, null=True)
+    notes = models.TextField(blank=True, null=True)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+
+    class Meta:
+        managed = False
+        db_table = "supplier_balance_transactions"
+
+
+class SupplierCreditSettlement(TimeStampedModel):
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id")
+    balance_transaction = models.ForeignKey(SupplierBalanceTransaction, on_delete=models.PROTECT, db_column="balance_transaction_id")
+    document_reference = models.CharField(max_length=60)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        managed = False
+        db_table = "supplier_credit_settlements"
+
+
+class SupplierRefund(models.Model):
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id")
+    balance_transaction = models.ForeignKey(SupplierBalanceTransaction, on_delete=models.PROTECT, db_column="balance_transaction_id")
+    refund_no = models.CharField(max_length=50, unique=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    payment_method = models.CharField(max_length=20)
+    paid_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "supplier_refunds"
+
+
 class StockMovement(TimeStampedModel):
     TYPE_CHOICES = [
         ("purchase_receipt", "استلام مشتريات"), ("sales_issue", "صرف مبيعات"),
