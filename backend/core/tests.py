@@ -147,7 +147,8 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             original_invoice_line_id=self.invoice_line.pk,
             requested_quantity="3.000", original_unit_price="20.00",
         )
-        second_line.refresh_from_db()\n        self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
+        second_line.refresh_from_db()
+        self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
 
     def test_customer_credit_can_be_used_and_refunded_partially(self):
         CustomerBalanceTransaction.objects.create(
