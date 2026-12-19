@@ -8,9 +8,9 @@ Run these files against a **disposable PostgreSQL 16 database first**:
 2. `database/schema/002_integrity_and_balances.sql`
 3. `database/schema/003_posted_return_quantity_reservation.sql`
 
-Do not run migration 002 against a production database until the full test checklist below passes and a backup exists. Both scripts use transactions; PostgreSQL rolls back a failed script transaction.
+Do not run migration 002 against a production database until the full test checklist below passes and a backup exists. The SQL migrations use transactions; PostgreSQL rolls back a failed script transaction.
 
-## What migration 002 adds
+## What migrations 002 and 003 add
 
 - Optional idempotency keys with unique indexes for return headers, customer balance transactions, and stock movements. Application posting services must always supply a stable key; the database cannot infer the same business request across retries.
 - Validation that the selected warehouse belongs to the return branch.
