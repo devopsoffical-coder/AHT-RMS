@@ -6,7 +6,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test import TransactionTestCase
 
 from .models import (
-    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
     ItemConsumptionTier, PurchaseInvoice, PurchaseInvoiceLine, ReturnHeader,
     ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, Unit, Warehouse,
 )
