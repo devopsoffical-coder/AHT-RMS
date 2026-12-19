@@ -64,9 +64,14 @@ export default function App() {
     try {
       const data = await api<ReturnDetail>(`/api/returns/${id}/`);
       setSelected(data);
-      setInspection(Object.fromEntries(data.lines.map(line => [line.id, {
-        accepted: line.accepted_quantity, rejected: line.rejected_quantity, reason: line.rejection_reason || ""
-      }])));
+      const initialManual: Record<number, { amount: string; reason: string }> = {};
+      const initialInspection: Record<number, { accepted: string; rejected: string; reason: string }> = {};
+      data.lines.forEach(line => {
+        initialManual[line.id] = { amount: "", reason: "" };
+        initialInspection[line.id] = { accepted: line.accepted_quantity, rejected: line.rejected_quantity, reason: line.rejection_reason || "" };
+      });
+      setManualInputs(initialManual);
+      setInspection(initialInspection);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
   };
 
