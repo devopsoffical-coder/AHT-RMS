@@ -6,6 +6,9 @@ type InvoiceLine = { source_line_id: number; item_id: number; item_code: string;
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
+type Item = { id: number; code: string; name: string; unit_id: number };
+type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
+type Policy = { id: number; item_id: number; item_code: string; item_name: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
 type ReturnLine = { id: number; item_name: string; item_code: string; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; lines: ReturnLine[] };
 
@@ -32,6 +35,11 @@ export default function App() {
   const [returns, setReturns] = useState<ReturnRow[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [policies, setPolicies] = useState<Policy[]>([]);
+  const [policyItemId, setPolicyItemId] = useState("");
+  const [policyEffectiveFrom, setPolicyEffectiveFrom] = useState(localDate());
+  const [policyTiers, setPolicyTiers] = useState<PolicyTier[]>(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent", value: "0" })));
   const [creditCustomerId, setCreditCustomerId] = useState("");
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditAmount, setCreditAmount] = useState("");
@@ -63,7 +71,7 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { const [, , wh, cs] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers")]); setWarehouses(wh); setCustomers(cs); }
+    try { const [, , wh, cs, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setWarehouses(wh); setCustomers(cs); setItems(its); setPolicies(pol); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
   }, [loadDashboard, loadReturns]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -123,6 +131,36 @@ export default function App() {
     finally { setBusy(false); }
   };
 
+  const selectPolicyItem = (id: string) => {
+    setPolicyItemId(id);
+    const active = policies.find(p => p.item_id === Number(id) && p.is_active);
+    if (active) {
+      setPolicyEffectiveFrom(active.effective_from);
+      setPolicyTiers(Array.from({ length: 12 }, (_, i) => active.tiers.find(t => t.month_number === i + 1) || {
+        month_number: i + 1, value_type: "percent" as const, value: "0"
+      }));
+    } else {
+      setPolicyEffectiveFrom(localDate());
+      setPolicyTiers(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent" as const, value: "0" })));
+    }
+  };
+
+  const savePolicy = async () => {
+    if (!policyItemId) { setError("اختر الصنف أولاً."); return; }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api("/api/consumption-policies/", { method: "POST", body: JSON.stringify({
+        item_id: Number(policyItemId), effective_from: policyEffectiveFrom, tiers: policyTiers
+      }) });
+      setNotice("تم حفظ سياسة الاستهلاك. تم الاحتفاظ بالنسخ السابقة للمرتجعات التاريخية.");
+      const updated = await api<Policy[]>("/api/consumption-policies/");
+      setPolicies(updated);
+      const active = updated.find(p => p.item_id === Number(policyItemId) && p.is_active);
+      if (active) setPolicyEffectiveFrom(active.effective_from);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ سياسة الاستهلاك."); }
+    finally { setBusy(false); }
+  };
+
   const loadCustomerCredit = async (id: string) => {
     setCreditCustomerId(id); setCreditBalance(null);
     if (!id) return;
@@ -170,7 +208,7 @@ export default function App() {
           <button className="nav-disabled" disabled>◷ فحص المرتجعات</button>
           <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
           <button className="nav-disabled" disabled>⇄ مرتجعات الموردين</button>
-          <button className="nav-disabled" disabled>◇ الأصناف وسياسة الاستهلاك</button>
+          <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ الأصناف وسياسة الاستهلاك</button>
           <button className="nav-disabled" disabled>▥ المخزون</button>
           <button className="nav-disabled" disabled>▤ التقارير</button>
           <a href="/admin/">إدارة النظام والإعدادات ↗</a>
@@ -215,6 +253,25 @@ export default function App() {
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
               {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
               {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
+            </tbody></table></div>
+          </section>
+        ) : tab === "policies" ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">CONSUMPTION POLICY</span><h2>سياسة استهلاك الأصناف</h2><p>12 شريحة مستقلة؛ يمكن تحديد كل شهر كنسبة مئوية أو مبلغ ثابت للوحدة.</p></div></div>
+            <div className="form-grid">
+              <label>الصنف<select value={policyItemId} onChange={e => selectPolicyItem(e.target.value)}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}</select></label>
+              <label>تاريخ سريان السياسة<input type="date" value={policyEffectiveFrom} onChange={e => setPolicyEffectiveFrom(e.target.value)}/></label>
+            </div>
+            {policyItemId && <div className="table-wrap"><table><thead><tr><th>الشهر</th><th>نوع الاستهلاك</th><th>القيمة</th></tr></thead><tbody>
+              {policyTiers.map((tier, index) => <tr key={tier.month_number}><td>الشهر {tier.month_number}</td><td><select value={tier.value_type} onChange={e => setPolicyTiers(p => p.map((x, i) => i === index ? { ...x, value_type: e.target.value as "percent" | "fixed" } : x))}><option value="percent">نسبة مئوية %</option><option value="fixed">مبلغ ثابت لكل وحدة</option></select></td><td><input type="number" min="0" max={tier.value_type === "percent" ? 100 : undefined} step="0.0001" value={tier.value} onChange={e => setPolicyTiers(p => p.map((x, i) => i === index ? { ...x, value: e.target.value } : x))}/></td></tr>)}
+            </tbody></table></div>}
+            <p className="policy-note">بعد مرور أكثر من 12 شهرًا، يطلب النظام إدخال الاستهلاك يدويًا مع السبب. حفظ سياسة بتاريخ السريان نفسه يحدّث السياسة الحالية؛ أما التاريخ الأحدث فينشئ إصدارًا جديدًا ويحفظ تاريخ السياسة السابقة.</p>
+            {notice && <div className="notice">{notice}</div>}
+            <button className="primary" disabled={busy || !policyItemId} onClick={() => void savePolicy()}>حفظ سياسة الاستهلاك</button>
+            <h3>سجل السياسات</h3>
+            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>من تاريخ</th><th>حتى تاريخ</th><th>الحالة</th><th>الشرائح</th></tr></thead><tbody>
+              {policies.map(p => <tr key={p.id}><td>{p.item_code} · {p.item_name}</td><td>{p.effective_from}</td><td>{p.effective_to || "مفتوحة"}</td><td><span className="status">{p.is_active ? "نشطة" : "تاريخية"}</span></td><td>{p.tiers.length}/12</td></tr>)}
+              {!policies.length && <tr><td colSpan={5} className="empty">لا توجد سياسات استهلاك مسجلة.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "credit" ? (
