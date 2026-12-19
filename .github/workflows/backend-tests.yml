@@ -16,6 +16,7 @@ on:
     paths:
       - "backend/**"
       - "database/schema/**"
+      - "frontend/**"
       - ".github/workflows/backend-tests.yml"
   workflow_dispatch:
 
