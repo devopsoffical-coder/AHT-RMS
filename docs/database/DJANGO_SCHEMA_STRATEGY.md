@@ -13,9 +13,13 @@ The initial Django migration `core.0001_apply_postgresql_schema` applies, in ord
 1. `001_initial_schema.sql`
 2. `002_integrity_and_balances.sql`
 
-The migration is non-atomic because each SQL file contains its own transaction boundaries. The migration is forward-only; reverse operations are intentionally no-ops because dropping business data during a rollback is unsafe.
+The follow-up migration `core.0002_posted_return_quantity_reservation` applies:
 
-The existing backend container startup runs `python manage.py migrate`, so a fresh database receives the schema before Gunicorn starts.
+3. `003_posted_return_quantity_reservation.sql`
+
+Migrations are forward-only; reverse operations are intentionally no-ops because dropping business data during a rollback is unsafe. Migration 0001 is non-atomic because its SQL files contain their own transaction boundaries.
+
+The backend container startup runs `python manage.py migrate`, so a fresh database receives the schema before Gunicorn starts.
 
 ## Change procedure
 
@@ -26,12 +30,24 @@ For every future database change:
 3. Add a new Django migration that runs that SQL file.
 4. Add or update ORM mappings and PostgreSQL integration tests.
 5. Verify both SQL copies are byte-for-byte identical.
-6. Apply against a disposable PostgreSQL 16 database before merging/deployment.
+6. Apply against a disposable PostgreSQL 16 database before deployment.
 
 Do not edit an already released SQL migration. Create a new numbered migration instead.
 
-## Automated test suite\n\nInitial PostgreSQL integration smoke tests are in `backend/core/tests.py`. They check the expected tables/views, reject a warehouse from another branch, reject return quantities above the source invoice line, and reject a mismatched original price snapshot. Run them after starting the stack with:\n\n```powershell\ndocker compose exec backend python manage.py test core --verbosity 2\n```\n\nThe tests require PostgreSQL; SQLite is not a supported substitute for these trigger and constraint tests.\n\n## Current limitations
+## Automated test suite
+
+PostgreSQL integration tests are in `backend/core/tests.py`. They check the expected tables/views, branch and source-invoice integrity, return calculations, idempotent posting, customer credit use/refund, and API intake. A test also verifies that rejected quantities from a posted return remain returnable.
+
+Run from the `backend` directory:
+
+```powershell
+python manage.py test core --verbosity 2
+```
+
+The tests require PostgreSQL; SQLite is not a supported substitute for trigger and constraint tests.
+
+## Current limitations
 
 - The ORM mappings cover the current base schema; additional constraints and trigger behavior remain enforced by PostgreSQL SQL migrations.
-- The schema migration and ORM mappings have been committed, but have not yet been executed against PostgreSQL in this environment.
-- Automated PostgreSQL integration tests are the next task. A successful GitHub commit is not evidence of a successful migration run.
+- GitHub Actions has verified the original schema smoke tests on PostgreSQL 16. The newest service/API tests and frontend/Docker build must pass in the latest workflow before being considered verified.
+- A successful GitHub commit is not evidence that Windows installation, LAN operation, or backup restoration has passed.
