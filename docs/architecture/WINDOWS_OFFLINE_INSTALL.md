@@ -1,0 +1,41 @@
+# Windows Offline Installation
+
+## Server requirements
+
+- A supported 64-bit Windows machine.
+- Docker Desktop with the WSL 2 backend enabled.
+- Enough local disk space for PostgreSQL, attachments, and backups.
+- A fixed LAN IP address or a stable local DNS name.
+- Windows Firewall rule allowing inbound TCP on the configured application port (8080 by default) only from the trusted office network.
+
+## First installation (internet available)
+
+1. Install and start Docker Desktop.
+2. Clone or download this repository onto the server.
+3. Copy `.env.example` to `.env`.
+4. Change `POSTGRES_PASSWORD` and `DJANGO_SECRET_KEY` to unique private values.
+5. Run PowerShell as an administrator only when required for firewall configuration.
+6. From the repository folder, run `./scripts/start-windows.ps1`.
+7. Open `http://localhost:8080/api/health/` to verify the API and database health endpoint.
+8. Open `http://localhost:8080` from the server, then from another PC on the same LAN using the server IP.
+
+The first image build downloads base images and JavaScript/Python dependencies. Therefore, perform this initial build while internet access is available.
+
+## Running without internet
+
+After all images have been built and dependencies are present locally, normal start/stop and application use do not need internet access. Do not run `docker compose pull` while offline. Verify offline readiness by disconnecting the WAN connection and testing all workflows.
+
+For moving the installation to another computer with no internet, export the built Docker images on the connected build machine and import them on the target machine. A dedicated image export/import script and a fully tested restore package will be added before declaring the offline installer complete.
+
+## Daily operation
+
+- Start: `./scripts/start-windows.ps1`
+- Stop: `./scripts/stop-windows.ps1`
+- Backup: `./scripts/backup-windows.ps1`
+- Access from LAN: `http://SERVER-IP:8080`
+
+Do not expose PostgreSQL port 5432 to the office LAN. Only the web application port should be reachable by workstations.
+
+## Backup caution
+
+The backup script is an initial operational helper. Verify the generated dump and attachment copy, and complete a restore test before relying on it for production. Keep backups on a separate physical disk.
