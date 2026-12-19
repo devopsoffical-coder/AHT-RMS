@@ -35,10 +35,12 @@ The initial local deployment scaffold is committed:
 - Local environment template and Git ignore rules.
 - Initial Arabic RTL dashboard shell.
 - API/database health endpoint.
+- Initial PostgreSQL schema draft at `database/schema/001_initial_schema.sql`.
+- Windows Docker image export/import scripts for transferring the application to an offline server.
 - Windows start, stop, and initial backup scripts.
 - Windows LAN/offline installation notes.
 
-The dashboard is currently a visual shell. Business modules, database schema/migrations, authentication policy, return workflow, financial posting, inventory movements, backup restoration, and automated tests are not complete yet. Do not use this scaffold as a production system.
+The dashboard is currently a visual shell. The SQL schema is an initial draft and has not yet been executed or validated against PostgreSQL. Business modules, Django migrations/models, authentication policy, return workflow, financial posting, inventory movements, backup restoration, and automated tests are not complete yet. Do not use this scaffold as a production system.
 
 ## Start on Windows (development / first build)
 
