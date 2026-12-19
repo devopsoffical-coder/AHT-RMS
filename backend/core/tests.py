@@ -262,3 +262,21 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
+
+    def test_customer_credit_api_supports_partial_use_and_refund(self):
+        self.customer.opening_balance = Decimal("100.00")
+        self.customer.save(update_fields=["opening_balance"])
+        used = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
+            "operation": "use", "amount": "30.00",
+            "document_reference": "POS-INV-01", "idempotency_key": f"api-use-{self.token}",
+        }, format="json")
+        self.assertEqual(used.status_code, 200, used.data)
+        refunded = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
+            "operation": "refund", "amount": "20.00",
+            "refund_no": f"API-RF-{self.token}", "payment_method": "cash",
+            "idempotency_key": f"api-refund-{self.token}",
+        }, format="json")
+        self.assertEqual(refunded.status_code, 200, refunded.data)
+        balance = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
+        self.assertEqual(balance.status_code, 200)
+        self.assertEqual(balance.data["available_credit"], "50.00")
