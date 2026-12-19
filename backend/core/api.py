@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    Branch, Customer, CustomerBalanceTransaction, Item, PurchaseInvoice,
+    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,\n    ItemConsumptionTier, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine,
     SalesInvoice, SalesInvoiceLine, Supplier, Warehouse,
 )
@@ -144,6 +144,84 @@ def _available_source_quantity(source_line_id, return_type):
     model = SalesInvoiceLine if return_type == "sales" else PurchaseInvoiceLine
     quantity = model.objects.values_list("quantity", flat=True).get(pk=source_line_id)
     return quantity - pending - posted_accepted
+
+
+class ConsumptionPolicyAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = ItemConsumptionRule.objects.select_related("item").prefetch_related("tiers").order_by(
+            "item__name", "-effective_from"
+        )
+        return Response([{
+            "id": rule.pk, "item_id": rule.item_id, "item_code": rule.item.code,
+            "item_name": rule.item.name, "effective_from": rule.effective_from.isoformat(),
+            "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
+            "is_active": rule.is_active,
+            "tiers": [{
+                "month_number": tier.month_number, "value_type": tier.value_type,
+                "value": str(tier.value),
+            } for tier in sorted(rule.tiers.all(), key=lambda x: x.month_number)],
+        } for rule in rows])
+
+    @transaction.atomic
+    def post(self, request):
+        try:
+            item = get_object_or_404(Item, pk=request.data.get("item_id"), is_active=True)
+            effective_from = date.fromisoformat(str(request.data.get("effective_from", "")))
+            raw_tiers = request.data.get("tiers") or []
+            if len(raw_tiers) != 12:
+                return _error("يجب إدخال 12 شريحة استهلاك بالضبط.")
+            normalized = {}
+            for raw in raw_tiers:
+                month = int(raw.get("month_number"))
+                value_type = str(raw.get("value_type", ""))
+                value = _decimal(raw.get("value"), "قيمة شريحة الاستهلاك")
+                if month < 1 or month > 12 or month in normalized:
+                    return _error("أرقام الشرائح يجب أن تكون فريدة من 1 إلى 12.")
+                if value_type not in ("percent", "fixed") or value < 0:
+                    return _error("نوع أو قيمة شريحة الاستهلاك غير صحيحة.")
+                if value_type == "percent" and value > 100:
+                    return _error("نسبة الاستهلاك لا يمكن أن تتجاوز 100%.")
+                normalized[month] = (value_type, value)
+            if set(normalized) != set(range(1, 13)):
+                return _error("يجب إدخال الشرائح من الشهر 1 إلى الشهر 12 دون نقص.")
+
+            current = ItemConsumptionRule.objects.select_for_update().filter(
+                item=item, is_active=True
+            ).first()
+            if current and effective_from < current.effective_from:
+                return _error("تاريخ سريان السياسة الجديدة لا يمكن أن يسبق السياسة النشطة.")
+            if current and effective_from == current.effective_from:
+                rule = current
+                rule.effective_to = None
+                rule.after_month_12_mode = "manual"
+                rule.save(update_fields=["effective_to", "after_month_12_mode"])
+                rule.tiers.all().delete()
+            else:
+                if current:
+                    current.effective_to = effective_from - timedelta(days=1)
+                    current.is_active = False
+                    current.save(update_fields=["effective_to", "is_active"])
+                rule = ItemConsumptionRule.objects.create(
+                    item=item, effective_from=effective_from,
+                    after_month_12_mode="manual", is_active=True,
+                )
+            ItemConsumptionTier.objects.bulk_create([
+                ItemConsumptionTier(
+                    rule=rule, month_number=month, value_type=value_type, value=value
+                )
+                for month, (value_type, value) in sorted(normalized.items())
+            ])
+            return Response({
+                "id": rule.pk, "item_id": item.pk, "item_name": item.name,
+                "effective_from": rule.effective_from.isoformat(),
+                "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
+                "is_active": rule.is_active,
+                "tiers_count": 12,
+            }, status=201)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
 
 
 class ReturnListCreateAPIView(APIView):
