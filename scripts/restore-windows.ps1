@@ -43,7 +43,9 @@ if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump into PostgreS
 docker compose exec -T db pg_restore --clean --if-exists --no-owner --no-privileges -U $user -d $db /tmp/aht-rms-restore.dump
 if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services remain stopped; review PostgreSQL output and recover before restarting." }
 
-# The backend container is stopped, so its media volume can be replaced without writes.
+# The backend container is stopped; use a one-off container on the same named volume to clear stale files.
+docker compose run --rm --no-deps --entrypoint sh backend -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
+if ($LASTEXITCODE -ne 0) { throw "Could not clear the media volume safely. Application services remain stopped." }
 docker compose cp "$mediaPath/." "backend:/app/media/"
 if ($LASTEXITCODE -ne 0) { throw "Database restored, but media restore failed. Application services remain stopped; keep the backup and resolve the media copy before use." }
 
