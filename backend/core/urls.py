@@ -2,12 +2,16 @@ from django.urls import path
 from .views import health
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
-    ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView,\n    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView,
+    ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView,
+    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView,
 )
 
 urlpatterns = [
     path("health/", health, name="health"),
-    path("dashboard/", DashboardAPIView.as_view(), name="dashboard"),\n    path("stock/", StockInquiryAPIView.as_view(), name="stock-inquiry"),\n    path("stock/movements/", StockMovementsAPIView.as_view(), name="stock-movements"),\n    path("reports/returns/", ReturnsReportAPIView.as_view(), name="returns-report"),
+    path("dashboard/", DashboardAPIView.as_view(), name="dashboard"),
+    path("stock/", StockInquiryAPIView.as_view(), name="stock-inquiry"),
+    path("stock/movements/", StockMovementsAPIView.as_view(), name="stock-movements"),
+    path("reports/returns/", ReturnsReportAPIView.as_view(), name="returns-report"),
     path("lookups/", LookupAPIView.as_view(), name="lookups"),
     path("invoices/", InvoiceLookupAPIView.as_view(), name="invoice-lookup"),
     path("consumption-policies/", ConsumptionPolicyAPIView.as_view(), name="consumption-policies"),
