@@ -90,10 +90,7 @@ def calculate_return(
 
     if header.status != "inspecting":
         raise ValidationError("يجب أن يكون المرتجع في حالة قيد الفحص قبل الحساب.")
-    if header.return_type != "sales":
-        raise ValidationError("حساب استهلاك العميل مخصص لمرتجعات المبيعات فقط.")
-
-    invoice = header.original_sales_invoice
+    invoice = header.original_sales_invoice if header.return_type == "sales" else header.original_purchase_invoice
     lines = list(
         ReturnLine.objects.select_for_update()
         .filter(return_header=header)
@@ -119,7 +116,7 @@ def calculate_return(
         rule_id = None
         elapsed = _months_elapsed(invoice.invoice_date, calculation_date)
 
-        if line.accepted_quantity > 0:
+        if line.accepted_quantity > 0 and header.return_type == "sales":
             rule = (
                 ItemConsumptionRule.objects.filter(
                     item_id=line.item_id,
@@ -176,7 +173,7 @@ def calculate_return(
                         consumption = money(line.accepted_quantity * tier.value)
                     consumption = min(consumption, gross)
 
-        due = money(gross - consumption)
+        due = money(gross - consumption) if header.return_type == "sales" else ZERO
         calculation, _ = ReturnCalculation.objects.update_or_create(
             return_line=line,
             defaults={
@@ -199,6 +196,7 @@ def calculate_return(
     header.save(update_fields=["status"])
     _audit("return", header.pk, "calculated", {
         "calculation_date": calculation_date.isoformat(),
+        "return_type": header.return_type,
         "accepted_gross": str(sum((x.accepted_gross for x in results), ZERO)),
         "consumption": str(sum((x.consumption_amount for x in results), ZERO)),
         "customer_due": str(sum((x.customer_due for x in results), ZERO)),
