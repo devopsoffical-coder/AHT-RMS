@@ -5,6 +5,7 @@ type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purcha
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
+type Customer = { id: number; code: string; name: string; phone: string | null };
 type ReturnLine = { id: number; item_name: string; item_code: string; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; lines: ReturnLine[] };
 
@@ -30,6 +31,14 @@ export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [creditCustomerId, setCreditCustomerId] = useState("");
+  const [creditBalance, setCreditBalance] = useState<string | null>(null);
+  const [creditAmount, setCreditAmount] = useState("");
+  const [creditReference, setCreditReference] = useState("");
+  const [refundNo, setRefundNo] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [notice, setNotice] = useState("");
   const [manualInputs, setManualInputs] = useState<Record<number, { amount: string; reason: string }>>({});
   const [selected, setSelected] = useState<ReturnDetail | null>(null);
   const [error, setError] = useState("");
@@ -54,7 +63,7 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { const [, , wh] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses")]); setWarehouses(wh); }
+    try { const [, , wh, cs] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers")]); setWarehouses(wh); setCustomers(cs); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
   }, [loadDashboard, loadReturns]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -114,6 +123,32 @@ export default function App() {
     finally { setBusy(false); }
   };
 
+  const loadCustomerCredit = async (id: string) => {
+    setCreditCustomerId(id); setCreditBalance(null);
+    if (!id) return;
+    try {
+      const result = await api<{ available_credit: string }>(`/api/customers/${id}/credit/`);
+      setCreditBalance(result.available_credit);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل رصيد العميل."); }
+  };
+
+  const submitCredit = async (operation: "use" | "refund") => {
+    if (!creditCustomerId || !creditAmount.trim()) { setError("اختر العميل وأدخل المبلغ."); return; }
+    setBusy(true); setError(""); setNotice("");
+    const key = `credit-${operation}-${creditCustomerId}-${Date.now()}`;
+    const body = operation === "use"
+      ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
+      : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
+    try {
+      await api(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
+      const result = await api<{ available_credit: string }>(`/api/customers/${creditCustomerId}/credit/`);
+      setCreditBalance(result.available_credit); setCreditAmount("");
+      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : "تم تسجيل الاسترداد النقدي.");
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية الرصيد."); }
+    finally { setBusy(false); }
+  };
+
   const inspectLine = async (line: ReturnLine) => {
     const value = inspection[line.id];
     if (!value) return;
@@ -133,7 +168,7 @@ export default function App() {
           <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>
           <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>
           <button className="nav-disabled" disabled>◷ فحص المرتجعات</button>
-          <button className="nav-disabled" disabled>▤ أرصدة العملاء</button>
+          <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
           <button className="nav-disabled" disabled>⇄ مرتجعات الموردين</button>
           <button className="nav-disabled" disabled>◇ الأصناف وسياسة الاستهلاك</button>
           <button className="nav-disabled" disabled>▥ المخزون</button>
@@ -181,6 +216,20 @@ export default function App() {
               {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
               {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
             </tbody></table></div>
+          </section>
+        ) : tab === "credit" ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">CUSTOMER CREDIT</span><h2>أرصدة العملاء وتسوية المستحقات</h2><p>استخدم الرصيد جزئيًا في مستند جديد أو سجّل استردادًا نقديًا جزئيًا.</p></div></div>
+            <div className="form-grid">
+              <label>العميل<select value={creditCustomerId} onChange={e => void loadCustomerCredit(e.target.value)}><option value="">اختر العميل</option>{customers.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>
+              <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
+              <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => setCreditReference(e.target.value)} placeholder="رقم الفاتورة أو المستند"/></label>
+              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => setRefundNo(e.target.value)} placeholder="رقم الإيصال"/></label>
+              <label>طريقة الدفع<select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
+            </div>
+            {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
+            {notice && <div className="notice">{notice}</div>}
+            <div className="quick-actions"><button disabled={busy || !creditCustomerId} onClick={() => void submitCredit("use")}>استخدام الرصيد في شراء</button><button disabled={busy || !creditCustomerId} onClick={() => void submitCredit("refund")}>استرداد نقدي جزئي</button></div>
           </section>
         ) : (
           <>
