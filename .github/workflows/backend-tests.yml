@@ -10,6 +10,7 @@ on:
     paths:
       - "backend/**"
       - "database/schema/**"
+      - "frontend/**"
       - ".github/workflows/backend-tests.yml"
   pull_request:
     paths:
@@ -61,3 +62,12 @@ jobs:
       - name: Run PostgreSQL-backed Django tests
         working-directory: backend
         run: python manage.py test core --verbosity 2
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build Arabic RTL frontend
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
