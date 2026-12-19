@@ -13,11 +13,12 @@ The initial Django migration `core.0001_apply_postgresql_schema` applies, in ord
 1. `001_initial_schema.sql`
 2. `002_integrity_and_balances.sql`
 
-The follow-up migration `core.0002_posted_return_quantity_reservation` applies:
+The follow-up migrations apply:
 
-3. `003_posted_return_quantity_reservation.sql`
+3. `core.0002_posted_return_quantity_reservation` → `003_posted_return_quantity_reservation.sql`
+4. `core.0003_supplier_credit_ledger` → `004_supplier_credit_ledger.sql`
 
-Migrations are forward-only; reverse operations are intentionally no-ops because dropping business data during a rollback is unsafe. Migration 0001 is non-atomic because its SQL files contain their own transaction boundaries.
+Migrations are forward-only; reverse operations are intentionally no-ops because dropping business data during a rollback is unsafe. Migrations 0001 and 0003 are non-atomic because their SQL files contain their own transaction boundaries.
 
 The backend container startup runs `python manage.py migrate`, so a fresh database receives the schema before Gunicorn starts.
 
@@ -36,7 +37,7 @@ Do not edit an already released SQL migration. Create a new numbered migration i
 
 ## Automated test suite
 
-PostgreSQL integration tests are in `backend/core/tests.py`. They check the expected tables/views, branch and source-invoice integrity, return calculations, idempotent posting, customer credit use/refund, and API intake. A test also verifies that rejected quantities from a posted return remain returnable.
+PostgreSQL integration tests are in `backend/core/tests.py`. They check the expected tables/views, branch and source-invoice integrity, return calculations, idempotent posting, customer and supplier credit settlement/refund, and API intake. A test also verifies that rejected quantities from a posted return remain returnable.
 
 Run from the `backend` directory:
 
