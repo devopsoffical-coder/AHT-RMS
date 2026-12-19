@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Mapping
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Sum
+from django.utils import timezone
+
+from .models import (
+    AuditLog,
+    Customer,
+    CustomerBalanceTransaction,
+    CustomerCreditUsage,
+    CustomerRefund,
+    ItemConsumptionRule,
+    ItemConsumptionTier,
+    ReturnCalculation,
+    ReturnHeader,
+    ReturnLine,
+    StockMovement,
+)
+
+MONEY = Decimal("0.01")
+ZERO = Decimal("0.00")
+
+
+def money(value: Decimal) -> Decimal:
+    return Decimal(value).quantize(MONEY, rounding=ROUND_HALF_UP)
+
+
+def _audit(entity_type: str, entity_id: int, action: str, details: dict) -> None:
+    AuditLog.objects.create(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        action=action,
+        details=details,
+    )
+
+
+def _months_elapsed(start: date, end: date) -> int:
+    if end < start:
+        raise ValidationError("تاريخ الحساب لا يمكن أن يسبق تاريخ الفاتورة الأصلية.")
+    return (end.year - start.year) * 12 + end.month - start.month
+
+
+@transaction.atomic
+def inspect_return_line(
+    *, return_id: int, line_id: int, accepted_quantity: Decimal,
+    rejected_quantity: Decimal, rejection_reason: str = "",
+) -> ReturnLine:
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    if header.status not in ("received", "inspecting"):
+        raise ValidationError("لا يمكن تعديل الفحص بعد انتهاء مرحلة الفحص.")
+    line = ReturnLine.objects.select_for_update().get(pk=line_id, return_header=header)
+    accepted = Decimal(accepted_quantity)
+    rejected = Decimal(rejected_quantity)
+    if accepted < 0 or rejected < 0 or accepted + rejected != line.requested_quantity:
+        raise ValidationError("يجب توزيع كامل الكمية المطلوبة بين المقبول والمرفوض.")
+    if rejected > 0 and not rejection_reason.strip():
+        raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
+    line.accepted_quantity = accepted
+    line.rejected_quantity = rejected
+    line.rejection_reason = rejection_reason.strip() or None
+    line.save(update_fields=["accepted_quantity", "rejected_quantity", "rejection_reason"])
+    if header.status == "received":
+        header.status = "inspecting"
+        header.save(update_fields=["status"])
+    _audit("return", header.pk, "line_inspected", {
+        "line_id": line.pk,
+        "accepted_quantity": str(accepted),
+        "rejected_quantity": str(rejected),
+        "rejection_reason": line.rejection_reason,
+    })
+    return line
+
+
+@transaction.atomic
+def calculate_return(
+    *, return_id: int, calculation_date: date | None = None,
+    manual_inputs: Mapping[int, Mapping[str, object]] | None = None,
+) -> list[ReturnCalculation]:
+    calculation_date = calculation_date or timezone.localdate()
+    manual_inputs = manual_inputs or {}
+    header = ReturnHeader.objects.select_for_update().select_related(
+        "original_sales_invoice", "original_purchase_invoice"
+    ).get(pk=return_id)
+
+    if header.status != "inspecting":
+        raise ValidationError("يجب أن يكون المرتجع في حالة قيد الفحص قبل الحساب.")
+    if header.return_type != "sales":
+        raise ValidationError("حساب استهلاك العميل مخصص لمرتجعات المبيعات فقط.")
+
+    invoice = header.original_sales_invoice
+    lines = list(
+        ReturnLine.objects.select_for_update()
+        .filter(return_header=header)
+        .select_related("item")
+        .order_by("pk")
+    )
+    if not lines:
+        raise ValidationError("لا يمكن حساب مرتجع بدون أصناف.")
+    if any(
+        line.accepted_quantity + line.rejected_quantity != line.requested_quantity
+        for line in lines
+    ):
+        raise ValidationError("يجب إنهاء فحص جميع الكميات قبل الحساب.")
+
+    results: list[ReturnCalculation] = []
+    for line in lines:
+        gross = money(line.accepted_quantity * line.original_unit_price)
+        consumption = ZERO
+        applied_tier = None
+        consumption_type = None
+        rate_or_unit = ZERO
+        manual_reason = None
+        rule_id = None
+        elapsed = _months_elapsed(invoice.invoice_date, calculation_date)
+
+        if line.accepted_quantity > 0:
+            rule = (
+                ItemConsumptionRule.objects.filter(
+                    item_id=line.item_id,
+                    is_active=True,
+                    effective_from__lte=invoice.invoice_date,
+                )
+                .filter(effective_to__isnull=True)
+                .order_by("-effective_from")
+                .first()
+            )
+            if rule is None:
+                rule = (
+                    ItemConsumptionRule.objects.filter(
+                        item_id=line.item_id,
+                        is_active=True,
+                        effective_from__lte=invoice.invoice_date,
+                    )
+                    .filter(effective_to__gte=invoice.invoice_date)
+                    .order_by("-effective_from")
+                    .first()
+                )
+
+            if rule:
+                rule_id = rule.pk
+                if elapsed >= 12:
+                    supplied = manual_inputs.get(line.pk)
+                    if not supplied:
+                        raise ValidationError(
+                            f"الصنف {line.item.name}: يلزم إدخال الاستهلاك اليدوي وسببه بعد 12 شهرًا."
+                        )
+                    consumption = money(Decimal(str(supplied.get("amount", "0"))))
+                    manual_reason = str(supplied.get("reason", "")).strip()
+                    if not manual_reason:
+                        raise ValidationError("سبب الاستهلاك اليدوي مطلوب.")
+                    if consumption < 0 or consumption > gross:
+                        raise ValidationError("الاستهلاك اليدوي يجب أن يكون بين صفر وقيمة المرتجع المقبول.")
+                    consumption_type = "manual"
+                    rate_or_unit = consumption
+                else:
+                    tier_number = max(1, elapsed)
+                    tier = ItemConsumptionTier.objects.filter(
+                        rule=rule, month_number=tier_number
+                    ).first()
+                    if tier is None:
+                        raise ValidationError(
+                            f"لا توجد شريحة استهلاك للشهر رقم {tier_number} للصنف {line.item.name}."
+                        )
+                    applied_tier = tier_number
+                    consumption_type = tier.value_type
+                    rate_or_unit = tier.value
+                    if tier.value_type == "percent":
+                        consumption = money(gross * tier.value / Decimal("100"))
+                    else:
+                        consumption = money(line.accepted_quantity * tier.value)
+                    consumption = min(consumption, gross)
+
+        due = money(gross - consumption)
+        calculation, _ = ReturnCalculation.objects.update_or_create(
+            return_line=line,
+            defaults={
+                "policy_rule_id": rule_id,
+                "invoice_date_snapshot": invoice.invoice_date,
+                "calculation_date": calculation_date,
+                "elapsed_months": elapsed,
+                "applied_tier": applied_tier,
+                "consumption_type": consumption_type,
+                "consumption_rate_or_unit": rate_or_unit,
+                "accepted_gross": gross,
+                "consumption_amount": consumption,
+                "customer_due": due,
+                "manual_reason": manual_reason,
+            },
+        )
+        results.append(calculation)
+
+    header.status = "calculated"
+    header.save(update_fields=["status"])
+    _audit("return", header.pk, "calculated", {
+        "calculation_date": calculation_date.isoformat(),
+        "accepted_gross": str(sum((x.accepted_gross for x in results), ZERO)),
+        "consumption": str(sum((x.consumption_amount for x in results), ZERO)),
+        "customer_due": str(sum((x.customer_due for x in results), ZERO)),
+    })
+    return results
+
+
+@transaction.atomic
+def approve_return(*, return_id: int) -> ReturnHeader:
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    if header.status != "calculated":
+        raise ValidationError("لا يمكن اعتماد المرتجع قبل إتمام الحساب.")
+    if not ReturnCalculation.objects.filter(return_line__return_header=header).exists():
+        raise ValidationError("لا توجد نتائج حساب محفوظة لهذا المرتجع.")
+    header.status = "approved"
+    header.save(update_fields=["status"])
+    _audit("return", header.pk, "approved", {})
+    return header
+
+
+@transaction.atomic
+def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
+    if not idempotency_key or len(idempotency_key) > 100:
+        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
+    header = ReturnHeader.objects.select_for_update().select_related(
+        "customer", "warehouse"
+    ).get(pk=return_id)
+
+    if header.status == "posted":
+        if header.idempotency_key and header.idempotency_key != idempotency_key:
+            raise ValidationError("هذا المرتجع مرحّل بالفعل بمفتاح تنفيذ مختلف.")
+        return header
+    if header.status != "approved":
+        raise ValidationError("يجب اعتماد المرتجع قبل الترحيل.")
+    if not header.warehouse_id:
+        raise ValidationError("يجب تحديد مخزن للمرتجع قبل الترحيل.")
+
+    collision = ReturnHeader.objects.filter(idempotency_key=idempotency_key).exclude(pk=header.pk).exists()
+    if collision:
+        raise ValidationError("مفتاح التنفيذ مستخدم في مرتجع آخر.")
+
+    lines = list(
+        ReturnLine.objects.select_for_update()
+        .filter(return_header=header)
+        .order_by("pk")
+    )
+    if not lines:
+        raise ValidationError("لا يمكن ترحيل مرتجع بدون أصناف.")
+
+    if header.return_type == "sales":
+        calculations = {
+            c.return_line_id: c
+            for c in ReturnCalculation.objects.filter(return_line__return_header=header)
+        }
+        if len(calculations) != len(lines):
+            raise ValidationError("نتائج حساب بعض الأصناف غير موجودة.")
+        due_total = money(sum((calculations[x.pk].customer_due for x in lines), ZERO))
+        if due_total > 0:
+            CustomerBalanceTransaction.objects.create(
+                customer=header.customer,
+                return_header=header,
+                transaction_type="return_credit",
+                amount=due_total,
+                direction=1,
+                reference_no=header.return_no,
+                notes="رصيد ناتج عن مرتجع مبيعات",
+                idempotency_key=f"return:{header.pk}:credit",
+            )
+        movement_type = "sales_return"
+        direction = 1
+    else:
+        movement_type = "purchase_return"
+        direction = -1
+
+    for line in lines:
+        if line.accepted_quantity <= 0:
+            continue
+        StockMovement.objects.create(
+            warehouse=header.warehouse,
+            item=line.item,
+            return_header=header,
+            movement_type=movement_type,
+            quantity=line.accepted_quantity,
+            direction=direction,
+            unit_cost=ZERO,
+            reference_no=header.return_no,
+            idempotency_key=f"return:{header.pk}:line:{line.pk}:stock",
+        )
+
+    header.idempotency_key = idempotency_key
+    header.status = "posted"
+    header.posted_at = timezone.now()
+    header.save(update_fields=["idempotency_key", "status", "posted_at"])
+    _audit("return", header.pk, "posted", {
+        "return_type": header.return_type,
+        "accepted_lines": len([x for x in lines if x.accepted_quantity > 0]),
+        "customer_credit": str(due_total) if header.return_type == "sales" else "0.00",
+        "stock_direction": direction,
+    })
+    return header
+
+
+def customer_available_credit(*, customer_id: int) -> Decimal:
+    customer = Customer.objects.get(pk=customer_id)
+    movement_total = CustomerBalanceTransaction.objects.filter(
+        customer_id=customer_id
+    ).aggregate(total=Sum("amount"))["total"] or ZERO
+    signed_total = ZERO
+    rows = CustomerBalanceTransaction.objects.filter(customer_id=customer_id).values_list("amount", "direction")
+    for amount, direction in rows:
+        signed_total += amount * direction
+    return money(customer.opening_balance + signed_total)
+
+
+@transaction.atomic
+def use_customer_credit(
+    *, customer_id: int, amount: Decimal, document_reference: str, idempotency_key: str,
+) -> CustomerCreditUsage:
+    value = money(Decimal(amount))
+    if value <= 0:
+        raise ValidationError("قيمة استخدام الرصيد يجب أن تكون أكبر من صفر.")
+    if not document_reference.strip() or not idempotency_key:
+        raise ValidationError("مرجع المستند ومفتاح منع التكرار مطلوبان.")
+    customer = Customer.objects.select_for_update().get(pk=customer_id)
+    existing = CustomerBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
+    if existing:
+        usage = CustomerCreditUsage.objects.filter(balance_transaction=existing).first()
+        if usage:
+            return usage
+        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+    available = customer_available_credit(customer_id=customer.pk)
+    if value > available:
+        raise ValidationError("قيمة الاستخدام أكبر من رصيد العميل المتاح.")
+    movement = CustomerBalanceTransaction.objects.create(
+        customer=customer,
+        transaction_type="purchase_use",
+        amount=value,
+        direction=-1,
+        reference_no=document_reference,
+        idempotency_key=idempotency_key,
+    )
+    return CustomerCreditUsage.objects.create(
+        customer=customer,
+        balance_transaction=movement,
+        document_reference=document_reference,
+        amount=value,
+    )
+
+
+@transaction.atomic
+def refund_customer_credit(
+    *, customer_id: int, amount: Decimal, refund_no: str,
+    payment_method: str, idempotency_key: str,
+) -> CustomerRefund:
+    value = money(Decimal(amount))
+    if value <= 0:
+        raise ValidationError("قيمة الاسترداد يجب أن تكون أكبر من صفر.")
+    if not refund_no.strip() or not payment_method.strip() or not idempotency_key:
+        raise ValidationError("رقم الاسترداد وطريقة الدفع ومفتاح منع التكرار مطلوبة.")
+    customer = Customer.objects.select_for_update().get(pk=customer_id)
+    existing = CustomerBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
+    if existing:
+        refund = CustomerRefund.objects.filter(balance_transaction=existing).first()
+        if refund:
+            return refund
+        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+    available = customer_available_credit(customer_id=customer.pk)
+    if value > available:
+        raise ValidationError("قيمة الاسترداد أكبر من رصيد العميل المتاح.")
+    movement = CustomerBalanceTransaction.objects.create(
+        customer=customer,
+        transaction_type="cash_refund",
+        amount=value,
+        direction=-1,
+        reference_no=refund_no,
+        idempotency_key=idempotency_key,
+    )
+    return CustomerRefund.objects.create(
+        customer=customer,
+        balance_transaction=movement,
+        refund_no=refund_no,
+        amount=value,
+        payment_method=payment_method,
+        paid_at=timezone.now(),
+    )
