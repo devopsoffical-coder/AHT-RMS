@@ -8,7 +8,7 @@ from django.test import TransactionTestCase
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
     ItemConsumptionTier, PurchaseInvoice, PurchaseInvoiceLine, ReturnHeader,
-    ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, Unit, Warehouse,
+    ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, SupplierBalanceTransaction, Unit, Warehouse,
 )
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
@@ -305,6 +305,23 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         balance = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
+
+    def test_supplier_credit_api_supports_partial_settlement(self):
+        supplier = Supplier.objects.create(code=f"API-S-{self.token}", name="API Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="40.00",
+            direction=1, reference_no="OPEN-SUP", idempotency_key=f"seed-sup-{self.token}",
+        )
+        balance = self.client.get(f"/api/suppliers/{supplier.pk}/credit/")
+        self.assertEqual(balance.status_code, 200)
+        self.assertEqual(balance.data["available_credit"], "40.00")
+        used = self.client.post(f"/api/suppliers/{supplier.pk}/credit/", {
+            "operation": "use", "amount": "10.00",
+            "document_reference": "SUP-SETTLE-01", "idempotency_key": f"api-sup-use-{self.token}",
+        }, format="json")
+        self.assertEqual(used.status_code, 200, used.data)
+        balance = self.client.get(f"/api/suppliers/{supplier.pk}/credit/")
+        self.assertEqual(balance.data["available_credit"], "30.00")
 
     def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
         tiers = [{
