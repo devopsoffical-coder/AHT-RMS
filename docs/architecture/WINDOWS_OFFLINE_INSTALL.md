@@ -31,8 +31,9 @@ For moving the installation to another computer with no internet, use the image 
 
 - Start: `./scripts/start-windows.ps1`
 - Stop: `./scripts/stop-windows.ps1`
-- Create operator: `./scripts/create-admin-windows.ps1` (first setup only)\n- Backup: `./scripts/backup-windows.ps1`
-- Restore (destructive; requires explicit `RESTORE` confirmation): `./scripts/restore-windows.ps1 -DumpFile .\\backups\\aht-rms-YYYYMMDD-HHMMSS.dump -MediaFolder .\\backups\\media-YYYYMMDD-HHMMSS`
+- Create operator: `./scripts/create-admin-windows.ps1` (first setup only)
+- Backup: `./scripts/backup-windows.ps1`
+- Restore (destructive; requires explicit `RESTORE` confirmation): `./scripts/restore-windows.ps1 -DumpFile .\backups\aht-rms-YYYYMMDD-HHMMSS.dump -MediaFolder .\backups\media-YYYYMMDD-HHMMSS`
 - Access from LAN: `http://SERVER-IP:8080`
 
 Do not expose PostgreSQL port 5432 to the office LAN. Only the web application port should be reachable by workstations.
