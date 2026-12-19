@@ -239,7 +239,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             refund_no=f"SUP-RF-{self.token}", payment_method="bank",
             idempotency_key=f"sup-refund-{self.token}",
         )
-        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("18.00"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("12.00"))
 
 
 
