@@ -306,6 +306,16 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
 
+    def test_dashboard_includes_supplier_credit_total(self):
+        supplier = Supplier.objects.create(code=f"DASH-S-{self.token}", name="Dashboard Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="25.00",
+            direction=1, reference_no="DASH-OPEN", idempotency_key=f"dash-sup-{self.token}",
+        )
+        response = self.client.get("/api/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["supplier_credit_total"], "25.00")
+
     def test_supplier_credit_api_supports_partial_settlement(self):
         supplier = Supplier.objects.create(code=f"API-S-{self.token}", name="API Supplier")
         SupplierBalanceTransaction.objects.create(
