@@ -294,6 +294,8 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     else:
         movement_type = "purchase_return"
         direction = -1
+        # Serialize purchase-return credits with concurrent supplier settlements.
+        Supplier.objects.select_for_update().get(pk=header.supplier_id)
         supplier_credit = money(sum(
             (line.accepted_quantity * line.original_unit_price for line in lines), ZERO
         ))
