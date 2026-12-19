@@ -60,7 +60,7 @@ The deliverable must include:
 
 - Start the complete system on a clean supported machine using the documented steps.
 - Open the application from a second PC on the same LAN.
-- Disconnect Internet access and verify login-free single-operator workflow, return intake, partial acceptance/rejection, consumption calculation, customer credit, partial credit use/refund, and stock operations.
+- Disconnect Internet access and verify the authenticated single-operator workflow, return intake, partial acceptance/rejection, consumption calculation, customer credit, partial credit use/refund, and stock operations.
 - Restart the server and verify all records and attachments remain available.
 - Back up, restore to a clean environment, and verify records and attachments.
 - Verify no required browser asset or API request points to a public Internet host.
