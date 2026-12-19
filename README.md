@@ -38,11 +38,13 @@ The initial local deployment scaffold is committed:
 - Initial PostgreSQL schema at `database/schema/001_initial_schema.sql`.
 - Database hardening migration `database/schema/002_integrity_and_balances.sql` for return-source validation, lifecycle checks, idempotency indexes, and ledger-derived balance views.
 - Database migration notes and validation checklist at `docs/database/SCHEMA_002_NOTES.md`.
+- Django ORM mappings in `backend/core/models.py` and SQL-authoritative migration `backend/core/migrations/0001_apply_postgresql_schema.py`.
+- Django schema ownership and migration procedure at `docs/database/DJANGO_SCHEMA_STRATEGY.md`.
 - Windows Docker image export/import scripts for transferring the application to an offline server.
 - Windows start, stop, and initial backup scripts.
 - Windows LAN/offline installation notes.
 
-The dashboard is currently a visual shell. SQL schema files 001 and 002 are committed but have not yet been executed or validated against PostgreSQL. Business modules, Django migrations/models, authentication policy, return workflow, financial posting, inventory movements, backup restoration, and automated tests are not complete yet. Do not use this scaffold as a production system.
+The dashboard is currently a visual shell. SQL schema files 001 and 002 are committed but have not yet been executed or validated against PostgreSQL. Business APIs and workflow services, authentication policy, financial posting, inventory movements, backup restoration, and automated PostgreSQL integration tests are not complete yet. Django ORM mappings and the initial SQL-backed migration have been committed but remain unexecuted/unverified. Do not use this scaffold as a production system.
 
 ## Start on Windows (development / first build)
 
