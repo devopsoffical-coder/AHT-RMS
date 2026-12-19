@@ -30,7 +30,7 @@ For every future database change:
 
 Do not edit an already released SQL migration. Create a new numbered migration instead.
 
-## Current limitations
+## Automated test suite\n\nInitial PostgreSQL integration smoke tests are in `backend/core/tests.py`. They check the expected tables/views, reject a warehouse from another branch, reject return quantities above the source invoice line, and reject a mismatched original price snapshot. Run them after starting the stack with:\n\n```powershell\ndocker compose exec backend python manage.py test core --verbosity 2\n```\n\nThe tests require PostgreSQL; SQLite is not a supported substitute for these trigger and constraint tests.\n\n## Current limitations
 
 - The ORM mappings cover the current base schema; additional constraints and trigger behavior remain enforced by PostgreSQL SQL migrations.
 - The schema migration and ORM mappings have been committed, but have not yet been executed against PostgreSQL in this environment.
