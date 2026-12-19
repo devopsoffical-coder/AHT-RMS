@@ -221,9 +221,7 @@ def approve_return(*, return_id: int) -> ReturnHeader:
 def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     if not idempotency_key or len(idempotency_key) > 100:
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
-    header = ReturnHeader.objects.select_for_update().select_related(
-        "customer", "warehouse"
-    ).get(pk=return_id)
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
 
     if header.status == "posted":
         if header.idempotency_key and header.idempotency_key != idempotency_key:
