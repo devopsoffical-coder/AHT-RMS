@@ -256,7 +256,7 @@ export default function App() {
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button>{error.includes("تسجيل الدخول") && <a href="/admin/">تسجيل الدخول</a>}</div>}
         {selected ? (
           <section className="panel">
