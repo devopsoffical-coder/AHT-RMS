@@ -32,9 +32,7 @@ requires verification on a real Windows/LAN installation.
 
 - GitHub Actions run 76 passed end-to-end on commit
   `b989f973d4568550509fa5a752eb201b243c0434`.
-- A later run, #77 (ID `50554465745`), is validating the historical-cost migration
-  and regression test. PostgreSQL tests, frontend build, and Compose validation
-  have passed in its latest observed steps; offline image build is still running.
+- A later run, #77 (ID `50554465745`), passed end-to-end, validating the historical-cost migration and regression test, frontend build, Compose configuration, and offline image builds.
 - The Windows restore script now stops frontend/backend traffic before restore,
   clears stale media files, restores database and media, restarts services, and
   checks the API health endpoint. This script has not yet been physically tested
@@ -43,13 +41,13 @@ requires verification on a real Windows/LAN installation.
   restart have not been physically verified.
 - Live historical sales invoice costs still need a trusted data backfill. Existing
   invoice lines with NULL cost cannot post accepted sales returns until corrected.
-- Stock inquiry, recent stock movements, and a date-filtered returns report are implemented in the API and Arabic UI. The first report integration test exposed cross-test fixture aggregation; the report API now supports branch filtering and the regression test scopes to its fixture branch.
+- Stock inquiry, recent stock movements, and a date-filtered returns report are implemented in the API and Arabic UI. Run #89 exposed cross-test fixture aggregation in the report test; branch filtering was added and run #92 is validating the correction.
 
 ## Release blockers
 
 1. Backfill and verify historical inventory costs for applicable sales invoice
    lines before processing their accepted sales returns.
-2. Implement and test the report center and stock inquiry / movement screens.
+2. Verify report totals and stock inquiry / movement screens against representative business data.
 3. Physically verify installation, LAN access, offline restart, and backup/restore
    on the target Windows server.
 4. Run complete end-to-end scenarios with representative business data.
@@ -57,9 +55,10 @@ requires verification on a real Windows/LAN installation.
 ## Acceptance checklist
 
 - [x] GitHub Actions run 76 succeeded end-to-end.
-- [ ] GitHub Actions run 77 (historical sales-cost snapshot change) succeeds end-to-end.
+- [x] GitHub Actions run 77 (historical sales-cost snapshot change) succeeds end-to-end.
+- [ ] GitHub Actions run 92 (stock and returns report integration) succeeds end-to-end.
 - [ ] Historical costs are backfilled and verified for the live invoice dataset.
-- [ ] Reports and stock inquiry / movement screens are implemented and tested.
+- [ ] Reports and stock inquiry / movement screens pass end-to-end verification with representative data.
 - [ ] Windows installation succeeds on a clean target machine.
 - [ ] Another LAN workstation can use the app without PostgreSQL being exposed.
 - [ ] The app restarts without internet access after image import.
