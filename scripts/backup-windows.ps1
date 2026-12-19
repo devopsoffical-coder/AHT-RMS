@@ -9,7 +9,11 @@ Get-Content $envFile | ForEach-Object {
 }
 $db = if ($values.POSTGRES_DB) { $values.POSTGRES_DB } else { "aht_rms" }
 $user = if ($values.POSTGRES_USER) { $values.POSTGRES_USER } else { "aht_rms" }
-docker compose exec -T db pg_dump -U $user -d $db -Fc | Set-Content -Encoding Byte "backups/db-$timestamp.dump"
+$dumpName = "aht-rms-$timestamp.dump"
+docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
 if ($LASTEXITCODE -ne 0) { throw "Database backup failed." }
+docker compose cp "db:/tmp/$dumpName" "backups/$dumpName"
+docker compose exec -T backend mkdir -p /app/media
 docker compose cp backend:/app/media "backups/media-$timestamp"
-Write-Host "Backup created under backups/. Keep a second copy on a separate disk."
+if ($LASTEXITCODE -ne 0) { throw "Attachment backup failed." }
+Write-Host "Backup created under backups/. Verify it and keep a second copy on a separate disk."
