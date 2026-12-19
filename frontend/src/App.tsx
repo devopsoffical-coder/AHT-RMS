@@ -6,6 +6,7 @@ type InvoiceLine = { source_line_id: number; item_id: number; item_code: string;
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
+type Supplier = { id: number; code: string; name: string; phone: string | null };
 type Item = { id: number; code: string; name: string; unit_id: number };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
@@ -35,12 +36,15 @@ export default function App() {
   const [returns, setReturns] = useState<ReturnRow[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [policyItemId, setPolicyItemId] = useState("");
   const [policyEffectiveFrom, setPolicyEffectiveFrom] = useState(localDate());
   const [policyTiers, setPolicyTiers] = useState<PolicyTier[]>(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent", value: "0" })));
   const [creditCustomerId, setCreditCustomerId] = useState("");
+  const [creditSupplierId, setCreditSupplierId] = useState("");
+  const [supplierCreditBalance, setSupplierCreditBalance] = useState<string | null>(null);
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditReference, setCreditReference] = useState("");
@@ -71,7 +75,7 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { const [, , wh, cs, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setWarehouses(wh); setCustomers(cs); setItems(its); setPolicies(pol); }
+    try { const [, , wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
   }, [loadDashboard, loadReturns]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -188,6 +192,35 @@ export default function App() {
     finally { setBusy(false); }
   };
 
+
+  const loadSupplierCredit = async (id: string) => {
+    setCreditSupplierId(id); setSupplierCreditBalance(null);
+    if (!id) return;
+    try {
+      const result = await api<{ available_credit: string }>(`/api/suppliers/${id}/credit/`);
+      setSupplierCreditBalance(result.available_credit);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل رصيد المورد."); }
+  };
+
+  const submitSupplierCredit = async (operation: "use" | "refund") => {
+    if (!creditSupplierId || !creditAmount.trim()) { setError("اختر المورد وأدخل المبلغ."); return; }
+    if (operation === "use" && !creditReference.trim()) { setError("أدخل مرجع تسوية المورد."); return; }
+    if (operation === "refund" && !refundNo.trim()) { setError("أدخل رقم إيصال الاسترداد."); return; }
+    setBusy(true); setError(""); setNotice("");
+    const key = `supplier-credit-${operation}-${creditSupplierId}-${crypto.randomUUID()}`;
+    const body = operation === "use"
+      ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
+      : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
+    try {
+      await api(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
+      const result = await api<{ available_credit: string }>(`/api/suppliers/${creditSupplierId}/credit/`);
+      setSupplierCreditBalance(result.available_credit); setCreditAmount("");
+      setNotice(operation === "use" ? "تم تسجيل تسوية رصيد المورد." : "تم تسجيل استرداد المورد نقديًا.");
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية رصيد المورد."); }
+    finally { setBusy(false); }
+  };
+
   const inspectLine = async (line: ReturnLine) => {
     const value = inspection[line.id];
     if (!value) return;
@@ -208,7 +241,7 @@ export default function App() {
           <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>
           <button className="nav-disabled" disabled>◷ فحص المرتجعات</button>
           <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
-          <button className="nav-disabled" disabled>⇄ مرتجعات الموردين</button>
+          <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>
           <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ الأصناف وسياسة الاستهلاك</button>
           <button className="nav-disabled" disabled>▥ المخزون</button>
           <button className="nav-disabled" disabled>▤ التقارير</button>
@@ -288,6 +321,21 @@ export default function App() {
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
             {notice && <div className="notice">{notice}</div>}
             <div className="quick-actions"><button disabled={busy || !creditCustomerId} onClick={() => void submitCredit("use")}>استخدام الرصيد في شراء</button><button disabled={busy || !creditCustomerId} onClick={() => void submitCredit("refund")}>استرداد نقدي جزئي</button></div>
+          </section>
+
+        ) : tab === "supplier-credit" ? (
+          <section className="panel">
+            <div className="panel-head"><div><span className="eyebrow">SUPPLIER CREDIT</span><h2>أرصدة الموردين وتسوية المرتجعات</h2><p>قيمة مرتجع المشتريات المقبول تُضاف كرصيد مستحق من المورد، ويمكن تسويتها جزئيًا أو استردادها نقديًا.</p></div></div>
+            <div className="form-grid">
+              <label>المورد<select value={creditSupplierId} onChange={e => void loadSupplierCredit(e.target.value)}><option value="">اختر المورد</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}</select></label>
+              <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
+              <label>مرجع التسوية<input value={creditReference} onChange={e => setCreditReference(e.target.value)} placeholder="رقم فاتورة أو مستند المورد"/></label>
+              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => setRefundNo(e.target.value)} placeholder="رقم الإيصال"/></label>
+              <label>طريقة الدفع<select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
+            </div>
+            {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
+            {notice && <div className="notice">{notice}</div>}
+            <div className="quick-actions"><button disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCredit("use")}>تسوية مع فاتورة/مستحق</button><button disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCredit("refund")}>استرداد نقدي جزئي</button></div>
           </section>
         ) : (
           <>
