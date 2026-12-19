@@ -1,4 +1,5 @@
 from datetime import date
+from uuid import uuid4
 
 from django.db import IntegrityError, connection, transaction
 from django.test import TransactionTestCase
@@ -27,19 +28,22 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         self.assertTrue(expected.issubset(names), f"Missing schema objects: {sorted(expected - names)}")
 
     def setUp(self):
-        self.branch = Branch.objects.create(code="BR-01", name="Main Branch")
-        self.other_branch = Branch.objects.create(code="BR-02", name="Other Branch")
+        # These tables are intentionally unmanaged by Django, so TransactionTestCase
+        # does not flush them between tests. Use isolated unique fixture codes.
+        self.token = uuid4().hex[:10].upper()
+        self.branch = Branch.objects.create(code=f"B1-{self.token}", name="Main Branch")
+        self.other_branch = Branch.objects.create(code=f"B2-{self.token}", name="Other Branch")
         self.warehouse = Warehouse.objects.create(
-            branch=self.branch, code="WH-01", name="Main Warehouse"
+            branch=self.branch, code=f"W1-{self.token}", name="Main Warehouse"
         )
         self.other_warehouse = Warehouse.objects.create(
-            branch=self.other_branch, code="WH-02", name="Other Warehouse"
+            branch=self.other_branch, code=f"W2-{self.token}", name="Other Warehouse"
         )
-        self.customer = Customer.objects.create(code="C-001", name="Test Customer")
-        unit = Unit.objects.create(code="PCS", name="Piece")
-        self.item = Item.objects.create(code="IT-001", name="Test Item", unit=unit)
+        self.customer = Customer.objects.create(code=f"C-{self.token}", name="Test Customer")
+        unit = Unit.objects.create(code=f"U-{self.token}", name="Piece")
+        self.item = Item.objects.create(code=f"I-{self.token}", name="Test Item", unit=unit)
         self.invoice = SalesInvoice.objects.create(
-            invoice_no="SI-001", customer=self.customer, branch=self.branch,
+            invoice_no=f"SI-{self.token}", customer=self.customer, branch=self.branch,
             invoice_date=date(2026, 1, 10), status="posted", total_amount="100.00",
         )
         self.invoice_line = SalesInvoiceLine.objects.create(
@@ -48,7 +52,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
 
     def create_return(self, **overrides):
         values = {
-            "return_no": "SR-001",
+            "return_no": f"SR-{self.token}",
             "return_type": "sales",
             "customer": self.customer,
             "original_sales_invoice": self.invoice,
