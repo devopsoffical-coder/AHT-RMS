@@ -27,8 +27,17 @@ services:
         condition: service_healthy
     volumes:
       - app_media:/app/media
+    expose:
+      - "8000"
+    networks: [aht-rms]
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
     ports:
-      - "${APP_PORT:-8080}:8000"
+      - "${APP_PORT:-8080}:80"
     networks: [aht-rms]
 
 volumes:
