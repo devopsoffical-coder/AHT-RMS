@@ -292,3 +292,40 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         balance = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
+
+    def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
+        tiers = [{
+            "month_number": month, "value_type": "percent", "value": "10.0000"
+        } for month in range(1, 13)]
+        first = self.client.post("/api/consumption-policies/", {
+            "item_id": self.item.pk, "effective_from": "2026-01-01", "tiers": tiers,
+        }, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        first_rule = ItemConsumptionRule.objects.get(pk=first.data["id"])
+
+        next_tiers = [{
+            "month_number": month, "value_type": "fixed", "value": "1.0000"
+        } for month in range(1, 13)]
+        second = self.client.post("/api/consumption-policies/", {
+            "item_id": self.item.pk, "effective_from": "2026-03-01", "tiers": next_tiers,
+        }, format="json")
+        self.assertEqual(second.status_code, 201, second.data)
+        first_rule.refresh_from_db()
+        self.assertFalse(first_rule.is_active)
+        self.assertEqual(first_rule.effective_to, date(2026, 2, 28))
+
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculation = calculate_return(
+            return_id=header.pk, calculation_date=date(2026, 2, 10)
+        )[0]
+        self.assertEqual(calculation.policy_rule_id, first_rule.pk)
+        self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
