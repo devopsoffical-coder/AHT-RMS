@@ -16,6 +16,7 @@ services:
     networks: [aht-rms]
 
   backend:
+    image: aht-rms-backend:offline
     build: ./backend
     restart: unless-stopped
     env_file: .env
@@ -32,6 +33,7 @@ services:
     networks: [aht-rms]
 
   frontend:
+    image: aht-rms-frontend:offline
     build: ./frontend
     restart: unless-stopped
     depends_on:
