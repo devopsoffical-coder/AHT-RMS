@@ -17,6 +17,11 @@ const labels: Record<string, string> = { received: "مستلم", inspecting: "ق
 const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP", maximumFractionDigits: 2 }).format(Number(v || 0));
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
 function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
+function newIdempotencyToken() {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? newIdempotencyToken()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
@@ -181,7 +186,7 @@ export default function App() {
     if (!creditCustomerId || !creditAmount.trim()) { setError("اختر العميل وأدخل المبلغ."); return; }
     setBusy(true); setError(""); setNotice("");
     const keyScope = `customer:${operation}:${creditCustomerId}`;
-    const key = customerActionKey?.startsWith(`${keyScope}:`) ? customerActionKey : `${keyScope}:${crypto.randomUUID()}`;
+    const key = customerActionKey?.startsWith(`${keyScope}:`) ? customerActionKey : `${keyScope}:${newIdempotencyToken()}`;
     setCustomerActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
@@ -212,7 +217,7 @@ export default function App() {
     if (operation === "refund" && !refundNo.trim()) { setError("أدخل رقم إيصال الاسترداد."); return; }
     setBusy(true); setError(""); setNotice("");
     const keyScope = `supplier:${operation}:${creditSupplierId}`;
-    const key = supplierActionKey?.startsWith(`${keyScope}:`) ? supplierActionKey : `${keyScope}:${crypto.randomUUID()}`;
+    const key = supplierActionKey?.startsWith(`${keyScope}:`) ? supplierActionKey : `${keyScope}:${newIdempotencyToken()}`;
     setSupplierActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
