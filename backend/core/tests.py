@@ -399,3 +399,42 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         )[0]
         self.assertEqual(calculation.policy_rule_id, first_rule.pk)
         self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
+
+    def test_stock_and_returns_report_endpoints(self):
+        StockMovement.objects.create(
+            warehouse=self.warehouse, item=self.item,
+            movement_type="purchase_receipt", quantity="5.000",
+            direction=1, unit_cost="7.5000", reference_no=f"OPEN-{self.token}",
+        )
+        header = self.create_return(
+            return_no=f"REPORT-SR-{self.token}", warehouse=self.warehouse,
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"report-post-{self.token}")
+
+        stock = self.client.get("/api/stock/")
+        self.assertEqual(stock.status_code, 200, stock.data)
+        self.assertEqual(stock.data[0]["on_hand_quantity"], "6.000")
+
+        movements = self.client.get("/api/stock/movements/")
+        self.assertEqual(movements.status_code, 200, movements.data)
+        self.assertGreaterEqual(len(movements.data), 2)
+
+        report = self.client.get(
+            "/api/reports/returns/?date_from=2026-02-01&date_to=2026-02-28&return_type=sales"
+        )
+        self.assertEqual(report.status_code, 200, report.data)
+        self.assertEqual(report.data["summary"]["total_returns"], 1)
+        self.assertEqual(report.data["summary"]["accepted_quantity"], "1.000")
+        self.assertEqual(report.data["summary"]["customer_due"], "20.00")
