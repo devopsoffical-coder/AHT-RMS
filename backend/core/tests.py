@@ -8,7 +8,7 @@ from django.test import TransactionTestCase
 
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
-    ItemConsumptionTier, PurchaseInvoice, PurchaseInvoiceLine, ReturnHeader,
+    ItemConsumptionTier, PurchaseInvoice, PurchaseInvoiceLine, ReturnCalculation, ReturnHeader,
     ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, SupplierBalanceTransaction,
     SupplierCreditSettlement, SupplierRefund, CustomerCreditUsage, CustomerRefund, Unit, Warehouse,
 )
