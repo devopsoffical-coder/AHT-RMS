@@ -15,35 +15,35 @@ This document distinguishes implemented repository behavior from work that still
 - React Arabic RTL screens for dashboard, returns, customer/supplier credit, consumption policies, stock inquiry, stock movements, and returns reports.
 - Docker Compose configuration with PostgreSQL unpublished to the host/LAN.
 - Windows scripts for start/stop, backup/restore, image export/import, and operator creation.
-- Offline export now packages application images, PostgreSQL image, source/build contexts, scripts, docs, and Compose configuration. It deliberately excludes .env secrets, live database volumes, and uploaded business files.
+- Offline export packages application images, PostgreSQL image, source/build contexts, scripts, docs, and Compose configuration. It deliberately excludes .env secrets, live database volumes, and uploaded business files.
 - Runtime configuration rejects placeholder/weak Django secrets, weak database passwords, and wildcard allowed hosts.
-- GitHub Actions covers PostgreSQL tests, frontend build, Compose validation, and offline image builds; CI now also runs when deployment scripts or docs change.
+- GitHub Actions covers PostgreSQL tests, frontend build, Compose validation, and offline image builds; CI also runs when deployment scripts or docs change.
 - Historical sales inventory cost fields: `sales_invoice_lines.original_unit_cost` and `return_lines.original_unit_cost`. The API copies source cost into the return-line snapshot. Accepted sales-return lines with unknown cost are blocked from posting rather than silently valued at zero.
 
 ## Verification status
 
-- GitHub Actions run #93 (ID `50554922497`) passed end-to-end on commit `0def32d55289942ccff95d1cd3b08be7605d73c1`, including PostgreSQL-backed tests, frontend build, Compose validation, and offline image builds.
-- The Windows export/import/start/backup/restore scripts and deployment documentation have been updated in the repository. They have not yet been physically executed on the target Windows server.
+- GitHub Actions run #102 (ID `50558459055`) passed end-to-end on commit `139b5fcbc7bb4bd2491c156d3bbef28c9d404654`, including PostgreSQL-backed Django tests, Arabic RTL frontend build, Docker Compose validation, and offline application image builds.
+- Earlier integration run #93 also passed the stock inquiry and returns-report integration tests.
+- The Windows export/import/start/backup/restore scripts and deployment documentation are present in the repository. They have not yet been physically executed on the target Windows server.
 - Windows first installation, LAN access from a second workstation, offline restart, and backup/restore have not been physically verified.
 - Live historical sales invoice costs still need a trusted data backfill. Existing invoice lines with NULL cost cannot post accepted sales returns until corrected.
-- Stock inquiry, recent stock movements, and date-filtered returns reporting are implemented in the API and Arabic UI.
+- Stock inquiry, recent stock movements, and date-filtered returns reporting are implemented in the API and Arabic UI; broader verification against representative business data remains outstanding.
 
 ## Release blockers
 
 1. Backfill and verify historical inventory costs for applicable sales invoice lines before processing their accepted sales returns.
 2. Verify report totals and stock inquiry / movement screens against representative business data.
 3. Physically verify installation, LAN access, offline restart, and backup/restore on the target Windows server.
-4. Run complete end-to-end scenarios with representative business data.
-5. Re-run CI after the deployment hardening changes in this release candidate.
+4. Run complete end-to-end sales and purchase return scenarios, including partial acceptance/rejection, tier/manual consumption, customer credit partial use/refund, and supplier settlement/refund, with representative business data.
 
 ## Acceptance checklist
 
-- [x] GitHub Actions run 93 succeeded end-to-end for stock and returns report integration.
+- [x] GitHub Actions run 93 succeeded for stock and returns-report integration.
 - [x] Offline bundle packaging includes application source, images, scripts, and documentation without copying secrets or business data.
 - [x] Runtime startup rejects placeholder secrets, weak database passwords, and wildcard allowed hosts.
-- [ ] CI passes after the deployment hardening changes and the CI `.env` setup fix.
+- [x] CI run 102 passed after deployment hardening and the CI .env setup fix.
 - [ ] Historical costs are backfilled and verified for the live invoice dataset.
-- [ ] Reports and stock inquiry / movement screens pass end-to-end verification with representative data.
+- [ ] Reports and stock inquiry / movement screens pass end-to-end verification with representative business data.
 - [ ] Windows installation succeeds on a clean target machine.
 - [ ] Another LAN workstation can use the app without PostgreSQL being exposed.
 - [ ] The app restarts without internet access after image import.
