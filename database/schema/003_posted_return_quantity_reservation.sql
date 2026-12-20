@@ -1,12 +1,13 @@
 -- Migration 003: release rejected quantities from posted returns.
--- Open returns reserve their requested quantities; posted returns consume only
--- accepted quantities, allowing a customer to resubmit previously rejected goods.
+-- Open returns reserve requested quantities; posted returns consume only accepted
+-- quantities. Return-line records become immutable after approval.
 
 CREATE OR REPLACE FUNCTION aht_rms_validate_return_line()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
+  v_return_id BIGINT;
   v_return_type VARCHAR(10);
   v_sales_invoice_id BIGINT;
   v_purchase_invoice_id BIGINT;
@@ -14,23 +15,31 @@ DECLARE
   v_source_qty NUMERIC(14,3);
   v_source_price NUMERIC(14,2);
   v_other_reserved NUMERIC(14,3);
+  v_return_status VARCHAR(16);
 BEGIN
-  SELECT return_type, original_sales_invoice_id, original_purchase_invoice_id
-    INTO v_return_type, v_sales_invoice_id, v_purchase_invoice_id
+  IF TG_OP = 'DELETE' THEN
+    v_return_id := OLD.return_id;
+  ELSE
+    v_return_id := NEW.return_id;
+  END IF;
+
+  SELECT return_type, original_sales_invoice_id, original_purchase_invoice_id, status
+    INTO v_return_type, v_sales_invoice_id, v_purchase_invoice_id, v_return_status
   FROM return_headers
-  WHERE id = NEW.return_id
+  WHERE id = v_return_id
   FOR UPDATE;
 
   IF v_return_type IS NULL THEN
     RAISE EXCEPTION 'Return header does not exist' USING ERRCODE = '23503';
   END IF;
 
-  IF EXISTS (
-    SELECT 1 FROM return_headers
-    WHERE id = NEW.return_id AND status IN ('approved', 'posted', 'cancelled')
-  ) THEN
+  IF v_return_status IN ('approved', 'posted', 'cancelled') THEN
     RAISE EXCEPTION 'Lines of an approved, posted, or cancelled return are immutable'
       USING ERRCODE = '23514';
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
   END IF;
 
   IF NEW.original_invoice_line_id IS NULL THEN
@@ -91,3 +100,8 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+DROP TRIGGER IF EXISTS trg_aht_rms_validate_return_line ON return_lines;
+CREATE TRIGGER trg_aht_rms_validate_return_line
+BEFORE INSERT OR UPDATE OR DELETE ON return_lines
+FOR EACH ROW EXECUTE FUNCTION aht_rms_validate_return_line();
