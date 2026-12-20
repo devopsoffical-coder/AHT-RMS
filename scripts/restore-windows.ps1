@@ -58,6 +58,11 @@ if ($confirmation -cne "RESTORE") {
   throw "Restore cancelled. Current application data was not changed."
 }
 
+# Take a verified rollback snapshot of the current database and media before replacing anything.
+Write-Host "Creating an automatic safety backup of the current installation before restore..."
+& (Join-Path $PSScriptRoot "backup-windows.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Safety backup failed. Restore was not started." }
+
 # Stop all application traffic before replacing the database. Keep the DB service up.
 docker compose stop frontend backend
 if ($LASTEXITCODE -ne 0) { throw "Could not stop the application services safely. Current data has not been restored." }
