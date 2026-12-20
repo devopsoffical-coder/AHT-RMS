@@ -1,12 +1,34 @@
 $ErrorActionPreference = "Stop"
-if (-not (Test-Path ".env")) { Copy-Item ".env.example" ".env" }
-New-Item -ItemType Directory -Force -Path "offline-bundle" | Out-Null
+
+if (-not (Test-Path ".env")) {
+  Copy-Item ".env.example" ".env"
+  Write-Warning "A private .env was created. The export does not copy it; configure secrets separately on the target server."
+}
+$bundle = "offline-bundle"
+if (Test-Path $bundle) { Remove-Item $bundle -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+
 docker compose build
-if ($LASTEXITCODE -ne 0) { throw "Build failed. Run this on a connected build machine." }
+if ($LASTEXITCODE -ne 0) { throw "Application image build failed. Run this script on a connected build machine." }
 docker pull postgres:16-alpine
-if ($LASTEXITCODE -ne 0) { throw "Could not obtain PostgreSQL image." }
-docker save -o "offline-bundle/aht-rms-images.tar" aht-rms-backend:offline aht-rms-frontend:offline postgres:16-alpine
+if ($LASTEXITCODE -ne 0) { throw "Could not obtain the PostgreSQL image." }
+docker save -o "$bundle/aht-rms-images.tar" aht-rms-backend:offline aht-rms-frontend:offline postgres:16-alpine
 if ($LASTEXITCODE -ne 0) { throw "Docker image export failed." }
-Copy-Item ".env.example" "offline-bundle/.env.example" -Force
-Copy-Item "docker-compose.yml" "offline-bundle/docker-compose.yml" -Force
-Write-Host "Offline image bundle created. Copy this folder and the source/config files to the offline server. Never put real .env secrets in the bundle."
+
+# Include runtime source and operator material, but never copy the real .env.
+foreach ($entry in @("backend", "frontend", "database", "scripts", "docs")) {
+  Copy-Item $entry -Destination "$bundle/$entry" -Recurse -Force
+}
+Copy-Item "docker-compose.yml" "$bundle/docker-compose.yml" -Force
+Copy-Item ".env.example" "$bundle/.env.example" -Force
+Copy-Item "README.md" "$bundle/README.md" -Force
+
+$manifest = @(
+  "AHT RMS offline bundle",
+  "Created: $(Get-Date -Format o)",
+  "Images: aht-rms-backend:offline, aht-rms-frontend:offline, postgres:16-alpine",
+  "This bundle intentionally contains no .env secrets, database volume, or uploaded business files.",
+  "Run scripts/import-images-windows.ps1, create .env from .env.example and configure it, then run scripts/start-windows.ps1."
+)
+Set-Content -Path "$bundle/BUNDLE-README.txt" -Value $manifest -Encoding UTF8
+Write-Host "Offline bundle created at $bundle. Copy this entire folder to the offline Windows server."
