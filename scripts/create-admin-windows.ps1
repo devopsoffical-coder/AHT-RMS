@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+Set-Location (Split-Path $PSScriptRoot -Parent)
 docker compose exec backend python manage.py createsuperuser
 if ($LASTEXITCODE -ne 0) { throw "Could not create the local operator account. Confirm that AHT RMS is running." }
 
