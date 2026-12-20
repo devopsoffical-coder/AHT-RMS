@@ -41,7 +41,7 @@ This document distinguishes implemented repository behavior from work that still
 - [x] GitHub Actions run 93 succeeded end-to-end for stock and returns report integration.
 - [x] Offline bundle packaging includes application source, images, scripts, and documentation without copying secrets or business data.
 - [x] Runtime startup rejects placeholder secrets, weak database passwords, and wildcard allowed hosts.
-- [ ] CI passes after the deployment hardening changes.
+- [ ] CI passes after the deployment hardening changes and the CI `.env` setup fix.
 - [ ] Historical costs are backfilled and verified for the live invoice dataset.
 - [ ] Reports and stock inquiry / movement screens pass end-to-end verification with representative data.
 - [ ] Windows installation succeeds on a clean target machine.
