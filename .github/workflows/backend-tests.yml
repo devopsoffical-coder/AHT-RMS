@@ -11,12 +11,20 @@ on:
       - "backend/**"
       - "database/schema/**"
       - "frontend/**"
+      - "docker-compose.yml"
+      - ".env.example"
+      - "scripts/**"
+      - "docs/**"
       - ".github/workflows/backend-tests.yml"
   pull_request:
     paths:
       - "backend/**"
       - "database/schema/**"
       - "frontend/**"
+      - "docker-compose.yml"
+      - ".env.example"
+      - "scripts/**"
+      - "docs/**"
       - ".github/workflows/backend-tests.yml"
   workflow_dispatch:
 
@@ -29,7 +37,7 @@ jobs:
         env:
           POSTGRES_DB: aht_rms_test
           POSTGRES_USER: aht_rms
-          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_PASSWORD: ci-only-password-not-for-production
         ports:
           - 5432:5432
         options: >-
@@ -40,10 +48,10 @@ jobs:
     env:
       POSTGRES_DB: aht_rms_test
       POSTGRES_USER: aht_rms
-      POSTGRES_PASSWORD: test-only-password
+      POSTGRES_PASSWORD: ci-only-password-not-for-production
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: 5432
-      DJANGO_SECRET_KEY: ci-only-not-a-production-secret
+      DJANGO_SECRET_KEY: ci-only-secret-key-value-with-at-least-fifty-characters-not-for-production
       DJANGO_DEBUG: "0"
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
     steps:
@@ -74,7 +82,6 @@ jobs:
           npm run build
       - name: Validate Docker Compose configuration
         run: |
-          cp .env.example .env
-          docker compose config --quiet
+          POSTGRES_PASSWORD=ci-only-password-not-for-production docker compose config --quiet
       - name: Build offline application images
         run: docker compose build
