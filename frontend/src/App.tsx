@@ -313,6 +313,8 @@ export default function App() {
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
+                <td><input type="number" min="0" step="0.01" disabled={selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
+                <td><input disabled={selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
                 <td>{["received", "inspecting"].includes(selected.status) ? <button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}</td>
               </tr>)}
             </tbody></table></div>
