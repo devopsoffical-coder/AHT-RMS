@@ -24,6 +24,27 @@ Copy-Item "docker-compose.yml" "$bundle/docker-compose.yml" -Force
 Copy-Item ".env.example" "$bundle/.env.example" -Force
 Copy-Item "README.md" "$bundle/README.md" -Force
 
+# Remove build/test caches from the transferable source tree; runtime images already contain built assets.
+$generatedDirs = @(Get-ChildItem -LiteralPath $bundle -Directory -Recurse -Force |
+  Where-Object { $_.Name -in @("node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".git") } |
+  Sort-Object { $_.FullName.Length } -Descending)
+foreach ($directory in $generatedDirs) {
+  if (Test-Path -LiteralPath $directory.FullName) {
+    Remove-Item -LiteralPath $directory.FullName -Recurse -Force
+  }
+}
+Get-ChildItem -LiteralPath $bundle -File -Recurse -Force -Filter "*.pyc" | Remove-Item -Force
+
+if (-not (Test-Path -LiteralPath "$bundle/.env.example" -PathType Leaf)) {
+  throw "Offline bundle is missing .env.example."
+}
+if (Test-Path -LiteralPath "$bundle/.env") {
+  throw "A real .env file must never be included in the offline bundle."
+}
+if ((Get-Item -LiteralPath "$bundle/aht-rms-images.tar").Length -le 0) {
+  throw "Offline Docker image archive is missing or empty."
+}
+
 $manifest = @(
   "AHT RMS offline bundle",
   "Created: $(Get-Date -Format o)",

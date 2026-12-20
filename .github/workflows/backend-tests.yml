@@ -103,10 +103,17 @@ jobs:
       - name: Generate Windows offline bundle
         shell: pwsh
         run: ./scripts/export-images-windows.ps1
+      - name: Verify offline bundle contents
+        shell: pwsh
+        run: |
+          if (-not (Test-Path offline-bundle/.env.example -PathType Leaf)) { throw 'Offline bundle is missing .env.example.' }
+          if (Test-Path offline-bundle/.env) { throw 'Offline bundle must not contain .env secrets.' }
+          if ((Get-Item offline-bundle/aht-rms-images.tar).Length -le 0) { throw 'Offline image archive is missing or empty.' }
       - name: Upload Windows offline bundle
         uses: actions/upload-artifact@v4
         with:
           name: aht-rms-offline-bundle
           path: offline-bundle/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
