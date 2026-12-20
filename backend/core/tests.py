@@ -9,7 +9,8 @@ from django.test import TransactionTestCase
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
     ItemConsumptionTier, PurchaseInvoice, PurchaseInvoiceLine, ReturnHeader,
-    ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, SupplierBalanceTransaction, Unit, Warehouse,
+    ReturnLine, SalesInvoice, SalesInvoiceLine, StockMovement, Supplier, SupplierBalanceTransaction,
+    SupplierCreditSettlement, SupplierRefund, CustomerCreditUsage, CustomerRefund, Unit, Warehouse,
 )
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
@@ -232,6 +233,14 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             idempotency_key=f"refund-{self.token}",
         )
         self.assertEqual(customer_available_credit(customer_id=self.customer.pk), Decimal("50.00"))
+        usage = CustomerCreditUsage.objects.get(document_reference="INV-NEW")
+        refund = CustomerRefund.objects.get(refund_no=f"RF-{self.token}")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                CustomerCreditUsage.objects.filter(pk=usage.pk).update(amount="31.00")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                CustomerRefund.objects.filter(pk=refund.pk).update(amount="21.00")
 
     def test_customer_credit_idempotency_rejects_changed_payload(self):
         CustomerBalanceTransaction.objects.create(
@@ -404,6 +413,20 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             idempotency_key=f"sup-refund-{self.token}",
         )
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("12.00"))
+        supplier_credit = SupplierBalanceTransaction.objects.get(
+            return_header=header, transaction_type="purchase_return_credit"
+        )
+        settlement = SupplierCreditSettlement.objects.get(document_reference=f"SUP-SET-{self.token}")
+        supplier_refund = SupplierRefund.objects.get(refund_no=f"SUP-RF-{self.token}")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                SupplierBalanceTransaction.objects.filter(pk=supplier_credit.pk).update(amount="19.00")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                SupplierCreditSettlement.objects.filter(pk=settlement.pk).update(amount="4.00")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                SupplierRefund.objects.filter(pk=supplier_refund.pk).update(amount="2.00")
 
 
 
