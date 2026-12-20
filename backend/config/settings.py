@@ -2,9 +2,16 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "unsafe-development-key")
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "")
+if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("CHANGE_ME"):
+    raise RuntimeError("DJANGO_SECRET_KEY must be a private random value of at least 50 characters.")
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [h.strip() for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS must list explicit hostnames/IP addresses; wildcard hosts are not allowed.")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "")
+if len(POSTGRES_PASSWORD) < 20 or POSTGRES_PASSWORD.startswith("CHANGE_ME"):
+    raise RuntimeError("POSTGRES_PASSWORD must be a private value of at least 20 characters.")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -43,7 +50,7 @@ DATABASES = {"default": {
     "ENGINE": "django.db.backends.postgresql",
     "NAME": os.getenv("POSTGRES_DB", "aht_rms"),
     "USER": os.getenv("POSTGRES_USER", "aht_rms"),
-    "PASSWORD": os.getenv("POSTGRES_PASSWORD", "change-this-password"),
+    "PASSWORD": POSTGRES_PASSWORD,
     "HOST": os.getenv("POSTGRES_HOST", "localhost"),
     "PORT": os.getenv("POSTGRES_PORT", "5432"),
     "CONN_MAX_AGE": 60,
