@@ -409,7 +409,7 @@ export default function App() {
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الفاتورة أو المستند"/></label>
               <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الإيصال"/></label>
-              <label>طريقة الدفع<select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
+              <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
             {notice && <div className="notice">{notice}</div>}
@@ -421,9 +421,9 @@ export default function App() {
             <div className="panel-head"><div><span className="eyebrow">SUPPLIER CREDIT</span><h2>أرصدة الموردين وتسوية المرتجعات</h2><p>قيمة مرتجع المشتريات المقبول تُضاف كرصيد مستحق من المورد، ويمكن تسويتها جزئيًا أو استردادها نقديًا.</p></div></div>
             <div className="form-grid">
               <label>المورد<select value={creditSupplierId} onChange={e => void loadSupplierCredit(e.target.value)}><option value="">اختر المورد</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}</select></label>
-              <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
-              <label>مرجع التسوية<input value={creditReference} onChange={e => setCreditReference(e.target.value)} placeholder="رقم فاتورة أو مستند المورد"/></label>
-              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => setRefundNo(e.target.value)} placeholder="رقم الإيصال"/></label>
+              <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="0.00"/></label>
+              <label>مرجع التسوية<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم فاتورة أو مستند المورد"/></label>
+              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم الإيصال"/></label>
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
