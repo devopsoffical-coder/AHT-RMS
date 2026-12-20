@@ -144,6 +144,15 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.direction, 1)
         self.assertEqual(movement.unit_cost, Decimal("7.5000"))
 
+        # Direct database writes must not mutate accepted/rejected quantities or
+        # delete a line after the return has been approved and posted.
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ReturnLine.objects.filter(pk=line.pk).update(accepted_quantity="1.000")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ReturnLine.objects.filter(pk=line.pk).delete()
+
         # Rejected units were not returned to stock and remain returnable.
         second_header = self.create_return(
             return_no=f"SR-SECOND-{self.token}", warehouse=self.warehouse
