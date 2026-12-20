@@ -128,6 +128,16 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(results[0].customer_due, Decimal("36.00"))
         self.assertEqual(results[0].applied_tier, 1)
 
+        # Once calculation is completed, neither inspected quantities nor
+        # the saved calculation snapshot may be edited directly in PostgreSQL.
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ReturnLine.objects.filter(pk=line.pk).update(accepted_quantity="1.000")
+        calculation_before_approval = ReturnCalculation.objects.get(return_line=line)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ReturnCalculation.objects.filter(pk=calculation_before_approval.pk).update(customer_due="35.00")
+
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
         post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
