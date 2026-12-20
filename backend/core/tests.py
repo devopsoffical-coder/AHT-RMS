@@ -196,6 +196,64 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         self.assertEqual(customer_available_credit(customer_id=self.customer.pk), Decimal("50.00"))
 
+    def test_customer_credit_idempotency_rejects_changed_payload(self):
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment",
+            amount="100.00", direction=1, reference_no="IDEMP-OPEN",
+            idempotency_key=f"idem-seed-{self.token}",
+        )
+        key = f"idem-customer-use-{self.token}"
+        first = use_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("25.00"),
+            document_reference="INV-IDEM-1", idempotency_key=key,
+        )
+        retry = use_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("25.00"),
+            document_reference="INV-IDEM-1", idempotency_key=key,
+        )
+        self.assertEqual(first.pk, retry.pk)
+        with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
+            use_customer_credit(
+                customer_id=self.customer.pk, amount=Decimal("20.00"),
+                document_reference="INV-IDEM-1", idempotency_key=key,
+            )
+        with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
+            use_customer_credit(
+                customer_id=self.customer.pk, amount=Decimal("25.00"),
+                document_reference="INV-IDEM-2", idempotency_key=key,
+            )
+
+    def test_customer_refund_idempotency_rejects_changed_payload(self):
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment",
+            amount="100.00", direction=1, reference_no="REFUND-IDEM-OPEN",
+            idempotency_key=f"idem-refund-seed-{self.token}",
+        )
+        key = f"idem-customer-refund-{self.token}"
+        first = refund_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("15.00"),
+            refund_no=f"RF-IDEM-{self.token}", payment_method="cash",
+            idempotency_key=key,
+        )
+        retry = refund_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("15.00"),
+            refund_no=f"RF-IDEM-{self.token}", payment_method="cash",
+            idempotency_key=key,
+        )
+        self.assertEqual(first.pk, retry.pk)
+        with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
+            refund_customer_credit(
+                customer_id=self.customer.pk, amount=Decimal("16.00"),
+                refund_no=f"RF-IDEM-{self.token}", payment_method="cash",
+                idempotency_key=key,
+            )
+        with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
+            refund_customer_credit(
+                customer_id=self.customer.pk, amount=Decimal("15.00"),
+                refund_no=f"RF-IDEM-{self.token}", payment_method="bank",
+                idempotency_key=key,
+            )
+
     def test_manual_consumption_after_twelve_months_requires_reason(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2026, 1, 1), is_active=True,
@@ -219,6 +277,47 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(result.consumption_type, "manual")
         self.assertEqual(result.consumption_amount, Decimal("5.00"))
         self.assertEqual(result.customer_due, Decimal("15.00"))
+
+    def test_supplier_credit_idempotency_rejects_changed_payload(self):
+        supplier = Supplier.objects.create(code=f"IDEM-S-{self.token}", name="Idempotency Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="80.00",
+            direction=1, reference_no="IDEM-S-OPEN", idempotency_key=f"idem-s-seed-{self.token}",
+        )
+        use_key = f"idem-s-use-{self.token}"
+        first_use = use_supplier_credit(
+            supplier_id=supplier.pk, amount=Decimal("20.00"),
+            document_reference="PUR-SET-1", idempotency_key=use_key,
+        )
+        retry_use = use_supplier_credit(
+            supplier_id=supplier.pk, amount=Decimal("20.00"),
+            document_reference="PUR-SET-1", idempotency_key=use_key,
+        )
+        self.assertEqual(first_use.pk, retry_use.pk)
+        with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
+            use_supplier_credit(
+                supplier_id=supplier.pk, amount=Decimal("19.00"),
+                document_reference="PUR-SET-1", idempotency_key=use_key,
+            )
+
+        refund_key = f"idem-s-refund-{self.token}"
+        first_refund = refund_supplier_credit(
+            supplier_id=supplier.pk, amount=Decimal("10.00"),
+            refund_no=f"SUP-IDEM-RF-{self.token}", payment_method="cash",
+            idempotency_key=refund_key,
+        )
+        retry_refund = refund_supplier_credit(
+            supplier_id=supplier.pk, amount=Decimal("10.00"),
+            refund_no=f"SUP-IDEM-RF-{self.token}", payment_method="cash",
+            idempotency_key=refund_key,
+        )
+        self.assertEqual(first_refund.pk, retry_refund.pk)
+        with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
+            refund_supplier_credit(
+                supplier_id=supplier.pk, amount=Decimal("9.00"),
+                refund_no=f"SUP-IDEM-RF-{self.token}", payment_method="cash",
+                idempotency_key=refund_key,
+            )
 
     def test_purchase_return_reduces_stock_and_preserves_original_cost(self):
         supplier = Supplier.objects.create(code=f"S-{self.token}", name="Test Supplier")
