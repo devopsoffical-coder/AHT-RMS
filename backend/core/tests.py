@@ -144,6 +144,24 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.direction, 1)
         self.assertEqual(movement.unit_cost, Decimal("7.5000"))
 
+        # Calculation snapshots and posted ledgers are append-only.
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        balance_entry = CustomerBalanceTransaction.objects.get(
+            return_header=header, transaction_type="return_credit"
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ReturnCalculation.objects.filter(pk=calculation.pk).update(customer_due="35.00")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                CustomerBalanceTransaction.objects.filter(pk=balance_entry.pk).update(amount="35.00")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                StockMovement.objects.filter(pk=movement.pk).update(unit_cost="0.0000")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="posted").update(action="edited")
+
         # Direct database writes must not mutate accepted/rejected quantities or
         # delete a line after the return has been approved and posted.
         with self.assertRaises(IntegrityError):
