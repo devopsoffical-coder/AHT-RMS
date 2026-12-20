@@ -56,7 +56,7 @@ BEGIN
   WHERE rl.id = v_line_id
   FOR UPDATE OF rh;
 
-  IF v_status IN ('calculated', 'approved', 'posted', 'cancelled') THEN
+  IF v_status IN ('calculated', 'approved', 'posted', 'rejected', 'cancelled') THEN
     RAISE EXCEPTION 'Return calculation snapshots are immutable after approval'
       USING ERRCODE = '23514';
   END IF;
