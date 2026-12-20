@@ -27,7 +27,7 @@ This document distinguishes implemented repository behavior from work that still
 - Windows backup quiesces frontend/backend traffic, writes a timestamped manifest with database SHA-256, and attempts to restore the prior running state. Restore verifies the matching manifest/archive, takes an automatic safety backup, recreates the database, and restores database/media.
 - A follow-up CI change will publish the Windows offline bundle as a downloadable workflow artifact; this artifact is not yet verified.
 - Earlier integration run #93 also passed the stock inquiry and returns-report integration tests.
-- The Windows export/import/start/backup/restore scripts and deployment documentation are present in the repository. They have not yet been physically executed on the target Windows server.
+- The Windows export/import/start/backup/restore scripts and deployment documentation are present in the repository. PowerShell syntax validation passed in CI, but the scripts have not yet been physically executed on the target Windows server.
 - Windows first installation, LAN access from a second workstation, offline restart, and backup/restore have not been physically verified.
 - Live historical sales invoice costs still need a trusted data backfill. Existing invoice lines with NULL cost cannot post accepted sales returns until corrected.
 - Stock inquiry, recent stock movements, and date-filtered returns reporting are implemented in the API and Arabic UI; broader verification against representative business data remains outstanding.
@@ -45,8 +45,9 @@ This document distinguishes implemented repository behavior from work that still
 - [x] Offline bundle packaging includes application source, images, scripts, and documentation without copying secrets or business data.
 - [x] Runtime startup rejects placeholder secrets, weak database passwords, and wildcard allowed hosts.
 - [x] CI run 102 passed after deployment hardening and the CI .env setup fix.
+- [x] CI run 142 passed with offline bundle generation and upload.
 - [x] CI run 139 passed PostgreSQL tests, frontend build, PowerShell syntax validation, Compose validation, and offline image builds.
-- [ ] CI-generated Windows offline bundle artifact is uploaded and downloadable from a successful workflow run.
+- [x] CI-generated Windows offline bundle artifact is uploaded and downloadable; archive contents and image tags were verified.
 - [ ] Historical costs are backfilled and verified for the live invoice dataset.
 - [ ] Reports and stock inquiry / movement screens pass end-to-end verification with representative business data.
 - [ ] Windows installation succeeds on a clean target machine.

@@ -15,7 +15,7 @@
 3. Run `./scripts/export-images-windows.ps1`.
 4. Copy the entire generated `offline-bundle` folder to removable storage. It includes the three Docker images, application source/build contexts, Compose file, scripts, and documentation. It deliberately excludes `.env`, live database data, and uploaded business files.
 
-The first image build downloads base images and Python/JavaScript dependencies. Run the export step while internet access is available.
+The first image build downloads base images and Python/JavaScript dependencies. Run the export step while internet access is available. The latest verified bundle can also be downloaded from the `aht-rms-offline-bundle` Artifact in [GitHub Actions run 142](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/50560265845). Extract the artifact ZIP; its root must contain `.env.example`, `docker-compose.yml`, `aht-rms-images.tar`, and the `scripts` folder.
 
 ## Install on the offline Windows server
 
@@ -24,7 +24,7 @@ The first image build downloads base images and Python/JavaScript dependencies. 
 3. Open PowerShell in that folder.
 4. Run `./scripts/import-images-windows.ps1` to load the saved images.
 5. Copy `.env.example` to `.env`.
-6. Set a unique `DJANGO_SECRET_KEY` (at least 50 random characters) and `POSTGRES_PASSWORD` (at least 20 characters). Never reuse the example placeholders.
+6. Set a unique `DJANGO_SECRET_KEY` (at least 50 random characters) and `POSTGRES_PASSWORD` (at least 20 characters). The local operator password must be at least 14 characters and must not be common or numeric-only. Never reuse the example placeholders.
 7. Set `DJANGO_ALLOWED_HOSTS` to `localhost,127.0.0.1` plus the server's fixed LAN IP or DNS name. Do not use `*`.
 8. Configure a fixed server IP/DNS and a Windows Firewall inbound rule for the application port, restricted to the trusted office subnet.
 9. Run `./scripts/start-windows.ps1`.
