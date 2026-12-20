@@ -27,6 +27,7 @@ services:
         condition: service_healthy
     volumes:
       - app_media:/app/media
+      - app_static:/app/staticfiles
     expose:
       - "8000"
     networks: [aht-rms]
@@ -36,12 +37,15 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
+    volumes:
+      - app_static:/usr/share/nginx/html/static:ro
     ports:
       - "${APP_PORT:-8080}:80"
     networks: [aht-rms]
 volumes:
   postgres_data:
   app_media:
+  app_static:
 networks:
   aht-rms:
     driver: bridge
