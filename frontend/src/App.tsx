@@ -306,7 +306,7 @@ export default function App() {
         {selected ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>الفاتورة الأصلية: {selected.original_invoice_no} · {selected.request_date}</p></div><span className="status">{labels[selected.status] || selected.status}</span></div>
-            <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>المستحق للعميل</small><b>{money(totalDue)}</b></div></div>
+            <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}</small><b>{money(totalDue)}</b></div></div>
             <h3>الأصناف والفحص</h3>
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
               {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}</small></td><td>{line.requested_quantity}</td>
@@ -321,7 +321,7 @@ export default function App() {
             {selected.status === "inspecting" && <button className="primary" disabled={busy} onClick={() => { const manual: Record<string, { amount: string; reason: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); void action("calculate", { manual_inputs: manual }); }}>احتساب الاستهلاك والمستحقات</button>}
             {selected.status === "calculated" && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
-            {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "قيمة الأصناف المقبولة"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: إجمالي {money(x.calculation.accepted_gross)} · استهلاك {money(x.calculation.consumption_amount)} · مستحق {money(x.calculation.customer_due)}</small>)}</div> : null}
+            {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: إجمالي {money(x.calculation.accepted_gross)} · استهلاك {money(x.calculation.consumption_amount)} · مستحق {money(x.calculation.customer_due)}</small>)}</div> : null}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
           </section>
         ) : tab === "returns" ? (
