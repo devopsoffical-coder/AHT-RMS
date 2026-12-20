@@ -1,21 +1,76 @@
 $ErrorActionPreference = "Stop"
-$timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-New-Item -ItemType Directory -Force -Path "backups" | Out-Null
-$envFile = ".env"
-if (-not (Test-Path $envFile)) { throw "Missing .env file." }
+Set-Location (Split-Path $PSScriptRoot -Parent)
+
+$timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
+$backupRoot = Join-Path (Get-Location) "backups"
+New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+
+if (-not (Test-Path ".env" -PathType Leaf)) { throw "Missing .env file. Configure the application before taking a backup." }
 $values = @{}
-Get-Content $envFile | ForEach-Object {
-  if ($_ -match '^\s*([^#=]+)\s*=\s*(.*)\s*$') { $values[$matches[1]] = $matches[2] }
+Get-Content ".env" | ForEach-Object {
+  if ($_ -match '^\s*([^#=]+)\s*=\s*(.*)\s*$') { $values[$matches[1].Trim()] = $matches[2].Trim() }
 }
 $db = if ($values.POSTGRES_DB) { $values.POSTGRES_DB } else { "aht_rms" }
 $user = if ($values.POSTGRES_USER) { $values.POSTGRES_USER } else { "aht_rms" }
+
+$running = @(docker compose ps --services --status running)
+if ($LASTEXITCODE -ne 0) { throw "Could not inspect Docker Compose service status." }
+if ($running -notcontains "db" -or $running -notcontains "backend") {
+  throw "Start AHT RMS first. The database and backend containers must be running before backup."
+}
+
+$stoppedForBackup = @()
 $dumpName = "aht-rms-$timestamp.dump"
-docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
-if ($LASTEXITCODE -ne 0) { throw "Database backup failed." }
-docker compose cp "db:/tmp/$dumpName" "backups/$dumpName"
-if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump from PostgreSQL container." }
-docker compose exec -T backend mkdir -p /app/media
-if ($LASTEXITCODE -ne 0) { throw "Could not access the attachment directory." }
-docker compose cp backend:/app/media "backups/media-$timestamp"
-if ($LASTEXITCODE -ne 0) { throw "Attachment backup failed." }
-Write-Host "Backup created under backups/. Verify it and keep a second copy on a separate disk."
+$dumpPath = Join-Path $backupRoot $dumpName
+$mediaPath = Join-Path $backupRoot "media-$timestamp"
+$completed = $false
+
+try {
+  # Quiesce all application traffic so database and uploaded-file snapshots align.
+  $toStop = @("frontend", "backend") | Where-Object { $running -contains $_ }
+  if ($toStop.Count -gt 0) {
+    docker compose stop @toStop
+    if ($LASTEXITCODE -ne 0) { throw "Could not stop application services for a consistent backup." }
+    $stoppedForBackup = @($toStop)
+  }
+
+  docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
+  if ($LASTEXITCODE -ne 0) { throw "PostgreSQL custom-format backup failed." }
+
+  docker compose cp "db:/tmp/$dumpName" $dumpPath
+  if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump from PostgreSQL container." }
+  if (-not (Test-Path $dumpPath -PathType Leaf) -or (Get-Item $dumpPath).Length -le 0) {
+    throw "The database dump is missing or empty."
+  }
+
+  # docker cp can read from a stopped container; the backend's named media volume remains mounted.
+  docker compose cp "backend:/app/media" $mediaPath
+  if ($LASTEXITCODE -ne 0) { throw "Could not copy uploaded files from the backend media volume." }
+  if (-not (Test-Path $mediaPath -PathType Container)) { throw "The media backup folder was not created." }
+
+  $manifest = [ordered]@{
+    created_at = (Get-Date).ToString("o")
+    database = $db
+    database_dump = $dumpName
+    database_dump_sha256 = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash
+    media_folder = (Split-Path $mediaPath -Leaf)
+    media_file_count = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -ErrorAction SilentlyContinue).Count
+    consistency = "frontend and backend stopped while database and media snapshots were taken"
+  }
+  $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $backupRoot "manifest-$timestamp.json") -Encoding UTF8
+  $completed = $true
+}
+finally {
+  if ($stoppedForBackup.Count -gt 0) {
+    docker compose start @stoppedForBackup
+    if ($LASTEXITCODE -ne 0) {
+      Write-Error "Backup operation ended, but one or more application services could not be restarted. Run docker compose ps and inspect logs."
+    }
+  }
+  docker compose exec -T db sh -c "rm -f '/tmp/$dumpName'" 2>$null
+}
+
+if (-not $completed) { throw "Backup did not complete. Check the error above and do not use partial backup files." }
+Write-Host "Backup completed: $dumpPath"
+Write-Host "Media copy: $mediaPath"
+Write-Host "Manifest includes the database SHA-256. Keep all three together and store a second copy on a separate disk."
