@@ -33,7 +33,7 @@ BEGIN
     RAISE EXCEPTION 'Return header does not exist' USING ERRCODE = '23503';
   END IF;
 
-  IF v_return_status IN ('approved', 'posted', 'cancelled') THEN
+  IF v_return_status IN ('calculated', 'approved', 'posted', 'cancelled') THEN
     RAISE EXCEPTION 'Lines of an approved, posted, or cancelled return are immutable'
       USING ERRCODE = '23514';
   END IF;
