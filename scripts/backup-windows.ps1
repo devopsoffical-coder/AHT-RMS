@@ -54,7 +54,7 @@ try {
     database_dump = $dumpName
     database_dump_sha256 = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash
     media_folder = (Split-Path $mediaPath -Leaf)
-    media_file_count = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -ErrorAction SilentlyContinue).Count
+    media_file_count = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -Force -ErrorAction SilentlyContinue).Count
     consistency = "frontend and backend stopped while database and media snapshots were taken"
   }
   $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $backupRoot "manifest-$timestamp.json") -Encoding UTF8

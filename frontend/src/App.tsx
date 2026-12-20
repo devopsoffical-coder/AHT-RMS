@@ -8,6 +8,7 @@ type ReportRow = { id: number; return_no: string; return_type: "sales" | "purcha
 type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
+type Branch = { id: number; code: string; name: string };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
 type Supplier = { id: number; code: string; name: string; phone: string | null };
@@ -44,6 +45,7 @@ export default function App() {
   const [tab, setTab] = useState("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -79,6 +81,8 @@ export default function App() {
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementRow[]>([]);
   const [stockSearch, setStockSearch] = useState("");
+  const [stockBranchId, setStockBranchId] = useState("");
+  const [reportBranchId, setReportBranchId] = useState("");
   const [reportFrom, setReportFrom] = useState(monthStartDate());
   const [reportTo, setReportTo] = useState(localDate());
   const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null);
@@ -94,24 +98,29 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { const [, , wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
+    try { const [, , br, wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Branch[]>("/api/lookups/?kind=branches"), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setBranches(br); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
   }, [loadDashboard, loadReturns]);
   const loadStock = useCallback(async () => {
+    const query = new URLSearchParams();
+    if (stockBranchId) query.set("branch_id", stockBranchId);
+    const queryString = query.toString();
+    const suffix = queryString ? `?${queryString}` : "";
     const [balances, movements] = await Promise.all([
-      api<StockRow[]>("/api/stock/"),
-      api<StockMovementRow[]>("/api/stock/movements/"),
+      api<StockRow[]>(`/api/stock/${suffix}`),
+      api<StockMovementRow[]>(`/api/stock/movements/${suffix}`),
     ]);
     setStockRows(balances);
     setStockMovements(movements);
-  }, []);
+  }, [stockBranchId]);
 
   const loadReports = useCallback(async () => {
     const query = new URLSearchParams({ date_from: reportFrom, date_to: reportTo });
+    if (reportBranchId) query.set("branch_id", reportBranchId);
     const data = await api<{ summary: ReportSummary; rows: ReportRow[] }>(`/api/reports/returns/?${query.toString()}`);
     setReportSummary(data.summary);
     setReportRows(data.rows);
-  }, [reportFrom, reportTo]);
+  }, [reportFrom, reportTo, reportBranchId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -372,7 +381,7 @@ export default function App() {
         ) : tab === "stock" ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">STOCK INQUIRY</span><h2>أرصدة المخزون حسب المخزن</h2><p>الأرصدة الفعلية المحسوبة من حركات المخزون المرحلة.</p></div><button className="secondary" disabled={busy} onClick={() => void loadStock().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث المخزون."))}>تحديث البيانات ↻</button></div>
-            <div className="form-grid"><label>بحث بالصنف أو الفرع أو المخزن<input value={stockSearch} onChange={e => setStockSearch(e.target.value)} placeholder="اكتب كود أو اسم الصنف"/></label></div>
+            <div className="form-grid"><label>تصفية حسب الفرع<select value={stockBranchId} onChange={e => setStockBranchId(e.target.value)}><option value="">كل الفروع</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label><label>بحث بالصنف أو المخزن<input value={stockSearch} onChange={e => setStockSearch(e.target.value)} placeholder="اكتب كود أو اسم الصنف"/></label></div>
             <div className="table-wrap"><table><thead><tr><th>كود الصنف</th><th>الصنف</th><th>الفرع</th><th>المخزن</th><th>الرصيد المتاح</th></tr></thead><tbody>
               {filteredStockRows.map(row => <tr key={`${row.warehouse_id}-${row.item_id}`}><td>{row.item_code}</td><td>{row.item_name}</td><td>{row.branch_name}</td><td>{row.warehouse_name}</td><td><b>{row.on_hand_quantity}</b></td></tr>)}
               {!filteredStockRows.length && <tr><td colSpan={5} className="empty">لا توجد أرصدة مخزون مطابقة.</td></tr>}
@@ -386,7 +395,7 @@ export default function App() {
         ) : tab === "reports" ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
-            <div className="form-grid"><label>من تاريخ<input type="date" value={reportFrom} onChange={e => setReportFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={reportTo} onChange={e => setReportTo(e.target.value)}/></label></div>
+            <div className="form-grid"><label>من تاريخ<input type="date" value={reportFrom} onChange={e => setReportFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={reportTo} onChange={e => setReportTo(e.target.value)}/></label><label>الفرع<select value={reportBranchId} onChange={e => setReportBranchId(e.target.value)}><option value="">كل الفروع</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label></div>
             <button className="primary" disabled={busy || reportFrom > reportTo} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."))}>عرض التقرير</button>
             {reportSummary && <div className="stats">
               <article><span>عدد المرتجعات</span><strong>{reportSummary.total_returns}</strong><small>داخل الفترة المحددة</small></article>
@@ -424,7 +433,7 @@ export default function App() {
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع التسوية<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم فاتورة أو مستند المورد"/></label>
               <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم الإيصال"/></label>
-              <label>طريقة الدفع<select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
+              <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
             {notice && <div className="notice">{notice}</div>}

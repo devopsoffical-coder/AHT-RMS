@@ -515,6 +515,7 @@ class StockMovementsAPIView(APIView):
             clauses, params = [], []
             date_from = _query_date(request, "date_from")
             date_to = _query_date(request, "date_to")
+            branch_id = _query_int(request, "branch_id")
             warehouse_id = _query_int(request, "warehouse_id")
             item_id = _query_int(request, "item_id")
             if date_from:
@@ -525,6 +526,9 @@ class StockMovementsAPIView(APIView):
                 params.append(date_to)
             if date_from and date_to and date_from > date_to:
                 return _error("تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.")
+            if branch_id:
+                clauses.append("w.branch_id = %s")
+                params.append(branch_id)
             if warehouse_id:
                 clauses.append("sm.warehouse_id = %s")
                 params.append(warehouse_id)
@@ -540,7 +544,8 @@ class StockMovementsAPIView(APIView):
                     "(sm.quantity * sm.unit_cost)::numeric(14,2) "
                     "FROM stock_movements sm "
                     "JOIN items i ON i.id = sm.item_id "
-                    "JOIN warehouses w ON w.id = sm.warehouse_id"
+                    "JOIN warehouses w ON w.id = sm.warehouse_id "
+                    "JOIN branches b ON b.id = w.branch_id"
                     + where_sql +
                     " ORDER BY sm.created_at DESC, sm.id DESC LIMIT 500",
                     params,

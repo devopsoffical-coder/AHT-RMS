@@ -565,6 +565,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             movement_type="purchase_receipt", quantity="5.000",
             direction=1, unit_cost="7.5000", reference_no=f"OPEN-{self.token}",
         )
+        StockMovement.objects.create(
+            warehouse=self.other_warehouse, item=self.item,
+            movement_type="purchase_receipt", quantity="9.000",
+            direction=1, unit_cost="7.5000", reference_no=f"OTHER-{self.token}",
+        )
         header = self.create_return(
             return_no=f"REPORT-SR-{self.token}", warehouse=self.warehouse,
         )
@@ -586,9 +591,10 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(stock.status_code, 200, stock.data)
         self.assertEqual(stock.data[0]["on_hand_quantity"], "6.000")
 
-        movements = self.client.get(f"/api/stock/movements/?warehouse_id={self.warehouse.pk}")
+        movements = self.client.get(f"/api/stock/movements/?branch_id={self.branch.pk}")
         self.assertEqual(movements.status_code, 200, movements.data)
         self.assertGreaterEqual(len(movements.data), 2)
+        self.assertTrue(all(row["warehouse_name"] == self.warehouse.name for row in movements.data))
 
         report = self.client.get(
             f"/api/reports/returns/?date_from=2026-02-01&date_to=2026-02-28&return_type=sales&branch_id={self.branch.pk}"
