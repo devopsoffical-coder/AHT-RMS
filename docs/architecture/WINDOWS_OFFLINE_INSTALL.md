@@ -42,7 +42,7 @@ After image import and successful first start, normal operation and restart do n
 - Stop: `./scripts/stop-windows.ps1`
 - Create operator: `./scripts/create-admin-windows.ps1` (first setup only)
 - Backup: `./scripts/backup-windows.ps1`
-- Restore (destructive; requires explicit `RESTORE` confirmation): `./scripts/restore-windows.ps1 -DumpFile .\backups\aht-rms-YYYYMMDD-HHMMSS.dump -MediaFolder .\backups\media-YYYYMMDD-HHMMSS`
+- Restore (destructive; verifies matching timestamp, database name, SHA-256, media file count, and PostgreSQL archive before requiring explicit `RESTORE` confirmation): `./scripts/restore-windows.ps1 -DumpFile .\\backups\\aht-rms-YYYYMMDD-HHMMSS-fff.dump -MediaFolder .\\backups\\media-YYYYMMDD-HHMMSS-fff`
 
 ## Backup and restore caution
 
