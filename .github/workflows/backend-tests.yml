@@ -80,8 +80,9 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
+      - name: Prepare non-production Compose environment
+        run: cp .env.example .env
       - name: Validate Docker Compose configuration
-        run: |
-          POSTGRES_PASSWORD=ci-only-password-not-for-production docker compose config --quiet
+        run: docker compose config --quiet
       - name: Build offline application images
         run: docker compose build
