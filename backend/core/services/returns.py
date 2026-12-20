@@ -371,9 +371,18 @@ def use_customer_credit(
     existing = CustomerBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
     if existing:
         usage = CustomerCreditUsage.objects.filter(balance_transaction=existing).first()
-        if usage:
+        if (
+            existing.customer_id == customer.pk
+            and existing.transaction_type == "purchase_use"
+            and existing.direction == -1
+            and existing.amount == value
+            and existing.reference_no == document_reference
+            and usage is not None
+            and usage.amount == value
+            and usage.document_reference == document_reference
+        ):
             return usage
-        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+        raise ValidationError("مفتاح منع التكرار مستخدم مسبقًا بطلب مختلف.")
     available = customer_available_credit(customer_id=customer.pk)
     if value > available:
         raise ValidationError("قيمة الاستخدام أكبر من رصيد العميل المتاح.")
@@ -412,9 +421,20 @@ def refund_customer_credit(
     existing = CustomerBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
     if existing:
         refund = CustomerRefund.objects.filter(balance_transaction=existing).first()
-        if refund:
+        if (
+            existing.customer_id == customer.pk
+            and existing.transaction_type == "cash_refund"
+            and existing.direction == -1
+            and existing.amount == value
+            and existing.reference_no == refund_no
+            and refund is not None
+            and refund.customer_id == customer.pk
+            and refund.amount == value
+            and refund.refund_no == refund_no
+            and refund.payment_method == payment_method
+        ):
             return refund
-        raise ValidationError("مفتاح التنفيذ مستخدم في حركة رصيد من نوع آخر.")
+        raise ValidationError("مفتاح منع التكرار مستخدم مسبقًا بطلب مختلف.")
     available = customer_available_credit(customer_id=customer.pk)
     if value > available:
         raise ValidationError("قيمة الاسترداد أكبر من رصيد العميل المتاح.")
@@ -469,9 +489,16 @@ def use_supplier_credit(
         if existing.supplier_id != supplier.pk or existing.transaction_type != "settlement_use":
             raise ValidationError("مفتاح التنفيذ مستخدم في حركة أخرى أو لمورد آخر.")
         settlement = SupplierCreditSettlement.objects.filter(balance_transaction=existing).first()
-        if settlement:
+        if (
+            settlement is not None
+            and existing.direction == -1
+            and existing.amount == value
+            and existing.reference_no == document_reference
+            and settlement.amount == value
+            and settlement.document_reference == document_reference
+        ):
             return settlement
-        raise ValidationError("حركة التسوية السابقة غير مكتملة.")
+        raise ValidationError("مفتاح منع التكرار مستخدم مسبقًا بطلب مختلف أو أن الحركة السابقة غير مكتملة.")
     if value > supplier_available_credit(supplier_id=supplier.pk):
         raise ValidationError("قيمة التسوية أكبر من رصيد المورد المتاح.")
     movement = SupplierBalanceTransaction.objects.create(
@@ -505,9 +532,17 @@ def refund_supplier_credit(
         if existing.supplier_id != supplier.pk or existing.transaction_type != "cash_refund":
             raise ValidationError("مفتاح التنفيذ مستخدم في حركة أخرى أو لمورد آخر.")
         refund = SupplierRefund.objects.filter(balance_transaction=existing).first()
-        if refund:
+        if (
+            refund is not None
+            and existing.direction == -1
+            and existing.amount == value
+            and existing.reference_no == refund_no
+            and refund.amount == value
+            and refund.refund_no == refund_no
+            and refund.payment_method == payment_method
+        ):
             return refund
-        raise ValidationError("حركة الاسترداد السابقة غير مكتملة.")
+        raise ValidationError("مفتاح منع التكرار مستخدم مسبقًا بطلب مختلف أو أن الحركة السابقة غير مكتملة.")
     if value > supplier_available_credit(supplier_id=supplier.pk):
         raise ValidationError("قيمة الاسترداد أكبر من رصيد المورد المتاح.")
     movement = SupplierBalanceTransaction.objects.create(
