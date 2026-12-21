@@ -249,7 +249,7 @@ class InvoiceManagementAPIView(APIView):
             return _error("نوع الفاتورة غير صحيح.")
         model = SalesInvoice if kind == "sales" else PurchaseInvoice
         rows = model.objects.select_related(
-            "customer" if kind == "sales" else "supplier", "branch"
+            "customer" if kind == "sales" else "supplier", "branch", "warehouse"
         ).order_by("-invoice_date", "-id")[:200]
         result = []
         for invoice in rows:
