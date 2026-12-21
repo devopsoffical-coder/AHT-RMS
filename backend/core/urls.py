@@ -4,7 +4,7 @@ from .auth_views import csrf_cookie, current_user, login_view, logout_view
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
-    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView,
+    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView,
 )
 
 urlpatterns = [
@@ -32,5 +32,6 @@ urlpatterns = [
     path("party-balances/", PartyBalancesAPIView.as_view(), name="party-balances"),
     path("party-open-invoices/", PartyOpenInvoicesAPIView.as_view(), name="party-open-invoices"),
     path("party-settlements/", PartySettlementsAPIView.as_view(), name="party-settlements"),
+    path("party-settlements/<int:settlement_id>/reverse/", PartySettlementReverseAPIView.as_view(), name="party-settlement-reverse"),
     path("party-ledger/", PartyLedgerStatementAPIView.as_view(), name="party-ledger"),
 ]
