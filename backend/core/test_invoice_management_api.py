@@ -14,6 +14,18 @@ class InvoiceManagementApiTests(APITestCase):
             password="Test-Only-Password-2026!",
         )
         self.client.force_authenticate(user=user)
+        cash_account = self.client.post("/api/financial-accounts/", {
+            "name": "خزينة اختبار", "account_type": "cash",
+            "currency_code": "EGP", "opening_balance": "0.00",
+        }, format="json")
+        self.assertEqual(cash_account.status_code, 201, cash_account.data)
+        self.cash_account_id = cash_account.data["id"]
+        bank_account = self.client.post("/api/financial-accounts/", {
+            "name": "بنك اختبار", "account_type": "bank",
+            "currency_code": "EGP", "opening_balance": "0.00",
+        }, format="json")
+        self.assertEqual(bank_account.status_code, 201, bank_account.data)
+        self.bank_account_id = bank_account.data["id"]
         suffix = uuid4().hex[:8]
         self.branch = Branch.objects.create(code=f"B-{suffix}", name="فرع اختبار الفواتير")
         self.warehouse = Warehouse.objects.create(branch=self.branch, code=f"W-{suffix}", name="مخزن اختبار الفواتير")
@@ -270,7 +282,7 @@ class InvoiceManagementApiTests(APITestCase):
 
         payload = {
             "party_type": "customers", "party_id": self.customer.pk,
-            "amount": "25.00", "settlement_date": "2026-12-21",
+            "financial_account_id": self.cash_account_id, "amount": "25.00", "settlement_date": "2026-12-21",
             "payment_method": "cash", "idempotency_key": "customer-receipt-test-001",
             "allocations": [
                 {"invoice_id": sales.data["id"], "amount": "10.00"},
@@ -319,6 +331,9 @@ class InvoiceManagementApiTests(APITestCase):
             f"/api/party-balances/?type=customers&party_id={self.customer.pk}"
         )
         self.assertEqual(customer_balance.data[0]["balance_due"], "40.00")
+        account_rows = self.client.get("/api/financial-accounts/")
+        cash_row = next(row for row in account_rows.data if row["id"] == self.cash_account_id)
+        self.assertEqual(cash_row["balance"], "0.00")
         receipt_history = self.client.get("/api/party-settlements/?type=customers")
         self.assertEqual(receipt_history.data[0]["status"], "reversed")
 
@@ -335,7 +350,7 @@ class InvoiceManagementApiTests(APITestCase):
         supplier = Supplier.objects.get(pk=supplier_id)
         payment = self.client.post("/api/party-settlements/", {
             "party_type": "suppliers", "party_id": supplier.pk,
-            "amount": "20.00", "settlement_date": "2026-12-21",
+            "financial_account_id": self.bank_account_id, "amount": "20.00", "settlement_date": "2026-12-21",
             "payment_method": "bank_transfer", "idempotency_key": "supplier-payment-test-001",
             "allocations": [{"invoice_id": purchase.data["id"], "amount": "10.00"}],
         }, format="json")
@@ -361,6 +376,9 @@ class InvoiceManagementApiTests(APITestCase):
             f"/api/party-balances/?type=suppliers&party_id={supplier.pk}"
         )
         self.assertEqual(supplier_balance.data[0]["balance_due"], "50.00")
+        account_rows = self.client.get("/api/financial-accounts/")
+        bank_row = next(row for row in account_rows.data if row["id"] == self.bank_account_id)
+        self.assertEqual(bank_row["balance"], "0.00")
 
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
