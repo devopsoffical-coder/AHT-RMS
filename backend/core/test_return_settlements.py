@@ -29,6 +29,7 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.header = ReturnHeader.objects.create(
             return_no=f"RSR-{self.token}", return_type="sales", customer=self.customer,
             branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 12, 1),
+            original_invoice_date=date(2026, 1, 1), no_invoice_reason="اختبار تسوية مرتجع يدوي",
             status="posted", posted_at=timezone.now(), idempotency_key=f"posted-{self.token}",
         )
         self.line = ReturnLine.objects.create(
