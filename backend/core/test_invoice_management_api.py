@@ -3,7 +3,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit
+from .models import Branch, Customer, Item, Unit, Warehouse
 
 
 class InvoiceManagementApiTests(APITestCase):
@@ -14,7 +14,7 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.client.force_authenticate(user=user)
         suffix = uuid4().hex[:8]
-        self.branch = Branch.objects.create(code=f"B-{suffix}", name="فرع اختبار الفواتير")
+        self.branch = Branch.objects.create(code=f"B-{suffix}", name="فرع اختبار الفواتير")\n        self.warehouse = Warehouse.objects.create(branch=self.branch, code=f"W-{suffix}", name="مخزن اختبار الفواتير")
         self.customer = Customer.objects.create(
             code=f"C-{suffix}", name="عميل اختبار الفواتير",
             phone="", address="", opening_balance=0,
