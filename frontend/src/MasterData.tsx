@@ -82,6 +82,12 @@ export default function MasterData() {
     catch (e) { setError(e instanceof Error ? e.message : "تعذر إيقاف السجل."); }
     finally { setBusy(false); }
   };
+  const reactivate = async (id: number) => {
+    setBusy(true); setError("");
+    try { await request(`/api/master-data/${kind}/${id}/`, { method: "PATCH", body: JSON.stringify({ is_active: true }) }); setNotice("تمت إعادة تنشيط السجل."); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذرت إعادة التنشيط."); }
+    finally { setBusy(false); }
+  };
   const edit = (row: Row) => {
     setEditing(Number(row.id));
     const next = { ...row };
@@ -115,7 +121,7 @@ export default function MasterData() {
     <div className="panel-head"><div><h3>السجلات المسجلة</h3><p>{visible.length} سجل</p></div><label className="inline-check"><input type="checkbox" checked={includeInactive} onChange={e => setIncludeInactive(e.target.checked)}/> إظهار السجلات المتوقفة</label></div>
     <div className="form-grid"><label>بحث<input value={search} onChange={e => setSearch(e.target.value)} placeholder="ابحث بالكود أو الاسم أو الهاتف"/></label></div>
     <div className="table-wrap"><table><thead><tr>{fields[kind].filter(x=>x.type!=="checkbox").map(field=><th key={field.key}>{field.label}</th>)}<th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>
-      {visible.map(row=><tr key={String(row.id)}>{fields[kind].filter(x=>x.type!=="checkbox").map(field=><td key={field.key}>{valueLabel(row,field.key)}</td>)}<td>{row.is_active === false ? "متوقف" : "نشط"}{kind === "categories" || kind === "units" ? "" : ""}</td><td><button className="small-primary" onClick={()=>edit(row)}>تعديل</button>{row.is_active !== false && ["branches","warehouses","customers","suppliers","items"].includes(kind) && <button className="secondary" disabled={busy} onClick={()=>void deactivate(Number(row.id))}>إيقاف</button>}</td></tr>)}
+      {visible.map(row=><tr key={String(row.id)}>{fields[kind].filter(x=>x.type!=="checkbox").map(field=><td key={field.key}>{valueLabel(row,field.key)}</td>)}<td>{row.is_active === false ? "متوقف" : "نشط"}{kind === "categories" || kind === "units" ? "" : ""}</td><td><button className="small-primary" onClick={()=>edit(row)}>تعديل</button>{row.is_active !== false && ["branches","warehouses","customers","suppliers","items"].includes(kind) && <button className="secondary" disabled={busy} onClick={()=>void deactivate(Number(row.id))}>إيقاف</button>}{row.is_active === false && <button className="secondary" disabled={busy} onClick={()=>void reactivate(Number(row.id))}>إعادة تنشيط</button>}</td></tr>)}
       {!visible.length && <tr><td colSpan={fields[kind].length+2} className="empty">لا توجد سجلات مطابقة.</td></tr>}
     </tbody></table></div>
   </section>;
