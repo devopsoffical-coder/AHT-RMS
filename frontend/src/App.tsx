@@ -4,6 +4,7 @@ import Invoices from "./Invoices";
 import PartyBalances from "./PartyBalances";
 import PartySettlements from "./PartySettlements";
 import FinancialAccounts from "./FinancialAccounts";
+import Maintenance from "./Maintenance";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -355,7 +356,7 @@ function DashboardApp() {
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
@@ -475,12 +476,15 @@ function DashboardApp() {
           <PartySettlements />
         ) : tab === "financial-accounts" ? (
           <FinancialAccounts />
+        ) : tab === "maintenance" ? (
+          <Maintenance />
         ) : tab === "settings" ? (
           <section className="panel settings-hub">
             <div className="panel-head"><div><span className="eyebrow">SYSTEM SETTINGS</span><h2>إعدادات النظام</h2><p>الوصول إلى البيانات والسياسات التي تتحكم في تشغيل نظام المرتجعات.</p></div></div>
             <div className="settings-grid">
               <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>
               <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>
+              <button className="settings-card" onClick={() => setTab("maintenance")}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>
               <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>هذه معلومات للعرض فقط حاليًا؛ لم يتم إنشاء واجهة لحفظ إعدادات عامة قابلة للتعديل بعد.</small></div>
             </div>
           </section>
