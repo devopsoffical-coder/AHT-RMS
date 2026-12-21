@@ -36,6 +36,15 @@ class MasterDataApiTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(Customer.objects.get(pk=customer_id).is_active)
 
+    def test_customer_code_is_generated_when_omitted(self):
+        response = self.client.post("/api/master-data/customers/", {
+            "name": "عميل بكود تلقائي",
+            "phone": "01000000000",
+            "opening_balance": "0",
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertRegex(response.data["code"], r"^CUS-\\d{6}$")
+
     def test_item_creation_requires_an_existing_unit(self):
         unit = Unit.objects.create(code=f"U-{uuid4().hex[:8]}", name="قطعة")
         response = self.client.post("/api/master-data/items/", {
