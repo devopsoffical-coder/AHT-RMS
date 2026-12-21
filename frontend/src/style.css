@@ -21,3 +21,6 @@ td select{width:100%;min-width:120px;background:#0a1424;border:1px solid #34455e
 .settings-readonly{cursor:default}
 .settings-readonly small{font-size:10px;line-height:1.8;color:#eabf77}
 @media(max-width:900px){.sidebar{position:relative;height:auto;overflow:visible}.sidebar nav{max-height:none;overflow:visible}}
+
+
+.muted,.field-hint{color:#91a5bb;font-size:12px;line-height:1.8;padding:8px 0}
