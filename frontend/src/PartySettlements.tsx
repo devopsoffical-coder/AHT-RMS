@@ -91,9 +91,14 @@ export default function PartySettlements() {
       });
       setSuccess(`تم تسجيل السند ${voucher.voucher_no}. الموزع: ${money(voucher.allocated_amount)}، غير الموزع كرصيد مقدم: ${money(voucher.unallocated_amount)}.`);
       setAmount(""); setAllocations({}); setReference(""); setNotes(""); setIdempotencyKey(crypto.randomUUID());
-      const refreshed = await api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`);
-      setInvoices(refreshed);
-      setHistory(await api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`));
+      try {
+        const refreshed = await api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`);
+        setInvoices(refreshed);
+        setHistory(await api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`));
+        setAccounts(await api<FinancialAccount[]>("/api/financial-accounts/"));
+      } catch {
+        setError("تم حفظ السند بنجاح، لكن تعذر تحديث بعض القوائم. اضغط تحديث الصفحة لعرض الأرصدة الجديدة.");
+      }
     } catch(e) { setError(e instanceof Error?e.message:"تعذر حفظ السند."); }
     finally { setBusy(false); }
   };
