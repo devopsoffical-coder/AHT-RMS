@@ -13,7 +13,6 @@ from ..models import (
     CustomerBalanceTransaction,
     CustomerCreditUsage,
     CustomerRefund,
-    FinancialAccount,
     ReturnCalculation,
     ReturnHeader,
     ReturnLine,
