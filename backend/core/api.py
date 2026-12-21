@@ -27,6 +27,32 @@ from .services.returns import (
 def _error(message, status=400):
     return Response({"error": str(message)}, status=status)
 
+AUTO_NUMBERING = {
+    "branches": ("BR", 30), "warehouses": ("WH", 30),
+    "customers": ("CUS", 40), "suppliers": ("SUP", 40),
+    "items": ("ITM", 50), "units": ("UNT", 20),
+    "sales_invoice": ("SI", 50), "purchase_invoice": ("PI", 50),
+    "sales_return": ("SR", 50), "purchase_return": ("PR", 50),
+    "customer_refund": ("CRF", 50), "supplier_refund": ("SRF", 50),
+}
+
+
+def _next_document_number(sequence_key):
+    prefix, _max_length = AUTO_NUMBERING[sequence_key]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO document_number_sequences (sequence_key, prefix, next_value)
+            VALUES (%s, %s, 2)
+            ON CONFLICT (sequence_key) DO UPDATE
+              SET next_value = document_number_sequences.next_value + 1
+            RETURNING prefix, next_value - 1
+            """,
+            [sequence_key, prefix],
+        )
+        stored_prefix, number = cursor.fetchone()
+    return f"{stored_prefix}-{number:06d}"
+
 
 def _decimal(value, field):
     try:
@@ -98,13 +124,13 @@ class MasterDataAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     CONFIG = {
-        "branches": (Branch, ("code", "name", "is_active"), ("code", "name")),
-        "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "code", "name")),
-        "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("code", "name")),
-        "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("code", "name")),
-        "items": (Item, ("code", "barcode", "name", "category_id", "unit_id", "is_active", "track_lot"), ("code", "name", "unit_id")),
+        "branches": (Branch, ("code", "name", "is_active"), ("name",)),
+        "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
+        "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
+        "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
+        "items": (Item, ("code", "barcode", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
-        "units": (Unit, ("code", "name"), ("code", "name")),
+        "units": (Unit, ("code", "name"), ("name",)),
     }
 
     def _config(self, kind):
@@ -156,6 +182,9 @@ class MasterDataAPIView(APIView):
             if missing:
                 return _error("الحقول المطلوبة: " + ", ".join(missing))
             values = {field: data[field] for field in fields if field in data}
+            code_field = "code" if "code" in fields else None
+            if code_field and not str(values.get(code_field, "")).strip():
+                values[code_field] = _next_document_number(kind)
             if kind == "warehouses":
                 get_object_or_404(Branch, pk=values["branch_id"], is_active=True)
             if kind == "items":
@@ -390,7 +419,7 @@ class ReturnListCreateAPIView(APIView):
         invoice = get_object_or_404(invoice_model, pk=source_id, status="posted")
         return_no = str(data.get("return_no", "")).strip()
         if not return_no:
-            return _error("رقم المرتجع مطلوب.")
+            return_no = _next_document_number("sales_return" if kind == "sales" else "purchase_return")
         try:
             request_date = date.fromisoformat(str(data.get("request_date", date.today().isoformat())))
             branch_id = int(data.get("branch_id", invoice.branch_id))
