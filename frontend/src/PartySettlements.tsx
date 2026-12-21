@@ -69,7 +69,8 @@ export default function PartySettlements() {
     try {
       await api(`/api/party-settlements/${row.id}/reverse/`, { method:"POST", body:JSON.stringify({}) });
       setSuccess(`تم عكس السند ${row.voucher_no} بقيد عكسي مع الاحتفاظ بسجله.`);
-      setHistory(await api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`));\n      setAccounts(await api<FinancialAccount[]>("/api/financial-accounts/"));
+      setHistory(await api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`));
+      setAccounts(await api<FinancialAccount[]>("/api/financial-accounts/"));
       if (partyId) setInvoices(await api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`));
     } catch(e) { setError(e instanceof Error?e.message:"تعذر عكس السند."); }
     finally { setBusy(false); }
