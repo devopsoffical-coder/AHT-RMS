@@ -293,6 +293,9 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(receipt.status_code, 201, receipt.data)
         self.assertEqual(receipt.data["allocated_amount"], "15.00")
         self.assertEqual(receipt.data["unallocated_amount"], "10.00")
+        account_rows_before_reverse = self.client.get("/api/financial-accounts/")
+        cash_before_reverse = next(row for row in account_rows_before_reverse.data if row["id"] == self.cash_account_id)
+        self.assertEqual(cash_before_reverse["balance"], "25.00")
 
         repeated = self.client.post("/api/party-settlements/", payload, format="json")
         self.assertEqual(repeated.status_code, 200, repeated.data)
@@ -356,6 +359,9 @@ class InvoiceManagementApiTests(APITestCase):
         }, format="json")
         self.assertEqual(payment.status_code, 201, payment.data)
         self.assertEqual(payment.data["unallocated_amount"], "10.00")
+        account_rows_before_reverse = self.client.get("/api/financial-accounts/")
+        bank_before_reverse = next(row for row in account_rows_before_reverse.data if row["id"] == self.bank_account_id)
+        self.assertEqual(bank_before_reverse["balance"], "-20.00")
 
         open_items = self.client.get(
             f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
@@ -379,6 +385,16 @@ class InvoiceManagementApiTests(APITestCase):
         account_rows = self.client.get("/api/financial-accounts/")
         bank_row = next(row for row in account_rows.data if row["id"] == self.bank_account_id)
         self.assertEqual(bank_row["balance"], "0.00")
+
+    def test_financial_account_opening_balance_is_included_in_balance_view(self):
+        created = self.client.post("/api/financial-accounts/", {
+            "name": "حساب افتتاحي", "account_type": "bank",
+            "currency_code": "EGP", "opening_balance": "125.50",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        accounts = self.client.get("/api/financial-accounts/")
+        account = next(row for row in accounts.data if row["id"] == created.data["id"])
+        self.assertEqual(account["balance"], "125.50")
 
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
