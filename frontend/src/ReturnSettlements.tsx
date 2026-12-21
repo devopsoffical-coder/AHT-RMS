@@ -99,7 +99,8 @@ export default function ReturnSettlements() {
   const cash = Number(cashAmount || 0);
   const entitlement = Number(detail?.entitlement_amount || 0);
   const remaining = Math.max(0, entitlement - cash - goodsTotal);
-  const overLimit = cash < 0 || goodsTotal < 0 || cash + goodsTotal > entitlement + 0.0001;
+  const customerDifference = Math.max(0, cash + goodsTotal - entitlement);
+  const overLimit = cash < 0 || goodsTotal < 0 || customerDifference > 0.0001;
 
   const available = (itemId: string, warehouseId: string) => {
     const row = stock.find(x => x.item_id === Number(itemId) && x.warehouse_id === Number(warehouseId));
@@ -186,7 +187,14 @@ export default function ReturnSettlements() {
             <div><small>مستحق العميل بعد الاستهلاك</small><b>{money(detail.entitlement_amount)}</b></div>
             <div><small>الرصيد المتاح حاليًا</small><b>{money(detail.available_credit)}</b></div>
             <div><small>المتبقي بعد التسوية المقترحة</small><b>{money(remaining)}</b></div>
+            <div><small>فرق مطلوب من العميل عند زيادة قيمة البديل</small><b>{money(customerDifference)}</b></div>
           </div>
+          {customerDifference > 0.0001 && !detail.settlement && (
+            <div className="alert" role="alert">
+              قيمة النقد والبضاعة البديلة أعلى من مستحق المرتجع بمبلغ {money(customerDifference)}.
+              يجب تحصيل الفرق وتسجيله محاسبيًا أو تعديل بنود البديل قبل اعتماد التسوية؛ النظام يمنع ترحيل تسوية تتجاوز مستحق العميل.
+            </div>
+          )}
           {detail.settlement ? (
             <>
               <div className="calc-summary">
