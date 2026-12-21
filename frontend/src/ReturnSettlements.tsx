@@ -141,9 +141,10 @@ export default function ReturnSettlements() {
           idempotency_key: token(),
         }),
       });
-      setDetail(current => current ? { ...current, settlement: result, available_credit: result.remaining_credit } : current);
-      setNotice(`تم تسجيل التسوية ${result.voucher_no} بنجاح.`);
       await load();
+      const refreshed = await api<Detail>(`/api/return-settlements/?return_id=${detail.return_id}`);
+      setDetail(refreshed);
+      setNotice(`تم تسجيل التسوية ${result.voucher_no} بنجاح.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "تعذر حفظ التسوية.");
     } finally {
