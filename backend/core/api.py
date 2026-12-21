@@ -957,3 +957,34 @@ class DashboardAPIView(APIView):
             "pending_customer_due": str(pending_due), "customer_credit_total": str(credit_total),
             "supplier_credit_total": str(supplier_credit_total),
         })
+
+
+class PartyBalancesAPIView(APIView):
+    """Read-only customer receivables and supplier payables from posted ledgers."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        party_type = request.query_params.get("type", "customers")
+        if party_type == "customers":
+            view_name = "v_customer_receivable_balances"
+            id_column = "customer_id"
+        elif party_type == "suppliers":
+            view_name = "v_supplier_payable_balances"
+            id_column = "supplier_id"
+        else:
+            return _error("نوع كشف الرصيد غير صحيح.")
+        party_id = request.query_params.get("party_id")
+        sql = f"SELECT * FROM {view_name}"
+        params = []
+        if party_id:
+            sql += f" WHERE {id_column} = %s"
+            params.append(party_id)
+        sql += " ORDER BY 3"
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            columns = [column[0] for column in cursor.description]
+            rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return Response([
+            {key: str(value) if isinstance(value, Decimal) else value for key, value in row.items()}
+            for row in rows
+        ])
