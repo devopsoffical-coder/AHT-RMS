@@ -74,9 +74,19 @@ BEGIN
       RAISE EXCEPTION 'Purchase invoice does not belong to this supplier or is not posted.';
     END IF;
   END IF;
+
+  IF (
+    SELECT COALESCE(SUM(amount), 0)
+    FROM party_settlement_allocations
+    WHERE settlement_id = NEW.settlement_id
+      AND id <> COALESCE(NEW.id, 0)
+  ) + NEW.amount > settlement.amount THEN
+    RAISE EXCEPTION 'Allocated amount cannot exceed the settlement voucher amount.';
+  END IF;
+
   RETURN NEW;
 END;
-$$;
+$;
 
 DROP TRIGGER IF EXISTS trg_validate_party_settlement_allocation ON party_settlement_allocations;
 CREATE TRIGGER trg_validate_party_settlement_allocation
