@@ -45,6 +45,20 @@ export default function Invoices() {
     if(!branchId){setWarehouses([]);setWarehouseId("");return;}
     void api<Option[]>(`/api/master-data/warehouses/?branch_id=${branchId}`).then(setWarehouses).catch(()=>setWarehouses([]));
   },[branchId]);
+  const postDraft = async (row: InvoiceRow) => {
+    if (!window.confirm(`تأكيد ترحيل الفاتورة ${row.invoice_no}؟ سيتم تحديث رصيد المخزون.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const token = typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      await api(`/api/invoice-management/${row.invoice_type}/${row.id}/post/`, {
+        method: "POST", body: JSON.stringify({ idempotency_key: token })
+      });
+      setNotice(`تم ترحيل الفاتورة ${row.invoice_no} وتسجيل حركة المخزون.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر ترحيل الفاتورة."); }
+    finally { setBusy(false); }
+  };
   const cancelDraft = async (row: InvoiceRow) => {
     if (!window.confirm(`تأكيد إلغاء المسودة ${row.invoice_no}؟`)) return;
     setBusy(true); setError(""); setNotice("");
@@ -97,7 +111,7 @@ export default function Invoices() {
     <div className="quick-actions"><button className="secondary" onClick={()=>setLines(p=>[...p,{item_id:"",quantity:"1",price:"0"}])}>إضافة صنف</button><strong>الإجمالي: {money(String(total))}</strong><button className="primary" disabled={busy||!partyId||!branchId||!warehouseId||lines.some(x=>!x.item_id||Number(x.quantity)<=0||Number(x.price)<0)} onClick={()=>void save()}>{busy?"جارٍ الحفظ...":"حفظ كمسودة"}</button></div>
     <div className="panel-head"><div><h3>الفواتير المسجلة</h3><p>{rows.length} فاتورة</p></div></div>
     <div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>{kind==="sales"?"العميل":"المورد"}</th><th>الفرع</th><th>التاريخ</th><th>عدد الأصناف</th><th>الإجمالي</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
-      {rows.map(x=><tr key={x.id}><td><b>{x.invoice_no}</b></td><td>{x.party_name}</td><td>{x.branch_name}</td><td>{x.invoice_date}</td><td>{x.line_count}</td><td>{money(x.total_amount)}</td><td><span className="status">{x.status==="draft"?"مسودة":x.status==="posted"?"مرحّلة":"ملغاة"}</span></td><td>{x.status==="draft"?<button className="secondary" disabled={busy} onClick={()=>void cancelDraft(x)}>إلغاء المسودة</button>:"—"}</td></tr>)}
+      {rows.map(x=><tr key={x.id}><td><b>{x.invoice_no}</b></td><td>{x.party_name}</td><td>{x.branch_name}</td><td>{x.invoice_date}</td><td>{x.line_count}</td><td>{money(x.total_amount)}</td><td><span className="status">{x.status==="draft"?"مسودة":x.status==="posted"?"مرحّلة":"ملغاة"}</span></td><td>{x.status==="draft"?<div className="quick-actions"><button className="primary" disabled={busy} onClick={()=>void postDraft(x)}>ترحيل</button><button className="secondary" disabled={busy} onClick={()=>void cancelDraft(x)}>إلغاء المسودة</button></div>:"—"}</td></tr>)}
       {!rows.length&&<tr><td colSpan={8} className="empty">لا توجد فواتير مسجلة.</td></tr>}
     </tbody></table></div>
   </section>;
