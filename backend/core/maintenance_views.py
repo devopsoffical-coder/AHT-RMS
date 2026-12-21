@@ -85,6 +85,11 @@ def maintenance_start(request):
         return JsonResponse({"error": "هناك عملية صيانة أخرى قيد التنفيذ."}, status=409)
 
     job_id = uuid.uuid4().hex
+    job_path = JOB_DIR / f"{job_id}.json"
+    job_path.write_text(json.dumps({
+        "job_id": job_id, "action": action, "status": "queued",
+        "message": "تم إرسال العملية إلى الخادم."
+    }, ensure_ascii=False), encoding="utf-8")
     args = [sys.executable, "manage.py", "rms_maintenance", action, "--job-id", job_id]
     if action == "restore":
         args.extend(["--backup-id", payload["backup_id"]])
