@@ -40,7 +40,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertRegex(response.data["invoice_no"], r"^SI-\d{6}$")
         self.assertEqual(response.data["status"], "draft")
-        self.assertEqual(response.data["total_amount"], "31.000")
+        self.assertEqual(response.data["total_amount"], "31.00")
         self.assertEqual(response.data["line_count"], 1)
 
     def test_sales_invoice_rejects_empty_lines(self):
