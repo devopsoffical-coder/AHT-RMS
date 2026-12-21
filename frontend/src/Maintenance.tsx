@@ -54,6 +54,9 @@ export default function Maintenance() {
           if (data.status === "success") {
             setConfirmation("");
             await load();
+            if (data.action === "reset" || data.action === "restore") {
+              window.setTimeout(() => window.location.reload(), 500);
+            }
           }
           return;
         }
