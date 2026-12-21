@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from rest_framework.test import APITestCase
 
 from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine
@@ -95,6 +96,15 @@ class InvoiceManagementApiTests(APITestCase):
         movements = StockMovement.objects.filter(reference_no=created.data["invoice_no"])
         self.assertEqual(movements.count(), 1)
         self.assertEqual(movements.first().direction, 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT party_type, credit, reference_no FROM invoice_party_ledger WHERE purchase_invoice_id = %s",
+                [created.data["id"]],
+            )
+            ledger_row = cursor.fetchone()
+        self.assertEqual(ledger_row[0], "supplier")
+        self.assertEqual(str(ledger_row[1]), str(created.data["total_amount"]))
+        self.assertEqual(ledger_row[2], created.data["invoice_no"])
         repeated = self.client.post(url, payload, format="json")
         self.assertEqual(repeated.status_code, 200, repeated.data)
         self.assertEqual(movements.count(), 1)
@@ -131,6 +141,15 @@ class InvoiceManagementApiTests(APITestCase):
         movement = StockMovement.objects.get(reference_no=sales.data["invoice_no"])
         self.assertEqual(movement.direction, -1)
         self.assertEqual(str(movement.unit_cost), "4.5000")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT party_type, debit, reference_no FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [sales.data["id"]],
+            )
+            ledger_row = cursor.fetchone()
+        self.assertEqual(ledger_row[0], "customer")
+        self.assertEqual(str(ledger_row[1]), str(sales.data["total_amount"]))
+        self.assertEqual(ledger_row[2], sales.data["invoice_no"])
 
         shortage = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
