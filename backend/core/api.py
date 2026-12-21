@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, transaction, models
 from django.db.models import Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
-    ItemConsumptionTier, PurchaseInvoice,
+    ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
 )
@@ -92,6 +92,123 @@ class LookupAPIView(APIView):
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
+
+
+class MasterDataAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    CONFIG = {
+        "branches": (Branch, ("code", "name", "is_active"), ("code", "name")),
+        "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "code", "name")),
+        "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("code", "name")),
+        "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("code", "name")),
+        "items": (Item, ("code", "barcode", "name", "category_id", "unit_id", "is_active", "track_lot"), ("code", "name", "unit_id")),
+        "categories": (ItemCategory, ("name",), ("name",)),
+        "units": (Unit, ("code", "name"), ("code", "name")),
+    }
+
+    def _config(self, kind):
+        config = self.CONFIG.get(kind)
+        if not config:
+            raise ValueError("نوع البيانات غير مدعوم.")
+        return config
+
+    def _serialize(self, kind, obj):
+        if kind == "branches":
+            return {"id": obj.pk, "code": obj.code, "name": obj.name, "is_active": obj.is_active}
+        if kind == "warehouses":
+            return {"id": obj.pk, "branch_id": obj.branch_id, "branch_name": obj.branch.name, "code": obj.code, "name": obj.name, "is_active": obj.is_active}
+        if kind in ("customers", "suppliers"):
+            return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
+        if kind == "items":
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
+        if kind == "categories":
+            return {"id": obj.pk, "name": obj.name}
+        return {"id": obj.pk, "code": obj.code, "name": obj.name}
+
+    def get(self, request, kind):
+        try:
+            model, fields, required = self._config(kind)
+            rows = model.objects.all()
+            if kind in ("branches", "warehouses", "customers", "suppliers", "items") and request.query_params.get("include_inactive") != "1":
+                rows = rows.filter(is_active=True)
+            if kind == "warehouses" and request.query_params.get("branch_id"):
+                rows = rows.filter(branch_id=request.query_params["branch_id"])
+            if kind == "items" and request.query_params.get("search"):
+                term = request.query_params["search"].strip()
+                rows = rows.filter(models.Q(code__icontains=term) | models.Q(name__icontains=term) | models.Q(barcode__icontains=term))
+            if kind == "warehouses":
+                rows = rows.select_related("branch")
+            if kind == "items":
+                rows = rows.select_related("category", "unit")
+            return Response([self._serialize(kind, obj) for obj in rows.order_by("id")[:500]])
+        except ValueError as exc:
+            return _error(str(exc))
+
+    @transaction.atomic
+    def post(self, request, kind):
+        try:
+            model, fields, required = self._config(kind)
+            data = request.data
+            if not isinstance(data, dict):
+                return _error("بيانات الحفظ غير صحيحة.")
+            missing = [field for field in required if data.get(field) in (None, "")]
+            if missing:
+                return _error("الحقول المطلوبة: " + ", ".join(missing))
+            values = {field: data[field] for field in fields if field in data}
+            if kind == "warehouses":
+                get_object_or_404(Branch, pk=values["branch_id"], is_active=True)
+            if kind == "items":
+                get_object_or_404(Unit, pk=values["unit_id"])
+                if values.get("category_id"):
+                    get_object_or_404(ItemCategory, pk=values["category_id"])
+            if "opening_balance" in values:
+                values["opening_balance"] = _decimal(values["opening_balance"], "الرصيد الافتتاحي")
+                if values["opening_balance"] < 0:
+                    return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
+            obj = model.objects.create(**values)
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
+            return Response(self._serialize(kind, obj), status=201)
+        except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", "تعذر حفظ البيانات. تأكد من عدم تكرار الكود أو الاسم وصحة العلاقات."))
+
+    @transaction.atomic
+    def patch(self, request, kind, object_id):
+        try:
+            model, fields, required = self._config(kind)
+            obj = get_object_or_404(model.objects.select_for_update(), pk=object_id)
+            values = {field: request.data[field] for field in fields if field in request.data}
+            if not values:
+                return _error("لا توجد تغييرات لحفظها.")
+            if kind == "warehouses" and "branch_id" in values:
+                get_object_or_404(Branch, pk=values["branch_id"], is_active=True)
+            if kind == "items":
+                if "unit_id" in values: get_object_or_404(Unit, pk=values["unit_id"])
+                if values.get("category_id"): get_object_or_404(ItemCategory, pk=values["category_id"])
+            if "opening_balance" in values:
+                values["opening_balance"] = _decimal(values["opening_balance"], "الرصيد الافتتاحي")
+                if values["opening_balance"] < 0: return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
+            for field, value in values.items():
+                setattr(obj, field, value)
+            obj.save(update_fields=list(values.keys()))
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
+            return Response(self._serialize(kind, obj))
+        except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", "تعذر تعديل البيانات. راجع القيم المدخلة."))
+
+    @transaction.atomic
+    def delete(self, request, kind, object_id):
+        try:
+            model, fields, required = self._config(kind)
+            if kind not in ("branches", "warehouses", "customers", "suppliers", "items"):
+                return _error("هذا السجل لا يدعم الحذف؛ يمكن تعديل اسمه فقط.")
+            obj = get_object_or_404(model.objects.select_for_update(), pk=object_id)
+            obj.is_active = False
+            obj.save(update_fields=["is_active"])
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="deactivated", details={})
+            return Response({"deactivated": True})
+        except (ValueError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", "تعذر إيقاف السجل."))
 
 
 class InvoiceLookupAPIView(APIView):
