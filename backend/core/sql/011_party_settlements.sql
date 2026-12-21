@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS party_settlements (
   notes TEXT,
   idempotency_key VARCHAR(100) NOT NULL UNIQUE,
   request_fingerprint CHAR(64) NOT NULL,
+  status VARCHAR(12) NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
+  reversed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (
     (party_type = 'customer' AND customer_id IS NOT NULL AND supplier_id IS NULL AND settlement_type = 'receipt')
@@ -54,6 +56,7 @@ DECLARE
 BEGIN
   SELECT * INTO settlement FROM party_settlements WHERE id = NEW.settlement_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Settlement voucher not found.'; END IF;
+  IF settlement.status <> 'posted' THEN RAISE EXCEPTION 'Cannot allocate to a reversed settlement voucher.'; END IF;
 
   IF settlement.party_type = 'customer' THEN
     IF NEW.sales_invoice_id IS NULL OR NEW.purchase_invoice_id IS NOT NULL THEN
