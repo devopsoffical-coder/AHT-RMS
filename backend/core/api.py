@@ -1105,6 +1105,7 @@ class PartySettlementsAPIView(APIView):
             with transaction.atomic():
                 existing = None
                 with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [idempotency_key])
                     cursor.execute(
                         "SELECT id, voucher_no, request_fingerprint FROM party_settlements WHERE idempotency_key = %s",
                         [idempotency_key],
