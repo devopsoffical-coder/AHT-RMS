@@ -112,7 +112,7 @@ export default function ReturnSettlements() {
     if (cash > 0 && !accountId) { setError("اختار الخزينة أو البنك اللي هيتصرف منه المبلغ."); return; }
     if (overLimit) { setError("إجمالي النقد والبضاعة أكبر من مستحق المرتجع."); return; }
     const lines = goodsLines.filter(x => x.item_id && x.warehouse_id && x.quantity && x.unit_sale_price);
-    if (goodsLines.some(x => x.item_id || x.warehouse_id || x.quantity !== "1" || x.unit_sale_price) && lines.length !== goodsLines.length) {
+    if (goodsLines.some(x => (x.item_id || x.warehouse_id || x.unit_sale_price) && !(x.item_id && x.warehouse_id && x.quantity && x.unit_sale_price))) {
       setError("أكمل بيانات كل بند بضاعة بديلة أو احذف البند الفارغ."); return;
     }
     if (cash <= 0 && lines.length === 0) { setError("أدخل مبلغًا نقديًا أو أضف بضاعة بديلة."); return; }
