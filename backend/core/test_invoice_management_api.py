@@ -302,6 +302,24 @@ class InvoiceManagementApiTests(APITestCase):
         rejected = self.client.post("/api/party-settlements/", overpay, format="json")
         self.assertEqual(rejected.status_code, 400)
 
+        reversed_receipt = self.client.post(
+            f"/api/party-settlements/{receipt.data['id']}/reverse/", {}, format="json"
+        )
+        self.assertEqual(reversed_receipt.status_code, 200, reversed_receipt.data)
+        self.assertEqual(reversed_receipt.data["status"], "reversed")
+        repeated_reverse = self.client.post(
+            f"/api/party-settlements/{receipt.data['id']}/reverse/", {}, format="json"
+        )
+        self.assertEqual(repeated_reverse.status_code, 200, repeated_reverse.data)
+        reopened = self.client.get(
+            f"/api/party-open-invoices/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertTrue(all(row["outstanding"] == "20.00" for row in reopened.data))
+        customer_balance = self.client.get(
+            f"/api/party-balances/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(customer_balance.data[0]["balance_due"], "40.00")
+
     def test_supplier_payment_reduces_payable_and_allocates_purchase_invoice(self):
         purchase = self._create_purchase_invoice(quantity="4", unit_cost="12.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
@@ -328,6 +346,15 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(open_items.status_code, 200, open_items.data)
         invoice = next(row for row in open_items.data if row["invoice_id"] == purchase.data["id"])
         self.assertEqual(invoice["outstanding"], "40.00")
+
+        reversed_payment = self.client.post(
+            f"/api/party-settlements/{payment.data['id']}/reverse/", {}, format="json"
+        )
+        self.assertEqual(reversed_payment.status_code, 200, reversed_payment.data)
+        reopened = self.client.get(
+            f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
+        )
+        self.assertEqual(reopened.data[0]["outstanding"], "50.00")
 
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
