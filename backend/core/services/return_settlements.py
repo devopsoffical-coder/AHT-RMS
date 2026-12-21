@@ -43,18 +43,29 @@ def _positive_decimal(value, label: str, places: Decimal) -> Decimal:
 
 
 def _stock_cost_and_quantity(*, warehouse_id: int, item_id: int):
+    # Use the same canonical balance view as return posting and inventory screens.
+    # Calculate the weighted cost from the immutable movement ledger, but never
+    # derive available quantity from a second, potentially divergent calculation.
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT COALESCE(SUM(quantity * direction), 0),
-                   COALESCE(SUM(quantity * direction * unit_cost), 0)
+            SELECT COALESCE(on_hand_quantity, 0)
+            FROM v_stock_balances
+            WHERE warehouse_id = %s AND item_id = %s
+            """,
+            [warehouse_id, item_id],
+        )
+        balance_row = cursor.fetchone()
+        quantity = Decimal(balance_row[0]) if balance_row else Decimal("0")
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(quantity * direction * unit_cost), 0)
             FROM stock_movements
             WHERE warehouse_id = %s AND item_id = %s
             """,
             [warehouse_id, item_id],
         )
-        quantity, value = cursor.fetchone()
-    quantity, value = Decimal(quantity), Decimal(value)
+        value = Decimal(cursor.fetchone()[0])
     if quantity <= 0:
         return quantity, None
     return quantity, (value / quantity).quantize(COST, rounding=ROUND_HALF_UP)
