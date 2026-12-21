@@ -319,6 +319,8 @@ class InvoiceManagementApiTests(APITestCase):
             f"/api/party-balances/?type=customers&party_id={self.customer.pk}"
         )
         self.assertEqual(customer_balance.data[0]["balance_due"], "40.00")
+        receipt_history = self.client.get("/api/party-settlements/?type=customers")
+        self.assertEqual(receipt_history.data[0]["status"], "reversed")
 
     def test_supplier_payment_reduces_payable_and_allocates_purchase_invoice(self):
         purchase = self._create_purchase_invoice(quantity="4", unit_cost="12.50")
@@ -355,6 +357,10 @@ class InvoiceManagementApiTests(APITestCase):
             f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
         )
         self.assertEqual(reopened.data[0]["outstanding"], "50.00")
+        supplier_balance = self.client.get(
+            f"/api/party-balances/?type=suppliers&party_id={supplier.pk}"
+        )
+        self.assertEqual(supplier_balance.data[0]["balance_due"], "50.00")
 
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
