@@ -124,7 +124,10 @@ def create_return_settlement(
     if not idempotency_key or len(idempotency_key) > 120:
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 120 حرفًا.")
 
-    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    try:
+        header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    except ReturnHeader.DoesNotExist:
+        raise ValidationError("المرتجع المطلوب غير موجود.")
     if header.return_type != "sales" or not header.customer_id:
         raise ValidationError("تسوية النقد والبضاعة البديلة متاحة لمرتجعات المبيعات فقط.")
     if header.status != "posted":
@@ -144,7 +147,10 @@ def create_return_settlement(
     finally:
         collision.close()
 
-    customer = Customer.objects.select_for_update().get(pk=header.customer_id)
+    try:
+        customer = Customer.objects.select_for_update().get(pk=header.customer_id)
+    except Customer.DoesNotExist:
+        raise ValidationError("العميل المرتبط بالمرتجع غير موجود.")
     calculations = list(
         ReturnCalculation.objects.filter(return_line__return_header=header)
         .select_related("return_line")
@@ -181,10 +187,16 @@ def create_return_settlement(
         unit_price = _positive_decimal(raw.get("unit_sale_price"), "سعر البيع المعتمد", MONEY)
         if quantity <= 0 or unit_price <= 0:
             raise ValidationError("كمية البضاعة البديلة وسعر بيعها يجب أن يكونا أكبر من صفر.")
-        item = Item.objects.get(pk=item_id, is_active=True)
-        warehouse = Warehouse.objects.select_for_update().get(
-            pk=warehouse_id, is_active=True, branch_id=header.branch_id
-        )
+        try:
+            item = Item.objects.get(pk=item_id, is_active=True)
+        except Item.DoesNotExist:
+            raise ValidationError("الصنف البديل غير موجود أو غير نشط.")
+        try:
+            warehouse = Warehouse.objects.select_for_update().get(
+                pk=warehouse_id, is_active=True, branch_id=header.branch_id
+            )
+        except Warehouse.DoesNotExist:
+            raise ValidationError("مخزن البضاعة البديلة غير نشط أو لا يتبع فرع المرتجع.")
         on_hand, unit_cost = _stock_cost_and_quantity(
             warehouse_id=warehouse.pk, item_id=item.pk
         )
