@@ -86,7 +86,7 @@ BEGIN
 
   RETURN NEW;
 END;
-$;
+$$;
 
 DROP TRIGGER IF EXISTS trg_validate_party_settlement_allocation ON party_settlement_allocations;
 CREATE TRIGGER trg_validate_party_settlement_allocation
