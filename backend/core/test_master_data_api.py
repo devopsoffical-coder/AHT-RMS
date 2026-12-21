@@ -43,7 +43,7 @@ class MasterDataApiTests(APITestCase):
             "opening_balance": "0",
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertRegex(response.data["code"], r"^CUS-\\d{6}$")
+        self.assertRegex(response.data["code"], r"^CUS-\d{6}$")
 
     def test_item_creation_requires_an_existing_unit(self):
         unit = Unit.objects.create(code=f"U-{uuid4().hex[:8]}", name="قطعة")
