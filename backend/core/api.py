@@ -257,7 +257,7 @@ class InvoiceManagementAPIView(APIView):
             result.append({
                 "id": invoice.pk, "invoice_no": invoice.invoice_no,
                 "invoice_type": kind, "invoice_date": invoice.invoice_date.isoformat(),
-                "status": invoice.status, "party_name": party.name,
+                "status": invoice.status, "party_name": party.name,\n                "warehouse_id": getattr(invoice, "warehouse_id", None),
                 "branch_name": invoice.branch.name,
                 "total_amount": str(invoice.total_amount),
                 "line_count": invoice.lines.count(),
@@ -286,11 +286,9 @@ class InvoiceManagementAPIView(APIView):
                 model, line_model = PurchaseInvoice, PurchaseInvoiceLine
                 number_key, party_field = "purchase_invoice", "supplier"
                 price_key = "unit_cost"
-            warehouse = None
-            if kind == "purchase":
-                warehouse = get_object_or_404(
-                    Warehouse, pk=data.get("warehouse_id"), branch=branch, is_active=True
-                )
+            warehouse = get_object_or_404(
+                Warehouse, pk=data.get("warehouse_id"), branch=branch, is_active=True
+            )
             prepared = []
             total = Decimal("0")
             seen = set()
@@ -312,12 +310,11 @@ class InvoiceManagementAPIView(APIView):
                 "status": "draft", "total_amount": total,
                 party_field: party,
             }
+            values["warehouse"] = warehouse
             if kind == "sales":
                 values["currency_code"] = str(data.get("currency_code") or "EGP").upper()
                 if len(values["currency_code"]) != 3:
                     return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
-            else:
-                values["warehouse"] = warehouse
             invoice = model.objects.create(**values)
             for item, quantity, price in prepared:
                 line_values = {"invoice": invoice, "item": item, "quantity": quantity}
