@@ -6,7 +6,7 @@ from .auth_views import csrf_cookie, current_user, login_view, logout_view, setu
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
-    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView,
+    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView, ReturnSettlementAPIView,
 )
 
 urlpatterns = [
@@ -39,6 +39,7 @@ urlpatterns = [
     path("customers/<int:customer_id>/credit/", CustomerCreditAPIView.as_view(), name="customer-credit"),
     path("suppliers/<int:supplier_id>/credit/", SupplierCreditAPIView.as_view(), name="supplier-credit"),
     path("party-balances/", PartyBalancesAPIView.as_view(), name="party-balances"),
+    path("return-settlements/", ReturnSettlementAPIView.as_view(), name="return-settlements"),
     path("party-open-invoices/", PartyOpenInvoicesAPIView.as_view(), name="party-open-invoices"),
     path("financial-accounts/", FinancialAccountsAPIView.as_view(), name="financial-accounts"),
     path("financial-accounts/<int:account_id>/", FinancialAccountsAPIView.as_view(), name="financial-account-detail"),
