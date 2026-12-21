@@ -58,7 +58,7 @@ ALTER TABLE return_headers
 CREATE OR REPLACE FUNCTION aht_rms_validate_return_header()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-AS $
+AS $$
 DECLARE
   v_warehouse_branch BIGINT;
 BEGIN
@@ -123,7 +123,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 
 DROP TRIGGER IF EXISTS trg_aht_rms_validate_return_header ON return_headers;
 CREATE TRIGGER trg_aht_rms_validate_return_header
