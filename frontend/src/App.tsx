@@ -554,6 +554,97 @@ function readCsrfToken() {
   return document.cookie.split("; ").find((part) => part.startsWith("csrftoken="))?.split("=")[1] || "";
 }
 
+function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
+  const [companyName, setCompanyName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [username, setUsername] = useState("");
+  const [phone, setPhone] = useState("");
+  const [taxNumber, setTaxNumber] = useState("");
+  const [address, setAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await fetch("/api/auth/csrf/", { credentials: "same-origin" });
+      const token = readCsrfToken();
+      const response = await fetch("/api/auth/initial-setup/", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": token },
+        body: JSON.stringify({
+          company_name: companyName.trim(), first_name: firstName.trim(), username: username.trim(),
+          phone: phone.trim(), tax_number: taxNumber.trim(), address: address.trim(),
+          password, password_confirm: passwordConfirm,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "تعذر إتمام إعداد البرنامج.");
+      setPassword("");
+      setPasswordConfirm("");
+      onComplete();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حدث خطأ أثناء إعداد البرنامج.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
+          <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT RMS</h1>
+          <p style={{ margin: 0, color: "#64748b" }}>أنشئ بيانات الشركة وحساب مدير النظام للبدء.</p>
+        </div>
+        <h3 style={{ margin: "8px 0 0", color: "#14213d" }}>بيانات الشركة</h3>
+        <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>اسم الشركة *
+          <input required value={companyName} onChange={e => setCompanyName(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+        </label>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>الرقم الضريبي
+            <input value={taxNumber} onChange={e => setTaxNumber(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>الهاتف
+            <input value={phone} onChange={e => setPhone(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+        </div>
+        <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>العنوان
+          <textarea value={address} onChange={e => setAddress(e.target.value)} rows={2} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+        </label>
+        <h3 style={{ margin: "8px 0 0", color: "#14213d" }}>حساب مدير النظام الأول</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>اسم المدير بالكامل *
+            <input required value={firstName} onChange={e => setFirstName(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>اسم المستخدم *
+            <input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>كلمة المرور * (14 حرفًا على الأقل)
+            <input required type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>تأكيد كلمة المرور *
+            <input required type="password" autoComplete="new-password" value={passwordConfirm} onChange={e => setPasswordConfirm(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+        </div>
+        {error && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 12, borderRadius: 9 }}>{error}</div>}
+        <button type="submit" disabled={busy || !companyName.trim() || !firstName.trim() || !username.trim() || password.length < 14 || password !== passwordConfirm} style={{ padding: 14, border: 0, borderRadius: 10, color: "#fff", background: busy ? "#64748b" : "#176b57", font: "inherit", fontWeight: 800, cursor: busy ? "wait" : "pointer" }}>
+          {busy ? "جارٍ إعداد البرنامج..." : "إنشاء الشركة وحساب المدير والبدء"}
+        </button>
+        <small style={{ textAlign: "center", color: "#94a3b8" }}>يتم إنشاء مدير النظام مرة واحدة فقط، ولا يمكن إعادة فتح الإعداد الأول بعد الإنشاء.</small>
+      </form>
+    </main>
+  );
+}
+
 function LoginScreen({ onLogin }: { onLogin: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -616,21 +707,32 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
     try {
       await fetch("/api/auth/csrf/", { credentials: "same-origin" });
+      const setupResponse = await fetch("/api/auth/setup-status/", { credentials: "same-origin" });
+      if (!setupResponse.ok) throw new Error("تعذر التحقق من حالة إعداد البرنامج.");
+      const setupData = await setupResponse.json();
+      setSetupRequired(Boolean(setupData.setup_required));
+      if (setupData.setup_required) {
+        setAuthenticated(false);
+        return;
+      }
       const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
       setAuthenticated(response.ok);
     } catch {
+      setSetupRequired(false);
       setAuthenticated(false);
     }
   }, []);
 
   useEffect(() => { void checkSession(); }, [checkSession]);
 
-  if (authenticated === null) {
-    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من جلسة الدخول...</main>;
+  if (authenticated === null || setupRequired === null) {
+    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
   }
+  if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
 
   return (
