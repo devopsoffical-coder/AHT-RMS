@@ -9,6 +9,7 @@ from django.db import IntegrityError, connection, transaction, models
 from django.db.models import Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -983,7 +984,7 @@ class PartyOpenInvoicesAPIView(APIView):
                 SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
                        i.total_amount - COALESCE(SUM(a.amount), 0) AS outstanding
                 FROM sales_invoices i
-                LEFT JOIN party_settlement_allocations a ON a.sales_invoice_id = i.id
+                LEFT JOIN party_settlement_allocations a ON a.sales_invoice_id = i.id AND a.settlement_id IN (SELECT id FROM party_settlements WHERE status = 'posted')
                 WHERE i.customer_id = %s AND i.status = 'posted'
                 GROUP BY i.id
                 HAVING i.total_amount - COALESCE(SUM(a.amount), 0) > 0
@@ -995,7 +996,7 @@ class PartyOpenInvoicesAPIView(APIView):
                 SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
                        i.total_amount - COALESCE(SUM(a.amount), 0) AS outstanding
                 FROM purchase_invoices i
-                LEFT JOIN party_settlement_allocations a ON a.purchase_invoice_id = i.id
+                LEFT JOIN party_settlement_allocations a ON a.purchase_invoice_id = i.id AND a.settlement_id IN (SELECT id FROM party_settlements WHERE status = 'posted')
                 WHERE i.supplier_id = %s AND i.status = 'posted'
                 GROUP BY i.id
                 HAVING i.total_amount - COALESCE(SUM(a.amount), 0) > 0
@@ -1028,7 +1029,7 @@ class PartySettlementsAPIView(APIView):
         party_id = request.query_params.get("party_id")
         sql = f"""
             SELECT s.id, s.voucher_no, s.settlement_date, s.amount,
-                   s.payment_method, s.reference_no, s.notes,
+                   s.payment_method, s.reference_no, s.notes, s.status,
                    COALESCE(SUM(a.amount), 0) AS allocated_amount,
                    p.code, p.name
             FROM party_settlements s
@@ -1050,9 +1051,9 @@ class PartySettlementsAPIView(APIView):
         return Response([{
             "id": row[0], "voucher_no": row[1], "settlement_date": row[2].isoformat(),
             "amount": str(row[3]), "payment_method": row[4], "reference_no": row[5],
-            "notes": row[6], "allocated_amount": str(row[7]),
-            "unallocated_amount": str(Decimal(row[3]) - Decimal(row[7])),
-            "party_code": row[8], "party_name": row[9],
+            "notes": row[6], "status": row[7], "allocated_amount": str(row[8]),
+            "unallocated_amount": str(Decimal(row[3]) - Decimal(row[8])),
+            "party_code": row[9], "party_name": row[10],
         } for row in rows])
 
     def post(self, request):
@@ -1107,7 +1108,7 @@ class PartySettlementsAPIView(APIView):
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [idempotency_key])
                     cursor.execute(
-                        "SELECT id, voucher_no, request_fingerprint FROM party_settlements WHERE idempotency_key = %s",
+                        "SELECT id, voucher_no, request_fingerprint, status FROM party_settlements WHERE idempotency_key = %s",
                         [idempotency_key],
                     )
                     existing = cursor.fetchone()
@@ -1117,7 +1118,7 @@ class PartySettlementsAPIView(APIView):
                     return Response({"id": existing[0], "voucher_no": existing[1],
                                      "amount": str(amount), "allocated_amount": str(allocation_total),
                                      "unallocated_amount": str(amount - allocation_total),
-                                     "status": "posted"}, status=200)
+                                     "status": existing[3]}, status=200)
 
                 if party_type == "customers":
                     get_object_or_404(Customer, pk=party_id)
@@ -1138,7 +1139,9 @@ class PartySettlementsAPIView(APIView):
                         if not invoice_row:
                             raise ValidationError("إحدى الفواتير غير موجودة أو لا تخص الطرف المحدد أو غير مرحلة.")
                         cursor.execute(
-                            f"SELECT COALESCE(SUM(amount), 0) FROM party_settlement_allocations WHERE {allocation_column} = %s",
+                            f"SELECT COALESCE(SUM(a.amount), 0) FROM party_settlement_allocations a "
+                            f"JOIN party_settlements s ON s.id = a.settlement_id AND s.status = 'posted' "
+                            f"WHERE a.{allocation_column} = %s",
                             [invoice_id],
                         )
                         already_allocated = Decimal(cursor.fetchone()[0])
@@ -1201,6 +1204,53 @@ class PartySettlementsAPIView(APIView):
                 "unallocated_amount": str(amount - allocation_total), "status": "posted",
             }, status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class PartySettlementReverseAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, settlement_id):
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT voucher_no, party_type, customer_id, supplier_id, amount, status
+                        FROM party_settlements WHERE id = %s FOR UPDATE
+                        """,
+                        [settlement_id],
+                    )
+                    row = cursor.fetchone()
+                    if not row:
+                        return _error("سند القبض أو الصرف غير موجود.", 404)
+                    voucher_no, party_type, customer_id, supplier_id, amount, status = row
+                    if status == "reversed":
+                        return Response({"id": settlement_id, "voucher_no": voucher_no, "status": "reversed"}, status=200)
+                    cursor.execute(
+                        """
+                        INSERT INTO invoice_party_ledger
+                          (party_type, customer_id, supplier_id, transaction_type,
+                           debit, credit, reference_no, idempotency_key)
+                        VALUES (%s, %s, %s, 'reversal', %s, %s, %s, %s)
+                        ON CONFLICT (idempotency_key) DO NOTHING
+                        """,
+                        [party_type, customer_id, supplier_id,
+                         amount if party_type == "customer" else Decimal("0.00"),
+                         amount if party_type == "supplier" else Decimal("0.00"),
+                         f"REV-{voucher_no}", f"settlement-reversal:{settlement_id}"],
+                    )
+                    cursor.execute(
+                        "UPDATE party_settlements SET status = 'reversed', reversed_at = %s WHERE id = %s",
+                        [timezone.now(), settlement_id],
+                    )
+                AuditLog.objects.create(
+                    entity_type="party_settlement", entity_id=settlement_id,
+                    action="reversed",
+                    details={"voucher_no": voucher_no, "amount": str(amount)},
+                )
+            return Response({"id": settlement_id, "voucher_no": voucher_no, "status": "reversed"}, status=200)
+        except (IntegrityError, ValidationError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
 
