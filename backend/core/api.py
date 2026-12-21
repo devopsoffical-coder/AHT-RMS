@@ -412,7 +412,7 @@ class InvoiceLookupAPIView(APIView):
                     "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
                     "available_quantity": str(_available_source_quantity(line.id, "sales")),
                 } for line in inv.lines.select_related("item").all()],
-            } for inv in invoices.select_related("customer").order_by("-invoice_date")[:50]])
+            } for inv in invoices.select_related("customer").order_by("-invoice_date")[:200]])
         if kind == "purchase":
             invoices = PurchaseInvoice.objects.filter(status="posted")
             if number:
