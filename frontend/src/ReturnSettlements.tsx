@@ -17,7 +17,7 @@ type Settlement = {
   cash_movements: Array<{ id: number; account_id: number; account_code: string; account_name: string; amount: string; reference_no: string }>;
 };
 type Detail = {
-  return_id: number; return_no: string; customer_id: number; customer_name: string;
+  return_id: number; return_no: string; branch_id: number; customer_id: number; customer_name: string;
   status: string; entitlement_amount: string; available_credit: string; settlement: Settlement | null;
 };
 
@@ -224,7 +224,7 @@ export default function ReturnSettlements() {
                     <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}</option>)}
                   </select></label>
                   <label>المخزن<select value={line.warehouse_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, warehouse_id: e.target.value } : x))}>
-                    <option value="">اختر المخزن</option>{warehouses.map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} - {warehouse.name}</option>)}
+                    <option value="">اختر المخزن</option>{warehouses.filter(warehouse => warehouse.branch_id === detail.branch_id).map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} - {warehouse.name}</option>)}
                   </select></label>
                   <label>الكمية<input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, quantity: e.target.value } : x))} /></label>
                   <label>سعر البيع المعتمد<input type="number" min="0.01" step="0.01" value={line.unit_sale_price} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, unit_sale_price: e.target.value } : x))} /></label>
