@@ -7,6 +7,13 @@ if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("CHANGE_ME"):
     raise RuntimeError("DJANGO_SECRET_KEY must be a private random value of at least 50 characters.")
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [h.strip() for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+
+CSRF_TRUSTED_ORIGINS = [
+    "http://localhost:8081",
+    "http://127.0.0.1:8081",
+    "http://192.168.1.100:8081",
+]
+
 if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
     raise RuntimeError("DJANGO_ALLOWED_HOSTS must list explicit hostnames/IP addresses; wildcard hosts are not allowed.")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "")
