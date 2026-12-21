@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS return_settlements (
   financial_account_id BIGINT REFERENCES financial_accounts(id) ON DELETE RESTRICT,
   status VARCHAR(12) NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
   idempotency_key VARCHAR(120) NOT NULL UNIQUE,
+  request_fingerprint CHAR(64) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (cash_amount + goods_amount + remaining_credit = entitlement_amount),
   CHECK ((cash_amount = 0 AND financial_account_id IS NULL) OR
