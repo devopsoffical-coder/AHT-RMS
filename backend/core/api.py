@@ -641,7 +641,7 @@ class CustomerCreditAPIView(APIView):
             if operation == "refund":
                 result = refund_customer_credit(
                     customer_id=customer_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
-                    refund_no=str(request.data.get("refund_no", "")),
+                    refund_no=str(request.data.get("refund_no") or _next_document_number("customer_refund")),
                     payment_method=str(request.data.get("payment_method", "")),
                     idempotency_key=str(request.data.get("idempotency_key", "")),
                 )
@@ -675,7 +675,7 @@ class SupplierCreditAPIView(APIView):
             if operation == "refund":
                 result = refund_supplier_credit(
                     supplier_id=supplier_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
-                    refund_no=str(request.data.get("refund_no", "")),
+                    refund_no=str(request.data.get("refund_no") or _next_document_number("supplier_refund")),
                     payment_method=str(request.data.get("payment_method", "")),
                     idempotency_key=str(request.data.get("idempotency_key", "")),
                 )
