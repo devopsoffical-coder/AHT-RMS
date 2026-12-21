@@ -1107,10 +1107,12 @@ class PartySettlementsAPIView(APIView):
         sql = f"""
             SELECT s.id, s.voucher_no, s.settlement_date, s.amount,
                    s.payment_method, s.reference_no, s.notes, s.status,
+                   fa.code, fa.name,
                    COALESCE(SUM(a.amount), 0) AS allocated_amount,
                    p.code, p.name
             FROM party_settlements s
             JOIN {party_table} p ON p.id = s.{party_column}
+            LEFT JOIN financial_accounts fa ON fa.id = s.financial_account_id
             LEFT JOIN party_settlement_allocations a ON a.settlement_id = s.id
             WHERE s.party_type = %s
         """
@@ -1128,9 +1130,10 @@ class PartySettlementsAPIView(APIView):
         return Response([{
             "id": row[0], "voucher_no": row[1], "settlement_date": row[2].isoformat(),
             "amount": str(row[3]), "payment_method": row[4], "reference_no": row[5],
-            "notes": row[6], "status": row[7], "allocated_amount": str(row[8]),
-            "unallocated_amount": str(Decimal(row[3]) - Decimal(row[8])),
-            "party_code": row[9], "party_name": row[10],
+            "notes": row[6], "status": row[7], "account_code": row[8], "account_name": row[9],
+            "allocated_amount": str(row[10]),
+            "unallocated_amount": str(Decimal(row[3]) - Decimal(row[10])),
+            "party_code": row[11], "party_name": row[12],
         } for row in rows])
 
     def post(self, request):
@@ -1138,6 +1141,7 @@ class PartySettlementsAPIView(APIView):
             data = request.data
             party_type = str(data.get("party_type", ""))
             party_id = int(data.get("party_id"))
+            financial_account_id = int(data.get("financial_account_id"))
             amount = _decimal(data.get("amount"), "المبلغ").quantize(Decimal("0.01"))
             settlement_date = date.fromisoformat(str(data.get("settlement_date") or date.today().isoformat()))
             payment_method = str(data.get("payment_method", ""))
@@ -1145,6 +1149,8 @@ class PartySettlementsAPIView(APIView):
             allocations = data.get("allocations", [])
             if party_type not in ("customers", "suppliers") or party_id <= 0:
                 return _error("بيانات العميل أو المورد غير صحيحة.")
+            if financial_account_id <= 0:
+                return _error("اختر حساب الخزينة أو البنك.")
             if amount <= 0:
                 return _error("قيمة السند يجب أن تكون أكبر من صفر.")
             if payment_method not in self.PAYMENT_METHODS:
@@ -1170,7 +1176,7 @@ class PartySettlementsAPIView(APIView):
             settlement_type = "receipt" if party_type == "customers" else "payment"
             sequence_key = "customer_receipt" if party_type == "customers" else "supplier_payment"
             fingerprint_data = {
-                "party_type": party_type, "party_id": party_id, "amount": str(amount),
+                "party_type": party_type, "party_id": party_id, "financial_account_id": financial_account_id, "amount": str(amount),
                 "settlement_date": settlement_date.isoformat(), "payment_method": payment_method,
                 "reference_no": str(data.get("reference_no", "")),
                 "notes": str(data.get("notes", "")),
@@ -1201,6 +1207,17 @@ class PartySettlementsAPIView(APIView):
                     get_object_or_404(Customer, pk=party_id)
                 else:
                     get_object_or_404(Supplier, pk=party_id)
+
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT currency_code FROM financial_accounts WHERE id = %s AND is_active = TRUE FOR UPDATE",
+                        [financial_account_id],
+                    )
+                    account_row = cursor.fetchone()
+                if not account_row:
+                    raise ValidationError("حساب الخزينة أو البنك غير موجود أو متوقف.")
+                if account_row[0] != "EGP":
+                    raise ValidationError("حاليًا يجب أن تكون عملة حساب السند EGP؛ دعم التسويات متعددة العملات يحتاج أسعار صرف معتمدة.")
 
                 invoice_table = "sales_invoices" if party_type == "customers" else "purchase_invoices"
                 invoice_party_column = party_column
@@ -1233,16 +1250,16 @@ class PartySettlementsAPIView(APIView):
                     cursor.execute(
                         """
                         INSERT INTO party_settlements
-                          (voucher_no, party_type, customer_id, supplier_id, settlement_type,
+                          (voucher_no, party_type, customer_id, supplier_id, settlement_type, financial_account_id,
                            amount, payment_method, settlement_date, reference_no, notes,
                            idempotency_key, request_fingerprint)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING id
                         """,
                         [voucher_no, db_party_type,
                          party_id if party_type == "customers" else None,
                          party_id if party_type == "suppliers" else None,
-                         settlement_type, amount, payment_method, settlement_date,
+                         settlement_type, financial_account_id, amount, payment_method, settlement_date,
                          str(data.get("reference_no", "")), str(data.get("notes", "")),
                          idempotency_key, fingerprint],
                     )
@@ -1262,6 +1279,18 @@ class PartySettlementsAPIView(APIView):
                          amount if party_type == "customers" else Decimal("0.00"),
                          voucher_no, f"settlement:{idempotency_key}"],
                     )
+                    cursor.execute(
+                        """
+                        INSERT INTO financial_account_transactions
+                          (account_id, settlement_id, transaction_type, direction,
+                           amount, reference_no, idempotency_key)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        [financial_account_id, settlement_id,
+                         "customer_receipt" if party_type == "customers" else "supplier_payment",
+                         1 if party_type == "customers" else -1, amount,
+                         voucher_no, f"settlement-cash:{settlement_id}"],
+                    )
                     for invoice_id, allocated in sorted(normalized.items()):
                         cursor.execute(
                             f"INSERT INTO party_settlement_allocations "
@@ -1272,8 +1301,8 @@ class PartySettlementsAPIView(APIView):
                     entity_type="party_settlement", entity_id=settlement_id,
                     action="posted",
                     details={"voucher_no": voucher_no, "party_type": db_party_type,
-                             "party_id": party_id, "amount": str(amount),
-                             "allocated_amount": str(allocation_total)},
+                             "party_id": party_id, "financial_account_id": financial_account_id,
+                             "amount": str(amount), "allocated_amount": str(allocation_total)},
                 )
             return Response({
                 "id": settlement_id, "voucher_no": voucher_no, "amount": str(amount),
@@ -1293,7 +1322,7 @@ class PartySettlementReverseAPIView(APIView):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT voucher_no, party_type, customer_id, supplier_id, amount, status
+                        SELECT voucher_no, party_type, customer_id, supplier_id, amount, status, financial_account_id
                         FROM party_settlements WHERE id = %s FOR UPDATE
                         """,
                         [settlement_id],
@@ -1301,7 +1330,7 @@ class PartySettlementReverseAPIView(APIView):
                     row = cursor.fetchone()
                     if not row:
                         return _error("سند القبض أو الصرف غير موجود.", 404)
-                    voucher_no, party_type, customer_id, supplier_id, amount, status = row
+                    voucher_no, party_type, customer_id, supplier_id, amount, status, financial_account_id = row
                     if status == "reversed":
                         return Response({"id": settlement_id, "voucher_no": voucher_no, "status": "reversed"}, status=200)
                     cursor.execute(
@@ -1317,6 +1346,19 @@ class PartySettlementReverseAPIView(APIView):
                          amount if party_type == "supplier" else Decimal("0.00"),
                          f"REV-{voucher_no}", f"settlement-reversal:{settlement_id}"],
                     )
+                    if financial_account_id:
+                        cursor.execute(
+                            """
+                            INSERT INTO financial_account_transactions
+                              (account_id, settlement_id, transaction_type, direction,
+                               amount, reference_no, idempotency_key)
+                            VALUES (%s, %s, 'reversal', %s, %s, %s, %s)
+                            ON CONFLICT (idempotency_key) DO NOTHING
+                            """,
+                            [financial_account_id, settlement_id,
+                             -1 if party_type == "customer" else 1, amount,
+                             f"REV-{voucher_no}", f"settlement-cash-reversal:{settlement_id}"],
+                        )
                     cursor.execute(
                         "UPDATE party_settlements SET status = 'reversed', reversed_at = %s WHERE id = %s",
                         [timezone.now(), settlement_id],
