@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 type Party = { id: number; code: string; name: string };
 type OpenInvoice = { invoice_id: number; invoice_no: string; invoice_date: string; total_amount: string; outstanding: string };
 type Kind = "customers" | "suppliers";
-type SettlementRow = { id:number; voucher_no:string; settlement_date:string; amount:string; payment_method:string; reference_no:string|null; allocated_amount:string; unallocated_amount:string; party_code:string; party_name:string; status:string };
+type FinancialAccount = { id:number; code:string; name:string; account_type:"cash"|"bank"; currency_code:string; balance:string; is_active:boolean };
+type SettlementRow = { id:number; voucher_no:string; settlement_date:string; amount:string; payment_method:string; reference_no:string|null; allocated_amount:string; unallocated_amount:string; party_code:string; party_name:string; status:string; account_code:string|null; account_name:string|null };
 const localDate = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); };
 const csrf = () => document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || "";
 async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -22,6 +23,8 @@ export default function PartySettlements() {
   const [customers,setCustomers] = useState<Party[]>([]);
   const [suppliers,setSuppliers] = useState<Party[]>([]);
   const [partyId,setPartyId] = useState("");
+  const [accounts,setAccounts] = useState<FinancialAccount[]>([]);
+  const [accountId,setAccountId] = useState("");
   const [invoices,setInvoices] = useState<OpenInvoice[]>([]);
   const [history,setHistory] = useState<SettlementRow[]>([]);
   const [allocations,setAllocations] = useState<Record<number,string>>({});
@@ -38,11 +41,12 @@ export default function PartySettlements() {
   const parties = kind === "customers" ? customers : suppliers;
   const allocated = useMemo(() => Object.values(allocations).reduce((s,v)=>s+Number(v||0),0),[allocations]);
   const loadParties = async () => {
-    const [c,s] = await Promise.all([
+    const [c,s,a] = await Promise.all([
       api<Party[]>("/api/master-data/customers/"),
       api<Party[]>("/api/master-data/suppliers/"),
+      api<FinancialAccount[]>("/api/financial-accounts/"),
     ]);
-    setCustomers(c); setSuppliers(s);
+    setCustomers(c); setSuppliers(s); setAccounts(a); if(a.length)setAccountId(String(a[0].id));
   };
   useEffect(() => { void loadParties().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل العملاء والموردين.")); }, []);
   useEffect(() => {
@@ -65,7 +69,7 @@ export default function PartySettlements() {
     try {
       await api(`/api/party-settlements/${row.id}/reverse/`, { method:"POST", body:JSON.stringify({}) });
       setSuccess(`تم عكس السند ${row.voucher_no} بقيد عكسي مع الاحتفاظ بسجله.`);
-      setHistory(await api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`));
+      setHistory(await api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`));\n      setAccounts(await api<FinancialAccount[]>("/api/financial-accounts/"));
       if (partyId) setInvoices(await api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`));
     } catch(e) { setError(e instanceof Error?e.message:"تعذر عكس السند."); }
     finally { setBusy(false); }
@@ -74,10 +78,11 @@ export default function PartySettlements() {
     setBusy(true); setError(""); setSuccess("");
     try {
       if (!partyId) throw new Error("اختر العميل أو المورد أولًا.");
+      if (!accountId) throw new Error("أنشئ واختر حساب خزينة أو بنك أولًا.");
       const voucher = await api<{voucher_no:string;amount:string;allocated_amount:string;unallocated_amount:string}>("/api/party-settlements/",{
         method:"POST",
         body:JSON.stringify({
-          party_type:kind, party_id:Number(partyId), amount, settlement_date:settlementDate,
+          party_type:kind, party_id:Number(partyId), financial_account_id:Number(accountId), amount, settlement_date:settlementDate,
           payment_method:paymentMethod, reference_no:reference, notes,
           idempotency_key:idempotencyKey,
           allocations:Object.entries(allocations).filter(([,v])=>Number(v)>0).map(([invoice_id,v])=>({invoice_id:Number(invoice_id),amount:v})),
@@ -100,6 +105,7 @@ export default function PartySettlements() {
     {error && <div className="alert">{error}</div>}
     {success && <div className="notice">{success}</div>}
     <div className="form-grid">
+      <label>حساب الخزينة / البنك<select value={accountId} onChange={e=>setAccountId(e.target.value)}><option value="">— اختر الحساب —</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code} · {a.name} ({a.account_type==="cash"?"خزينة":"بنك"}) — {money(a.balance)}</option>)}</select></label>
       <label>{kind==="customers"?"العميل":"المورد"}
         <select value={partyId} onChange={e=>setPartyId(e.target.value)}>
           <option value="">— اختر الطرف —</option>
@@ -133,11 +139,11 @@ export default function PartySettlements() {
       <div><small>دفعة مقدمة / غير موزع</small><b>{money(Math.max(0,Number(amount||0)-allocated))}</b></div>
     </div>
     {allocated > Number(amount||0) && <div className="alert">إجمالي التوزيع أكبر من قيمة السند.</div>}
-    <button className="primary" disabled={busy || !partyId || Number(amount)<=0 || allocated>Number(amount||0)} onClick={()=>void submit()}>{busy?"جارٍ حفظ السند...":kind==="customers"?"حفظ سند القبض وترحيله":"حفظ سند الدفع وترحيله"}</button>
+    <button className="primary" disabled={busy || !partyId || !accountId || Number(amount)<=0 || allocated>Number(amount||0)} onClick={()=>void submit()}>{busy?"جارٍ حفظ السند...":kind==="customers"?"حفظ سند القبض وترحيله":"حفظ سند الدفع وترحيله"}</button>
     <div className="panel-head"><div><h3>آخر السندات المسجلة</h3><p>آخر 200 سند قبض أو دفع.</p></div></div>
-    <div className="table-wrap"><table><thead><tr><th>رقم السند</th><th>التاريخ</th><th>{kind==="customers"?"العميل":"المورد"}</th><th>القيمة</th><th>موزع</th><th>مقدم</th><th>طريقة الدفع</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
-      {history.map(row=><tr key={row.id}><td>{row.voucher_no}</td><td>{row.settlement_date}</td><td>{row.party_code} · {row.party_name}</td><td>{money(row.amount)}</td><td>{money(row.allocated_amount)}</td><td>{money(row.unallocated_amount)}</td><td>{row.payment_method}</td><td>{row.status==="reversed"?"معكوس":"مرحّل"}</td><td>{row.status==="posted" && <button className="secondary" disabled={busy} onClick={()=>void reverseVoucher(row)}>عكس السند</button>}</td></tr>)}
-      {!history.length && <tr><td colSpan={9} className="empty">لا توجد سندات مسجلة.</td></tr>}
+    <div className="table-wrap"><table><thead><tr><th>رقم السند</th><th>التاريخ</th><th>{kind==="customers"?"العميل":"المورد"}</th><th>القيمة</th><th>موزع</th><th>مقدم</th><th>حساب مالي</th><th>طريقة الدفع</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
+      {history.map(row=><tr key={row.id}><td>{row.voucher_no}</td><td>{row.settlement_date}</td><td>{row.party_code} · {row.party_name}</td><td>{money(row.amount)}</td><td>{money(row.allocated_amount)}</td><td>{money(row.unallocated_amount)}</td><td>{row.account_code?`${row.account_code} · ${row.account_name}`:"—"}</td><td>{row.payment_method}</td><td>{row.status==="reversed"?"معكوس":"مرحّل"}</td><td>{row.status==="posted" && <button className="secondary" disabled={busy} onClick={()=>void reverseVoucher(row)}>عكس السند</button>}</td></tr>)}
+      {!history.length && <tr><td colSpan={10} className="empty">لا توجد سندات مسجلة.</td></tr>}
     </tbody></table></div>
   </section>;
 }
