@@ -28,7 +28,7 @@ services:
     volumes:
       - app_media:/app/media
       - app_static:/app/staticfiles
-      - ./backups:/backups
+      - rms_backups:/backups
     expose:
       - "8000"
     networks: [aht-rms]
@@ -47,6 +47,7 @@ volumes:
   postgres_data:
   app_media:
   app_static:
+  rms_backups:
 networks:
   aht-rms:
     driver: bridge
