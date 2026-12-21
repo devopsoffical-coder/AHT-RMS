@@ -133,7 +133,7 @@ class Command(BaseCommand):
                 cursor.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
             connection.close()
             run_checked([
-                "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
+                "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction",
                 "--exit-on-error", "--dbname", db_env()["PGDATABASE"], str(dump_path),
             ])
             write_job(job_id, status="success", message="تمت استعادة النسخة والتحقق منها.", restored_backup=manifest, safety_backup=safety)
