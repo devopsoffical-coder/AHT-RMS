@@ -238,10 +238,10 @@ function DashboardApp() {
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
       : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
-      await api(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
+      const actionResult = await api<{ refund_no?: string }>(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/customers/${creditCustomerId}/credit/`);
       setCreditBalance(result.available_credit); setCreditAmount(""); setCustomerActionKey(null);
-      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : "تم تسجيل الاسترداد النقدي.");
+      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : `تم تسجيل الاسترداد النقدي. رقم الإيصال: ${actionResult.refund_no || "—"}`);
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية الرصيد."); }
     finally { setBusy(false); }
@@ -269,10 +269,10 @@ function DashboardApp() {
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
       : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
-      await api(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
+      const actionResult = await api<{ refund_no?: string }>(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/suppliers/${creditSupplierId}/credit/`);
       setSupplierCreditBalance(result.available_credit); setCreditAmount(""); setSupplierActionKey(null);
-      setNotice(operation === "use" ? "تم تسجيل تسوية رصيد المورد." : "تم تسجيل استرداد المورد نقديًا.");
+      setNotice(operation === "use" ? "تم تسجيل تسوية رصيد المورد." : `تم تسجيل استرداد المورد نقديًا. رقم الإيصال: ${actionResult.refund_no || "—"}`);
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية رصيد المورد."); }
     finally { setBusy(false); }
