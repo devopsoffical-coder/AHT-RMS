@@ -79,7 +79,7 @@ function DashboardApp() {
   const [newOpen, setNewOpen] = useState(false);
   const [returnType, setReturnType] = useState<"sales" | "purchase">("sales");
   const [invoiceSearch, setInvoiceSearch] = useState("");
-  const [sourceMode, setSourceMode] = useState<"invoice" | "manual">("invoice");
+  const [sourceMode, setSourceMode] = useState<"invoice" | "external" | "none">("invoice");
   const [manualPartyId, setManualPartyId] = useState("");
   const [manualBranchId, setManualBranchId] = useState("");
   const [manualInvoiceDate, setManualInvoiceDate] = useState(localDate());
@@ -184,8 +184,8 @@ function DashboardApp() {
         branch_id: invoice.branch_id, warehouse_id: warehouseId, lines
       };
     } else {
-      if (!manualPartyId || !manualBranchId || !manualReason.trim() || !manualInvoiceDate) {
-        setError("أكمل العميل/المورد والفرع وتاريخ الفاتورة وسبب عدم توفرها."); return;
+      if (!manualPartyId || !manualBranchId || !manualInvoiceDate || (sourceMode === "none" && !manualReason.trim()) || (sourceMode === "external" && !manualInvoiceNo.trim())) {
+        setError(sourceMode === "external" ? "أكمل العميل/المورد والفرع وتاريخ الفاتورة ورقم الفاتورة الخارجية." : "أكمل العميل/المورد والفرع وتاريخ الفاتورة وسبب عدم وجودها."); return;
       }
       const lines = manualLines.filter(x => x.item_id && Number(x.quantity) > 0).map(x => ({
         item_id: Number(x.item_id), requested_quantity: x.quantity,
@@ -200,7 +200,7 @@ function DashboardApp() {
         warehouse_id: warehouseId, customer_id: returnType === "sales" ? Number(manualPartyId) : undefined,
         supplier_id: returnType === "purchase" ? Number(manualPartyId) : undefined,
         original_invoice_date: manualInvoiceDate, external_invoice_no: manualInvoiceNo,
-        no_invoice_reason: manualReason, lines
+        no_invoice_reason: sourceMode === "none" ? manualReason : "فاتورة خارجية غير مسجلة داخل النظام", lines
       };
     }
     setBusy(true); setError("");
@@ -385,9 +385,9 @@ function DashboardApp() {
               <h3>طلب مرتجع جديد</h3>
               <div className="form-grid">
                 <label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); setManualPartyId(""); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
-                <label>مصدر المرتجع<select value={sourceMode} onChange={e => { setSourceMode(e.target.value as "invoice" | "manual"); setInvoice(null); setInvoices([]); setError(""); }}><option value="invoice">مرتبط بفاتورة مسجلة</option><option value="manual">بدون فاتورة / فاتورة خارجية</option></select></label>
+                <label>مصدر المرتجع<select value={sourceMode} onChange={e => { setSourceMode(e.target.value as "invoice" | "external" | "none"); setInvoice(null); setInvoices([]); setError(""); }}><option value="invoice">اختيار فاتورة موجودة بالنظام</option><option value="external">إدخال فاتورة خارجية يدويًا</option><option value="none">بدون فاتورة نهائيًا</option></select></label>
                 <div className="field-hint">رقم المرتجع سيتم إنشاؤه تلقائيًا عند الحفظ.</div>
-                <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => sourceMode === "manual" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
+                <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => sourceMode !== "invoice" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
               </div>
               {sourceMode === "invoice" ? <>
                 <div className="form-grid">
@@ -401,8 +401,9 @@ function DashboardApp() {
                   <label>{returnType === "sales" ? "العميل" : "المورد"}<select value={manualPartyId} onChange={e => setManualPartyId(e.target.value)}><option value="">اختر {returnType === "sales" ? "العميل" : "المورد"}</option>{(returnType === "sales" ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
                   <label>الفرع<select value={manualBranchId} onChange={e => { setManualBranchId(e.target.value); setWarehouseId(""); }}><option value="">اختر الفرع</option>{branches.map(b => <option key={b.id} value={b.id}>{b.name} · {b.code}</option>)}</select></label>
                   <label>تاريخ البيع / الشراء الأصلي<input type="date" value={manualInvoiceDate} onChange={e => setManualInvoiceDate(e.target.value)}/></label>
-                  <label>رقم فاتورة خارجية (اختياري)<input value={manualInvoiceNo} onChange={e => setManualInvoiceNo(e.target.value)} placeholder="إن وجد"/></label>
-                  <label style={{ gridColumn: "1 / -1" }}>سبب عدم توفر الفاتورة<textarea value={manualReason} onChange={e => setManualReason(e.target.value)} placeholder="مثال: فاتورة قديمة من نظام سابق أو العميل لا يحمل الفاتورة"/></label>
+                  <label>{sourceMode === "external" ? "رقم الفاتورة الخارجية" : "رقم فاتورة (اختياري)"}<input required={sourceMode === "external"} value={manualInvoiceNo} onChange={e => setManualInvoiceNo(e.target.value)} placeholder="اكتب رقم الفاتورة إن وجد"/></label>
+                  {sourceMode === "none" && <label style={{ gridColumn: "1 / -1" }}>سبب عدم وجود الفاتورة<textarea required value={manualReason} onChange={e => setManualReason(e.target.value)} placeholder="مثال: العميل لا يحمل الفاتورة أو الفاتورة من نظام قديم"/></label>}
+                  {sourceMode === "external" && <div className="field-hint">سيتم حفظ رقم وتاريخ الفاتورة كمرجع خارجي، دون إنشاء فاتورة داخلية أو التأثير على فواتير المبيعات والمشتريات.</div>}
                 </div>
                 <h4>الأصناف والكميات والأسعار</h4>
                 <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th>تكلفة الوحدة</th>}<th></th></tr></thead><tbody>
@@ -415,7 +416,7 @@ function DashboardApp() {
                   </tr>)}
                 </tbody></table></div>
                 <button className="secondary" type="button" onClick={() => setManualLines(rows => [...rows,{item_id:"",quantity:"1",unit_price:"0",unit_cost:""}])}>＋ إضافة صنف</button>
-                <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب بدون فاتورة</button>
+                <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>{sourceMode === "external" ? "حفظ واستلام المرتجع بفاتورة خارجية" : "حفظ واستلام المرتجع بدون فاتورة"}</button>
               </>}
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
