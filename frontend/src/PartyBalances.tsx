@@ -19,7 +19,9 @@ const money = (value: string) => new Intl.NumberFormat("ar-EG", { style: "curren
 export default function PartyBalances() {
   const [kind, setKind] = useState<"customers" | "suppliers">("customers");
   const [rows, setRows] = useState<BalanceRow[]>([]);
-  const [busy, setBusy] = useState(false);\n  const [selected, setSelected] = useState<{ id: number; name: string } | null>(null);\n  const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<{ id: number; name: string } | null>(null);
+  const [ledger, setLedger] = useState<LedgerRow[]>([]);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     setBusy(true); setError("");
@@ -28,7 +30,14 @@ export default function PartyBalances() {
     finally { setBusy(false); }
   }, [kind]);
   useEffect(() => { void load(); }, [load]);
-  const customer = kind === "customers";\n  const openStatement = async (row: BalanceRow) => {\n    const id = Number(customer ? row.customer_id : row.supplier_id);\n    const name = String(customer ? row.customer_name : row.supplier_name);\n    setSelected({ id, name }); setError("");\n    try { setLedger(await api<LedgerRow[]>(`/api/party-ledger/?type=${kind}&party_id=${id}`)); }\n    catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل كشف الحساب."); }\n  };
+  const customer = kind === "customers";
+  const openStatement = async (row: BalanceRow) => {
+    const id = Number(customer ? row.customer_id : row.supplier_id);
+    const name = String(customer ? row.customer_name : row.supplier_name);
+    setSelected({ id, name }); setError("");
+    try { setLedger(await api<LedgerRow[]>(`/api/party-ledger/?type=${kind}&party_id=${id}`)); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل كشف الحساب."); }
+  };
   const total = rows.reduce((sum, row) => sum + Number(row.balance_due || 0), 0);
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">PARTY SUBLEDGER</span><h2>أرصدة الفواتير المستحقة</h2><p>الأرصدة الناتجة عن فواتير البيع والشراء المرحلة، منفصلة عن أرصدة المرتجعات.</p></div><button className="secondary" disabled={busy} onClick={() => void load()}>تحديث ↻</button></div>
@@ -38,7 +47,8 @@ export default function PartyBalances() {
     </div>
     {error && <div className="alert">{error}</div>}
     <div className="stats"><article><span>{customer ? "إجمالي مديونية العملاء" : "إجمالي مستحقات الموردين"}</span><strong>{money(String(total))}</strong><small>{rows.length} طرف</small></article></div>
-    {selected && <section className="panel"><div className="panel-head"><div><h3>كشف حساب: {selected.name}</h3><p>الحركات المرحلة المرتبطة بالفواتير.</p></div><button className="secondary" onClick={() => setSelected(null)}>رجوع للأرصدة</button></div><div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>المرجع</th><th>مدين</th><th>دائن</th></tr></thead><tbody>{ledger.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.transaction_type}</td><td>{row.invoice_no || "—"}</td><td>{row.reference_no}</td><td>{money(row.debit)}</td><td>{money(row.credit)}</td></tr>)}{!ledger.length && <tr><td colSpan={6} className="empty">لا توجد حركات.</td></tr>}</tbody></table></div></section>}\n    <div className="table-wrap"><table><thead><tr><th>الكود</th><th>{customer ? "العميل" : "المورد"}</th><th>الرصيد المستحق</th></tr></thead><tbody>
+    {selected && <section className="panel"><div className="panel-head"><div><h3>كشف حساب: {selected.name}</h3><p>الحركات المرحلة المرتبطة بالفواتير.</p></div><button className="secondary" onClick={() => setSelected(null)}>رجوع للأرصدة</button></div><div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>المرجع</th><th>مدين</th><th>دائن</th></tr></thead><tbody>{ledger.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.transaction_type}</td><td>{row.invoice_no || "—"}</td><td>{row.reference_no}</td><td>{money(row.debit)}</td><td>{money(row.credit)}</td></tr>)}{!ledger.length && <tr><td colSpan={6} className="empty">لا توجد حركات.</td></tr>}</tbody></table></div></section>}
+    <div className="table-wrap"><table><thead><tr><th>الكود</th><th>{customer ? "العميل" : "المورد"}</th><th>الرصيد المستحق</th></tr></thead><tbody>
       {rows.map(row => <tr key={customer ? row.customer_id : row.supplier_id}><td>{customer ? row.customer_code : row.supplier_code}</td><td>{customer ? row.customer_name : row.supplier_name}</td><td><b>{money(row.balance_due)}</b> <button className="small-primary" onClick={() => void openStatement(row)}>كشف الحساب</button></td></tr>)}
       {!rows.length && <tr><td colSpan={3} className="empty">{busy ? "جارٍ التحميل..." : "لا توجد أرصدة مسجلة."}</td></tr>}
     </tbody></table></div>
