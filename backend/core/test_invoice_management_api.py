@@ -157,6 +157,11 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(balances.status_code, 200, balances.data)
         self.assertEqual(len(balances.data), 1)
         self.assertEqual(balances.data[0]["balance_due"], ledger_row[1])
+        statement = self.client.get(
+            "/api/party-ledger/?type=customers&party_id=" + str(self.customer.pk)
+        )
+        self.assertEqual(statement.status_code, 200, statement.data)
+        self.assertTrue(any(row["invoice_no"] == sales.data["invoice_no"] for row in statement.data))
 
         shortage = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
