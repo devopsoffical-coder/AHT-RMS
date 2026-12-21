@@ -255,11 +255,27 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(posted_sales.status_code, 200, posted_sales.data)
 
+        second_sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "1", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(second_sales.status_code, 201, second_sales.data)
+        second_posted = self.client.post(
+            f"/api/invoice-management/sales/{second_sales.data['id']}/post/",
+            {"idempotency_key": "receipt-customer-sale-2"}, format="json",
+        )
+        self.assertEqual(second_posted.status_code, 200, second_posted.data)
+
         payload = {
             "party_type": "customers", "party_id": self.customer.pk,
             "amount": "25.00", "settlement_date": "2026-12-21",
             "payment_method": "cash", "idempotency_key": "customer-receipt-test-001",
-            "allocations": [{"invoice_id": sales.data["id"], "amount": "15.00"}],
+            "allocations": [
+                {"invoice_id": sales.data["id"], "amount": "10.00"},
+                {"invoice_id": second_sales.data["id"], "amount": "5.00"},
+            ],
         }
         receipt = self.client.post("/api/party-settlements/", payload, format="json")
         self.assertEqual(receipt.status_code, 201, receipt.data)
@@ -275,12 +291,14 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(open_items.status_code, 200, open_items.data)
         invoice = next(row for row in open_items.data if row["invoice_id"] == sales.data["id"])
-        self.assertEqual(invoice["outstanding"], "5.00")
+        self.assertEqual(invoice["outstanding"], "10.00")
+        second_open = next(row for row in open_items.data if row["invoice_id"] == second_sales.data["id"])
+        self.assertEqual(second_open["outstanding"], "15.00")
 
         overpay = dict(payload)
         overpay["idempotency_key"] = "customer-receipt-over-allocation"
         overpay["amount"] = "30.00"
-        overpay["allocations"] = [{"invoice_id": sales.data["id"], "amount": "6.00"}]
+        overpay["allocations"] = [{"invoice_id": sales.data["id"], "amount": "11.00"}]
         rejected = self.client.post("/api/party-settlements/", overpay, format="json")
         self.assertEqual(rejected.status_code, 400)
 
