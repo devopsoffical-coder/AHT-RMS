@@ -959,6 +959,48 @@ class DashboardAPIView(APIView):
         })
 
 
+class PartyLedgerStatementAPIView(APIView):
+    """Detailed posted subledger activity for one customer or supplier."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        party_type = request.query_params.get("type", "customers")
+        party_id = request.query_params.get("party_id")
+        if not party_id:
+            return _error("حدد العميل أو المورد لعرض كشف الحساب.")
+        if party_type == "customers":
+            party_column = "customer_id"
+            invoice_join = "LEFT JOIN sales_invoices si ON si.id = l.sales_invoice_id"
+            invoice_select = "si.invoice_no"
+        elif party_type == "suppliers":
+            party_column = "supplier_id"
+            invoice_join = "LEFT JOIN purchase_invoices pi ON pi.id = l.purchase_invoice_id"
+            invoice_select = "pi.invoice_no"
+        else:
+            return _error("نوع كشف الحساب غير صحيح.")
+        try:
+            int(party_id)
+        except (TypeError, ValueError):
+            return _error("معرف العميل أو المورد غير صحيح.")
+        sql = f"""
+            SELECT l.id, l.transaction_type, l.debit, l.credit,
+                   l.reference_no, l.created_at, {invoice_select} AS invoice_no
+            FROM invoice_party_ledger l
+            {invoice_join}
+            WHERE l.party_type = %s AND l.{party_column} = %s
+            ORDER BY l.created_at, l.id
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(sql, [ "customer" if party_type == "customers" else "supplier", int(party_id) ])
+            columns = [column[0] for column in cursor.description]
+            rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return Response([
+            {key: value.isoformat() if hasattr(value, "isoformat") else str(value) if isinstance(value, Decimal) else value
+             for key, value in row.items()}
+            for row in rows
+        ])
+
+
 class PartyBalancesAPIView(APIView):
     """Read-only customer receivables and supplier payables from posted ledgers."""
     permission_classes = [IsAuthenticated]
