@@ -111,6 +111,9 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         second = create_return_settlement(**payload)
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(get_return_settlement(return_id=self.header.pk)["id"], first["id"])
+        payload["cash_amount"] = Decimal("11")
+        with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
+            create_return_settlement(**payload)
 
     def test_cash_and_goods_cannot_exceed_return_entitlement(self):
         with self.assertRaises(ValidationError):
@@ -122,6 +125,17 @@ class ReturnSettlementServiceTests(TransactionTestCase):
                     "quantity": "2", "unit_sale_price": "10",
                 }],
                 idempotency_key=f"over-{self.token}",
+            )
+        self.assertIsNone(get_return_settlement(return_id=self.header.pk))
+
+    def test_cash_refund_cannot_exceed_cashbox_balance(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE financial_accounts SET opening_balance = 5 WHERE id = %s", [self.account_id])
+        with self.assertRaises(ValidationError):
+            create_return_settlement(
+                return_id=self.header.pk, cash_amount=Decimal("10"),
+                financial_account_id=self.account_id, goods_lines=[],
+                idempotency_key=f"cash-balance-{self.token}",
             )
         self.assertIsNone(get_return_settlement(return_id=self.header.pk))
 
