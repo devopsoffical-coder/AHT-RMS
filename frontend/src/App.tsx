@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import MasterData from "./MasterData";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -303,15 +304,16 @@ function DashboardApp() {
           <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>◷ فحص المرتجعات</button>
           <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
           <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>
-          <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ الأصناف وسياسة الاستهلاك</button>
+          <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>
+          <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>
           <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>
           <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>
-          <a href="/admin/">إدارة النظام والإعدادات ↗</a>
+
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button>{error.includes("تسجيل الدخول") && <a href="/admin/">تسجيل الدخول</a>}</div>}
         {selected ? (
           <section className="panel">
@@ -393,6 +395,8 @@ function DashboardApp() {
               {!stockMovements.length && <tr><td colSpan={7} className="empty">لا توجد حركات مخزون مسجلة.</td></tr>}
             </tbody></table></div>
           </section>
+        ) : tab === "master" ? (
+          <MasterData />
         ) : tab === "reports" ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
