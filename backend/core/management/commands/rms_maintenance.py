@@ -1,0 +1,142 @@
+import hashlib
+import json
+import os
+import re
+import subprocess
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connection, transaction
+
+
+BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
+JOB_DIR = BACKUP_DIR / "jobs"
+
+
+def db_env():
+    return {
+        **os.environ,
+        "PGHOST": os.getenv("POSTGRES_HOST", "db"),
+        "PGPORT": os.getenv("POSTGRES_PORT", "5432"),
+        "PGDATABASE": os.getenv("POSTGRES_DB", "aht_rms"),
+        "PGUSER": os.getenv("POSTGRES_USER", "aht_rms"),
+        "PGPASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
+    }
+
+
+def write_job(job_id, **values):
+    JOB_DIR.mkdir(parents=True, exist_ok=True)
+    path = JOB_DIR / f"{job_id}.json"
+    current = {}
+    if path.exists():
+        current = json.loads(path.read_text(encoding="utf-8"))
+    current.update(values, updated_at=datetime.now(timezone.utc).isoformat())
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(path)
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run_checked(args, *, env=None):
+    result = subprocess.run(args, env=env or db_env(), capture_output=True, text=True)
+    if result.returncode:
+        raise CommandError((result.stderr or result.stdout or "فشل أمر قاعدة البيانات")[-5000:])
+    return result.stdout
+
+
+def make_backup(label):
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup_id = f"{stamp}-{uuid.uuid4().hex[:8]}"
+    dump_path = BACKUP_DIR / f"{backup_id}.dump"
+    run_checked(["pg_dump", "--format=custom", "--no-owner", "--no-privileges", "--file", str(dump_path)])
+    run_checked(["pg_restore", "--list", str(dump_path)])
+    checksum = sha256_file(dump_path)
+    manifest = {
+        "id": backup_id, "created_at": datetime.now(timezone.utc).isoformat(),
+        "label": label, "file": dump_path.name, "size_bytes": dump_path.stat().st_size,
+        "sha256": checksum, "format": "postgres-custom", "verified": True,
+    }
+    manifest_path = BACKUP_DIR / f"{backup_id}.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+def verified_backup(backup_id):
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}", backup_id):
+        raise CommandError("معرف النسخة الاحتياطية غير صالح.")
+    manifest_path = BACKUP_DIR / f"{backup_id}.json"
+    if not manifest_path.is_file():
+        raise CommandError("ملف بيانات النسخة الاحتياطية غير موجود.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    dump_path = (BACKUP_DIR / manifest.get("file", "")).resolve()
+    if dump_path.parent != BACKUP_DIR or not dump_path.is_file():
+        raise CommandError("ملف النسخة الاحتياطية غير موجود أو مساره غير آمن.")
+    if sha256_file(dump_path) != manifest.get("sha256"):
+        raise CommandError("فشل التحقق من سلامة النسخة الاحتياطية (SHA-256).")
+    run_checked(["pg_restore", "--list", str(dump_path)])
+    return manifest, dump_path
+
+
+class Command(BaseCommand):
+    help = "Run verified AHT RMS database backup, reset, or restore jobs."
+
+    def add_arguments(self, parser):
+        parser.add_argument("action", choices=["backup", "reset", "restore"])
+        parser.add_argument("--job-id", required=True)
+        parser.add_argument("--backup-id")
+
+    def handle(self, *args, **options):
+        action, job_id = options["action"], options["job_id"]
+        if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+            raise CommandError("معرف المهمة غير صالح.")
+        JOB_DIR.mkdir(parents=True, exist_ok=True)
+        write_job(job_id, status="running", action=action, message="بدأ تنفيذ العملية.")
+        try:
+            if action == "backup":
+                manifest = make_backup("نسخة احتياطية يدوية")
+                write_job(job_id, status="success", message="تم إنشاء نسخة احتياطية والتحقق منها.", backup=manifest)
+                return
+
+            if action == "reset":
+                manifest = make_backup("نسخة تلقائية قبل إعادة الضبط")
+                # Keep the migration ledger so the installed schema remains intact.
+                with transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute("""
+                            SELECT tablename FROM pg_tables
+                            WHERE schemaname = 'public' AND tablename <> 'django_migrations'
+                            ORDER BY tablename
+                        """)
+                        tables = [row[0] for row in cursor.fetchall()]
+                        if tables:
+                            names = ", ".join(connection.ops.quote_name(name) for name in tables)
+                            cursor.execute(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE")
+                write_job(job_id, status="success", message="تمت إعادة ضبط البيانات بعد حفظ نسخة احتياطية والتحقق منها.", backup=manifest)
+                return
+
+            backup_id = options.get("backup_id") or ""
+            manifest, dump_path = verified_backup(backup_id)
+            safety = make_backup("نسخة أمان تلقائية قبل الاستعادة")
+            # Stop other web-worker connections before replacing the database contents.
+            connection.ensure_connection()
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
+            connection.close()
+            run_checked([
+                "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
+                "--exit-on-error", "--dbname", db_env()["PGDATABASE"], str(dump_path),
+            ])
+            write_job(job_id, status="success", message="تمت استعادة النسخة والتحقق منها.", restored_backup=manifest, safety_backup=safety)
+        except Exception as exc:
+            write_job(job_id, status="failed", message=str(exc)[:5000])
+            raise
