@@ -338,6 +338,28 @@ class InvoiceManagementAPIView(APIView):
             return _error(getattr(exc, "message", "راجع بيانات الفاتورة والأصناف والأسعار."))
 
 
+class InvoiceDraftActionAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, invoice_type, invoice_id):
+        if invoice_type not in ("sales", "purchase"):
+            return _error("نوع الفاتورة غير صحيح.")
+        model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
+        invoice = get_object_or_404(model.objects.select_for_update(), pk=invoice_id)
+        if invoice.status != "draft":
+            return _error("يمكن إلغاء المسودات فقط. الفاتورة المرحلة لا تُلغى بالحذف؛ يلزم مستند عكسي معتمد.", 409)
+        invoice.status = "cancelled"
+        invoice.save(update_fields=["status"])
+        AuditLog.objects.create(
+            entity_type=f"{invoice_type}_invoice",
+            entity_id=invoice.pk,
+            action="draft_cancelled",
+            details={"invoice_no": invoice.invoice_no},
+        )
+        return Response({"id": invoice.pk, "invoice_no": invoice.invoice_no, "status": invoice.status})
+
+
 class InvoiceLookupAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
