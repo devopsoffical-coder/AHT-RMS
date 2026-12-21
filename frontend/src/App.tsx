@@ -10,7 +10,7 @@ type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; 
 type StockMovementRow = { id: number; created_at: string; movement_type: string; quantity: string; direction: number; unit_cost: string; reference_no: string | null; item_code: string; item_name: string; warehouse_name: string; signed_quantity: string; movement_value: string };
 type ReportSummary = { total_returns: number; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
 type ReportRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; party_name: string; branch_name: string; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
-type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
+type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string; source_type?: "invoice" | "manual" };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
 type Branch = { id: number; code: string; name: string };
@@ -359,7 +359,7 @@ function DashboardApp() {
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
-            <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>الفاتورة الأصلية: {selected.original_invoice_no} · {selected.request_date}</p></div><span className="status">{labels[selected.status] || selected.status}</span></div>
+            <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>المصدر: {selected.original_invoice_no} · تاريخ المستند: {selected.original_invoice_date || "غير محدد"} · تاريخ الاستلام: {selected.request_date}</p>{selected.no_invoice_reason && <p className="field-hint">سبب عدم توفر الفاتورة: {selected.no_invoice_reason}</p>}</div><span className="status">{labels[selected.status] || selected.status}</span></div>
             <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}</small><b>{money(totalDue)}</b></div></div>
             <h3>الأصناف والفحص</h3>
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
@@ -419,7 +419,7 @@ function DashboardApp() {
               </>}
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
-              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
+              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b><small>{row.source_type === "manual" ? "بدون فاتورة" : "مرتبط بفاتورة"}</small></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
               {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
             </tbody></table></div>
           </section>
