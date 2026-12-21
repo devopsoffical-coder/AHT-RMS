@@ -14,7 +14,8 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.client.force_authenticate(user=user)
         suffix = uuid4().hex[:8]
-        self.branch = Branch.objects.create(code=f"B-{suffix}", name="فرع اختبار الفواتير")\n        self.warehouse = Warehouse.objects.create(branch=self.branch, code=f"W-{suffix}", name="مخزن اختبار الفواتير")
+        self.branch = Branch.objects.create(code=f"B-{suffix}", name="فرع اختبار الفواتير")
+        self.warehouse = Warehouse.objects.create(branch=self.branch, code=f"W-{suffix}", name="مخزن اختبار الفواتير")
         self.customer = Customer.objects.create(
             code=f"C-{suffix}", name="عميل اختبار الفواتير",
             phone="", address="", opening_balance=0,
@@ -30,6 +31,7 @@ class InvoiceManagementApiTests(APITestCase):
             "invoice_type": "sales",
             "invoice_date": "2026-12-21",
             "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
             "customer_id": self.customer.pk,
             "lines": [{
                 "item_id": self.item.pk,
@@ -48,6 +50,7 @@ class InvoiceManagementApiTests(APITestCase):
             "invoice_type": "sales",
             "invoice_date": "2026-12-21",
             "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
             "customer_id": self.customer.pk,
             "lines": [{
                 "item_id": self.item.pk,
