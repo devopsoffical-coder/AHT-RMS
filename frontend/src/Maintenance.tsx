@@ -144,9 +144,9 @@ export default function Maintenance() {
       </div>
 
       <h3>النسخ الاحتياطية المتاحة ({backups.length})</h3>
-      <div className="table-wrap"><table><thead><tr><th>تاريخ النسخة</th><th>الوصف</th><th>الحجم</th><th>التحقق</th><th>معرف النسخة</th></tr></thead><tbody>
-        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? "سليمة" : "غير معتمدة"}</td><td><code>{item.id}</code></td></tr>)}
-        {!backups.length && <tr><td colSpan={5} className="empty">لا توجد نسخ احتياطية حتى الآن.</td></tr>}
+      <div className="table-wrap"><table><thead><tr><th>تاريخ النسخة</th><th>الوصف</th><th>الحجم</th><th>التحقق</th><th>معرف النسخة</th><th>تنزيل</th></tr></thead><tbody>
+        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? "سليمة" : "غير معتمدة"}</td><td><code>{item.id}</code></td><td><a className="backup-download" href={`/api/maintenance/backups/${item.id}/download/`}>تنزيل النسخة</a></td></tr>)}
+        {!backups.length && <tr><td colSpan={6} className="empty">لا توجد نسخ احتياطية حتى الآن.</td></tr>}
       </tbody></table></div>
 
       {job && <div className="notice" aria-live="polite">
