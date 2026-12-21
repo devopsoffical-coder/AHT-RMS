@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
+import json
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
@@ -132,10 +134,23 @@ def create_return_settlement(
     if header.status != "posted":
         raise ValidationError("يجب ترحيل المرتجع واعتماد مستحق العميل قبل التسوية.")
 
-    existing = get_return_settlement(return_id=header.pk)
-    if existing:
-        if existing["idempotency_key"] == idempotency_key:
-            return existing
+    fingerprint_payload = json.dumps({
+        "cash_amount": str(cash_amount),
+        "financial_account_id": financial_account_id,
+        "goods_lines": goods_lines or [],
+    }, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    request_fingerprint = hashlib.sha256(fingerprint_payload.encode("utf-8")).hexdigest()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT idempotency_key, request_fingerprint FROM return_settlements WHERE return_id = %s",
+            [header.pk],
+        )
+        existing_row = cursor.fetchone()
+    if existing_row:
+        if existing_row[0] == idempotency_key and existing_row[1] == request_fingerprint:
+            return get_return_settlement(return_id=header.pk)
+        if existing_row[0] == idempotency_key:
+            raise ValidationError("مفتاح منع التكرار أُعيد استخدامه ببيانات تسوية مختلفة.")
         raise ValidationError("تم إنشاء تسوية لهذا المرتجع بالفعل؛ لا يمكن إنشاء تسوية ثانية.")
 
     collision = connection.cursor()
@@ -246,13 +261,13 @@ def create_return_settlement(
             INSERT INTO return_settlements
               (return_id, customer_id, voucher_no, entitlement_amount,
                cash_amount, goods_amount, remaining_credit, financial_account_id,
-               idempotency_key)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               idempotency_key, request_fingerprint)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             RETURNING id
             """,
             [header.pk, customer.pk, voucher_no, entitlement, cash, goods_total,
              remaining_credit, financial_account_id if cash > ZERO else None,
-             idempotency_key],
+             idempotency_key, request_fingerprint],
         )
         settlement_id = cursor.fetchone()[0]
 
