@@ -783,7 +783,7 @@ class ReturnSettlementAPIView(APIView):
             if return_id <= 0:
                 return _error("حدد المرتجع المطلوب تسويته.")
             goods_lines = request.data.get("goods_lines") or []
-            if not isinstance(goods_lines, list):
+            if not isinstance(goods_lines, list) or any(not isinstance(line, dict) for line in goods_lines):
                 return _error("بنود البضاعة البديلة غير صحيحة.")
             result = create_return_settlement(
                 return_id=return_id,
