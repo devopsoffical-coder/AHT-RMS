@@ -105,6 +105,9 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(ledger_row[0], "supplier")
         self.assertEqual(str(ledger_row[1]), str(created.data["total_amount"]))
         self.assertEqual(ledger_row[2], created.data["invoice_no"])
+        balances = self.client.get("/api/party-balances/?type=suppliers")
+        self.assertEqual(balances.status_code, 200, balances.data)
+        self.assertTrue(any(row["supplier_name"] == "مورد اختبار" and row["balance_due"] == ledger_row[1] for row in balances.data))
         repeated = self.client.post(url, payload, format="json")
         self.assertEqual(repeated.status_code, 200, repeated.data)
         self.assertEqual(movements.count(), 1)
@@ -150,6 +153,10 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(ledger_row[0], "customer")
         self.assertEqual(str(ledger_row[1]), str(sales.data["total_amount"]))
         self.assertEqual(ledger_row[2], sales.data["invoice_no"])
+        balances = self.client.get("/api/party-balances/?type=customers&party_id=" + str(self.customer.pk))
+        self.assertEqual(balances.status_code, 200, balances.data)
+        self.assertEqual(len(balances.data), 1)
+        self.assertEqual(balances.data[0]["balance_due"], ledger_row[1])
 
         shortage = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
