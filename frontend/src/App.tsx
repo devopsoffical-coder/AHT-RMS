@@ -76,7 +76,6 @@ function DashboardApp() {
   const [invoiceSearch, setInvoiceSearch] = useState("");
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
-  const [returnNo, setReturnNo] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
@@ -169,11 +168,11 @@ function DashboardApp() {
     setBusy(true); setError("");
     try {
       const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify({
-        return_type: returnType, invoice_id: invoice.id, return_no: returnNo,
+        return_type: returnType, invoice_id: invoice.id,
         request_date: localDate(), branch_id: invoice.branch_id,
         warehouse_id: warehouseId || null, lines
       }) });
-      setNewOpen(false); setInvoice(null); setInvoices([]); setReturnNo(""); setWarehouseId("");
+      setNewOpen(false); setInvoice(null); setInvoices([]); setWarehouseId("");
       await refresh(); await openReturn(created.id);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنشاء طلب المرتجع."); }
     finally { setBusy(false); }
@@ -345,12 +344,12 @@ function DashboardApp() {
             {newOpen && <div className="create-box">
               <h3>طلب مرتجع جديد</h3>
               <div className="form-grid"><label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
-                <label>رقم المرتجع<input value={returnNo} onChange={e => setReturnNo(e.target.value)} placeholder="مثال: SR-0001"/></label>
+                <div className="field-hint">رقم المرتجع سيتم إنشاؤه تلقائيًا عند الحفظ.</div>
                 <label>بحث برقم الفاتورة<input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} placeholder="رقم الفاتورة الأصلية"/></label>
                 <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label></div>
               <button className="secondary" disabled={busy} onClick={() => void searchInvoices()}>بحث عن الفاتورة</button>
               {invoices.length > 0 && <div className="invoice-results">{invoices.map(inv => <button key={inv.id} className={invoice?.id === inv.id ? "chosen" : ""} onClick={() => { setInvoice(inv); setQuantities({}); }}> {inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</button>)}</div>}
-              {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !returnNo.trim() || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+              {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
               {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
