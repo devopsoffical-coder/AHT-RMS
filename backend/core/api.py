@@ -747,6 +747,7 @@ class ReturnSettlementAPIView(APIView):
             ).aggregate(total=Sum("customer_due"))["total"] or Decimal("0")
             return Response({
                 "return_id": header.pk, "return_no": header.return_no,
+                "branch_id": header.branch_id,
                 "customer_id": header.customer_id,
                 "customer_name": header.customer.name if header.customer_id else "",
                 "status": header.status, "entitlement_amount": str(due),
