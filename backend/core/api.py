@@ -257,7 +257,8 @@ class InvoiceManagementAPIView(APIView):
             result.append({
                 "id": invoice.pk, "invoice_no": invoice.invoice_no,
                 "invoice_type": kind, "invoice_date": invoice.invoice_date.isoformat(),
-                "status": invoice.status, "party_name": party.name,\n                "warehouse_id": getattr(invoice, "warehouse_id", None),
+                "status": invoice.status, "party_name": party.name,
+                "warehouse_id": getattr(invoice, "warehouse_id", None),
                 "branch_name": invoice.branch.name,
                 "total_amount": str(invoice.total_amount),
                 "line_count": invoice.lines.count(),
