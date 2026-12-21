@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import health
+from .ai_assistant import ai_chat
 from .maintenance_views import maintenance_backups, maintenance_download, maintenance_job, maintenance_start
 from .auth_views import csrf_cookie, current_user, login_view, logout_view, setup_status, initial_setup
 from .api import (
@@ -10,6 +11,7 @@ from .api import (
 
 urlpatterns = [
     path("health/", health, name="health"),
+    path("ai/chat/", ai_chat, name="ai-chat"),
     path("maintenance/backups/", maintenance_backups, name="maintenance-backups"),
     path("maintenance/backups/<str:backup_id>/download/", maintenance_download, name="maintenance-download"),
     path("maintenance/jobs/<str:job_id>/", maintenance_job, name="maintenance-job"),
