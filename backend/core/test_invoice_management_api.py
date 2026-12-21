@@ -3,7 +3,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit, Warehouse
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine
 
 
 class InvoiceManagementApiTests(APITestCase):
@@ -65,6 +65,92 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(cancelled.status_code, 200, cancelled.data)
         self.assertEqual(cancelled.data["status"], "cancelled")
+
+    def _create_purchase_invoice(self, quantity="10", unit_cost="4.50"):
+        supplier = Supplier.objects.create(
+            code=f"S-{uuid4().hex[:8]}", name="مورد اختبار",
+            phone="", address="", is_active=True,
+        )
+        return self.client.post("/api/invoice-management/", {
+            "invoice_type": "purchase",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "supplier_id": supplier.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": quantity,
+                "unit_cost": unit_cost,
+            }],
+        }, format="json")
+
+    def test_purchase_posting_receives_stock_and_is_idempotent(self):
+        created = self._create_purchase_invoice()
+        self.assertEqual(created.status_code, 201, created.data)
+        url = f"/api/invoice-management/purchase/{created.data['id']}/post/"
+        payload = {"idempotency_key": "purchase-test-post-001"}
+        posted = self.client.post(url, payload, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+        self.assertEqual(posted.data["status"], "posted")
+        movements = StockMovement.objects.filter(reference_no=created.data["invoice_no"])
+        self.assertEqual(movements.count(), 1)
+        self.assertEqual(movements.first().direction, 1)
+        repeated = self.client.post(url, payload, format="json")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(movements.count(), 1)
+
+    def test_sales_posting_uses_average_cost_and_rejects_negative_stock(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        purchase_post = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "purchase-for-sale-001"}, format="json",
+        )
+        self.assertEqual(purchase_post.status_code, 200, purchase_post.data)
+
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "2",
+                "unit_price": "10.00",
+            }],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        posted = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "sales-post-test-001"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        line = SalesInvoiceLine.objects.get(invoice_id=sales.data["id"])
+        self.assertEqual(str(line.original_unit_cost), "4.5000")
+        movement = StockMovement.objects.get(reference_no=sales.data["invoice_no"])
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(str(movement.unit_cost), "4.5000")
+
+        shortage = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "99",
+                "unit_price": "10.00",
+            }],
+        }, format="json")
+        self.assertEqual(shortage.status_code, 201, shortage.data)
+        failed = self.client.post(
+            f"/api/invoice-management/sales/{shortage.data['id']}/post/",
+            {"idempotency_key": "sales-shortage-test-001"}, format="json",
+        )
+        self.assertEqual(failed.status_code, 400, failed.data)
+        self.assertEqual(failed.data["error"].find("الرصيد غير كافٍ") >= 0, True)
 
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
