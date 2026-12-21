@@ -386,6 +386,7 @@ function DashboardApp() {
             {selected.status === "calculated" && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
             {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: إجمالي {money(x.calculation.accepted_gross)} · استهلاك {money(x.calculation.consumption_amount)} · مستحق {money(x.calculation.customer_due)}</small>)}</div> : null}
+            {selected.return_type === "sales" && selected.status === "posted" && <button className="primary" onClick={() => { setSelected(null); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
           </section>
         ) : tab === "returns" ? (
