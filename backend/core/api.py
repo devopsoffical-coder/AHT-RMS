@@ -987,16 +987,16 @@ class FinancialAccountsAPIView(APIView):
             account_type = str(request.data.get("account_type", ""))
             currency_code = str(request.data.get("currency_code", "EGP")).upper()
             opening_balance = _decimal(request.data.get("opening_balance", "0"), "الرصيد الافتتاحي").quantize(Decimal("0.01"))
+            if not name:
+                return _error("اسم الحساب مطلوب.")
+            if account_type not in ("cash", "bank"):
+                return _error("نوع الحساب يجب أن يكون خزينة أو بنك.")
+            if len(currency_code) != 3:
+                return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+            if opening_balance < 0:
+                return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
             with transaction.atomic():
                 code = str(request.data.get("code", "")).strip() or _next_document_number("financial_account")
-                if not name:
-                    return _error("اسم الحساب مطلوب.")
-                if account_type not in ("cash", "bank"):
-                    return _error("نوع الحساب يجب أن يكون خزينة أو بنك.")
-                if len(currency_code) != 3:
-                    return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
-                if opening_balance < 0:
-                    return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
@@ -1126,7 +1126,7 @@ class PartySettlementsAPIView(APIView):
             except (TypeError, ValueError):
                 return _error("معرف العميل أو المورد غير صحيح.")
             sql += f" AND s.{party_column} = %s"
-        sql += " GROUP BY s.id, p.id ORDER BY s.settlement_date DESC, s.id DESC LIMIT 200"
+        sql += " GROUP BY s.id, p.id, fa.id ORDER BY s.settlement_date DESC, s.id DESC LIMIT 200"
         with connection.cursor() as cursor:
             cursor.execute(sql, params)
             rows = cursor.fetchall()
