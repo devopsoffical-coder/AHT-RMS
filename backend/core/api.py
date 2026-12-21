@@ -240,6 +240,104 @@ class MasterDataAPIView(APIView):
             return _error(getattr(exc, "message", "تعذر إيقاف السجل."))
 
 
+class InvoiceManagementAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        kind = request.query_params.get("type", "sales")
+        if kind not in ("sales", "purchase"):
+            return _error("نوع الفاتورة غير صحيح.")
+        model = SalesInvoice if kind == "sales" else PurchaseInvoice
+        rows = model.objects.select_related(
+            "customer" if kind == "sales" else "supplier", "branch"
+        ).order_by("-invoice_date", "-id")[:200]
+        result = []
+        for invoice in rows:
+            party = invoice.customer if kind == "sales" else invoice.supplier
+            result.append({
+                "id": invoice.pk, "invoice_no": invoice.invoice_no,
+                "invoice_type": kind, "invoice_date": invoice.invoice_date.isoformat(),
+                "status": invoice.status, "party_name": party.name,
+                "branch_name": invoice.branch.name,
+                "total_amount": str(invoice.total_amount),
+                "line_count": invoice.lines.count(),
+            })
+        return Response(result)
+
+    @transaction.atomic
+    def post(self, request):
+        data = request.data
+        kind = str(data.get("invoice_type", ""))
+        if kind not in ("sales", "purchase"):
+            return _error("نوع الفاتورة يجب أن يكون مبيعات أو مشتريات.")
+        try:
+            invoice_date = date.fromisoformat(str(data.get("invoice_date") or date.today().isoformat()))
+            branch = get_object_or_404(Branch, pk=data.get("branch_id"), is_active=True)
+            lines_data = data.get("lines") or []
+            if not isinstance(lines_data, list) or not lines_data:
+                return _error("أضف صنفًا واحدًا على الأقل للفاتورة.")
+            if kind == "sales":
+                party = get_object_or_404(Customer, pk=data.get("customer_id"), is_active=True)
+                model, line_model = SalesInvoice, SalesInvoiceLine
+                number_key, party_field = "sales_invoice", "customer"
+                price_key = "unit_price"
+            else:
+                party = get_object_or_404(Supplier, pk=data.get("supplier_id"), is_active=True)
+                model, line_model = PurchaseInvoice, PurchaseInvoiceLine
+                number_key, party_field = "purchase_invoice", "supplier"
+                price_key = "unit_cost"
+            warehouse = None
+            if kind == "purchase":
+                warehouse = get_object_or_404(
+                    Warehouse, pk=data.get("warehouse_id"), branch=branch, is_active=True
+                )
+            prepared = []
+            total = Decimal("0")
+            seen = set()
+            for entry in lines_data:
+                item_id = int(entry.get("item_id"))
+                if item_id in seen:
+                    return _error("لا يمكن تكرار الصنف مرتين في الفاتورة نفسها.")
+                seen.add(item_id)
+                item = get_object_or_404(Item, pk=item_id, is_active=True)
+                quantity = _decimal(entry.get("quantity"), "الكمية")
+                price = _decimal(entry.get(price_key), "سعر الوحدة")
+                if quantity <= 0 or price < 0:
+                    return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+                total += quantity * price
+                prepared.append((item, quantity, price))
+            values = {
+                "invoice_no": _next_document_number(number_key),
+                "branch": branch, "invoice_date": invoice_date,
+                "status": "draft", "total_amount": total,
+                party_field: party,
+            }
+            if kind == "sales":
+                values["currency_code"] = str(data.get("currency_code") or "EGP").upper()
+                if len(values["currency_code"]) != 3:
+                    return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+            else:
+                values["warehouse"] = warehouse
+            invoice = model.objects.create(**values)
+            for item, quantity, price in prepared:
+                line_values = {"invoice": invoice, "item": item, "quantity": quantity}
+                line_values["unit_price" if kind == "sales" else "unit_cost"] = price
+                line_model.objects.create(**line_values)
+            AuditLog.objects.create(
+                entity_type=f"{kind}_invoice", entity_id=invoice.pk,
+                action="draft_created",
+                details={"invoice_no": invoice.invoice_no, "line_count": len(prepared), "total": str(total)},
+            )
+            return Response({
+                "id": invoice.pk, "invoice_no": invoice.invoice_no,
+                "invoice_type": kind, "status": invoice.status,
+                "invoice_date": invoice.invoice_date.isoformat(),
+                "total_amount": str(invoice.total_amount), "line_count": len(prepared),
+            }, status=201)
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", "راجع بيانات الفاتورة والأصناف والأسعار."))
+
+
 class InvoiceLookupAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
