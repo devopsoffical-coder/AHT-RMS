@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
 from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine
@@ -214,9 +214,10 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertIsNotNone(payment_id)
 
     def test_party_ledger_rejects_invoice_transaction_without_invoice_link(self):
-        with self.assertRaises(Exception):
-            with connection.cursor() as cursor:
-                cursor.execute(
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
                     """
                     INSERT INTO invoice_party_ledger
                       (party_type, customer_id, transaction_type, debit, credit,
