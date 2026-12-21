@@ -54,7 +54,7 @@ CREATE INDEX IF NOT EXISTS ix_return_settlement_cash_account
 CREATE OR REPLACE FUNCTION aht_reject_return_settlement_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
-  RAISE EXCEPTION 'Return settlement records are immutable; use a documented reversal workflow.';
+  RAISE EXCEPTION 'Direct mutation of posted return settlement records is forbidden.';
 END;
 $fn$;
 
@@ -72,6 +72,118 @@ DROP TRIGGER IF EXISTS trg_return_settlement_cash_immutable ON return_settlement
 CREATE TRIGGER trg_return_settlement_cash_immutable
 BEFORE UPDATE OR DELETE ON return_settlement_cash_movements
 FOR EACH ROW EXECUTE FUNCTION aht_reject_return_settlement_mutation();
+
+
+CREATE OR REPLACE FUNCTION aht_validate_return_settlement_owner()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  source_customer BIGINT;
+  source_type VARCHAR(10);
+  source_status VARCHAR(16);
+  calculated_due NUMERIC(14,2);
+BEGIN
+  SELECT customer_id, return_type, status
+    INTO source_customer, source_type, source_status
+    FROM return_headers WHERE id = NEW.return_id FOR UPDATE;
+  IF NOT FOUND OR source_type <> 'sales' OR source_status <> 'posted'
+     OR source_customer IS DISTINCT FROM NEW.customer_id THEN
+    RAISE EXCEPTION 'Settlement must belong to the same customer and a posted sales return.';
+  END IF;
+  SELECT COALESCE(SUM(customer_due), 0)::NUMERIC(14,2)
+    INTO calculated_due
+    FROM return_calculations rc
+    JOIN return_lines rl ON rl.id = rc.return_line_id
+    WHERE rl.return_id = NEW.return_id;
+  IF calculated_due <> NEW.entitlement_amount THEN
+    RAISE EXCEPTION 'Settlement entitlement must match the posted return calculation.';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS trg_return_settlement_owner ON return_settlements;
+CREATE TRIGGER trg_return_settlement_owner
+BEFORE INSERT ON return_settlements
+FOR EACH ROW EXECUTE FUNCTION aht_validate_return_settlement_owner();
+
+CREATE OR REPLACE FUNCTION aht_validate_return_settlement_goods_line()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  return_branch BIGINT;
+  warehouse_branch BIGINT;
+  warehouse_active BOOLEAN;
+  item_active BOOLEAN;
+BEGIN
+  SELECT rh.branch_id INTO return_branch
+    FROM return_settlements rs JOIN return_headers rh ON rh.id = rs.return_id
+    WHERE rs.id = NEW.settlement_id;
+  SELECT branch_id, is_active INTO warehouse_branch, warehouse_active
+    FROM warehouses WHERE id = NEW.warehouse_id;
+  SELECT is_active INTO item_active FROM items WHERE id = NEW.item_id;
+  IF return_branch IS NULL OR warehouse_branch <> return_branch OR NOT warehouse_active OR NOT item_active THEN
+    RAISE EXCEPTION 'Replacement item and warehouse must be active and warehouse must belong to the return branch.';
+  END IF;
+  IF NEW.line_total <> ROUND(NEW.quantity * NEW.unit_sale_price, 2) THEN
+    RAISE EXCEPTION 'Replacement goods line total does not match quantity and approved sale price.';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS trg_return_settlement_goods_line ON return_settlement_goods_lines;
+CREATE TRIGGER trg_return_settlement_goods_line
+BEFORE INSERT ON return_settlement_goods_lines
+FOR EACH ROW EXECUTE FUNCTION aht_validate_return_settlement_goods_line();
+
+CREATE OR REPLACE FUNCTION aht_validate_return_settlement_cash_movement()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  expected_account BIGINT;
+  expected_amount NUMERIC(14,2);
+  account_currency VARCHAR(3);
+  account_active BOOLEAN;
+BEGIN
+  SELECT financial_account_id, cash_amount
+    INTO expected_account, expected_amount
+    FROM return_settlements WHERE id = NEW.settlement_id;
+  SELECT currency_code, is_active INTO account_currency, account_active
+    FROM financial_accounts WHERE id = NEW.account_id;
+  IF expected_account IS DISTINCT FROM NEW.account_id
+     OR expected_amount <> NEW.amount
+     OR account_currency <> 'EGP' OR NOT account_active THEN
+    RAISE EXCEPTION 'Cash movement must match the settlement amount and its active EGP account.';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS trg_return_settlement_cash_movement ON return_settlement_cash_movements;
+CREATE TRIGGER trg_return_settlement_cash_movement
+BEFORE INSERT ON return_settlement_cash_movements
+FOR EACH ROW EXECUTE FUNCTION aht_validate_return_settlement_cash_movement();
+
+CREATE OR REPLACE FUNCTION aht_validate_return_settlement_totals()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  goods_total NUMERIC(14,2);
+  cash_total NUMERIC(14,2);
+BEGIN
+  SELECT COALESCE(SUM(line_total), 0)::NUMERIC(14,2)
+    INTO goods_total FROM return_settlement_goods_lines WHERE settlement_id = NEW.id;
+  SELECT COALESCE(SUM(amount), 0)::NUMERIC(14,2)
+    INTO cash_total FROM return_settlement_cash_movements WHERE settlement_id = NEW.id;
+  IF goods_total <> NEW.goods_amount OR cash_total <> NEW.cash_amount THEN
+    RAISE EXCEPTION 'Return settlement component ledgers do not reconcile to the settlement header.';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS trg_return_settlement_totals ON return_settlements;
+CREATE CONSTRAINT TRIGGER trg_return_settlement_totals
+AFTER INSERT ON return_settlements
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION aht_validate_return_settlement_totals();
 
 -- Keep the existing account ledger intact and include return cash refunds in balances.
 CREATE OR REPLACE VIEW v_financial_account_balances AS
