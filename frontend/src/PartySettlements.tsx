@@ -1,0 +1,122 @@
+import { useEffect, useMemo, useState } from "react";
+
+type Party = { id: number; code: string; name: string };
+type OpenInvoice = { invoice_id: number; invoice_no: string; invoice_date: string; total_amount: string; outstanding: string };
+type Kind = "customers" | "suppliers";
+const localDate = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); };
+const csrf = () => document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || "";
+async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (options.body) headers.set("Content-Type", "application/json");
+  if (options.method && options.method !== "GET") headers.set("X-CSRFToken", csrf());
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || data.detail || "تعذر تنفيذ العملية.");
+  return data as T;
+}
+const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style:"currency", currency:"EGP" }).format(Number(v || 0));
+
+export default function PartySettlements() {
+  const [kind,setKind] = useState<Kind>("customers");
+  const [customers,setCustomers] = useState<Party[]>([]);
+  const [suppliers,setSuppliers] = useState<Party[]>([]);
+  const [partyId,setPartyId] = useState("");
+  const [invoices,setInvoices] = useState<OpenInvoice[]>([]);
+  const [allocations,setAllocations] = useState<Record<number,string>>({});
+  const [amount,setAmount] = useState("");
+  const [settlementDate,setSettlementDate] = useState(localDate());
+  const [paymentMethod,setPaymentMethod] = useState("cash");
+  const [reference,setReference] = useState("");
+  const [notes,setNotes] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [loading,setLoading] = useState(false);
+  const [error,setError] = useState("");
+  const [success,setSuccess] = useState("");
+  const parties = kind === "customers" ? customers : suppliers;
+  const allocated = useMemo(() => Object.values(allocations).reduce((s,v)=>s+Number(v||0),0),[allocations]);
+  const loadParties = async () => {
+    const [c,s] = await Promise.all([
+      api<Party[]>("/api/master-data/customers/"),
+      api<Party[]>("/api/master-data/suppliers/"),
+    ]);
+    setCustomers(c); setSuppliers(s);
+  };
+  useEffect(() => { void loadParties().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل العملاء والموردين.")); }, []);
+  useEffect(() => {
+    setPartyId(""); setInvoices([]); setAllocations({}); setSuccess(""); setError("");
+  },[kind]);
+  useEffect(() => {
+    if (!partyId) { setInvoices([]); setAllocations({}); return; }
+    let active = true;
+    setLoading(true); setError("");
+    api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`)
+      .then(rows => { if(active){setInvoices(rows);setAllocations({});} })
+      .catch(e => { if(active)setError(e instanceof Error?e.message:"تعذر تحميل الفواتير المفتوحة."); })
+      .finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
+  },[kind,partyId]);
+  const submit = async () => {
+    setBusy(true); setError(""); setSuccess("");
+    try {
+      if (!partyId) throw new Error("اختر العميل أو المورد أولًا.");
+      const voucher = await api<{voucher_no:string;amount:string;allocated_amount:string;unallocated_amount:string}>("/api/party-settlements/",{
+        method:"POST",
+        body:JSON.stringify({
+          party_type:kind, party_id:Number(partyId), amount, settlement_date:settlementDate,
+          payment_method:paymentMethod, reference_no:reference, notes,
+          idempotency_key:crypto.randomUUID(),
+          allocations:Object.entries(allocations).filter(([,v])=>Number(v)>0).map(([invoice_id,v])=>({invoice_id:Number(invoice_id),amount:v})),
+        }),
+      });
+      setSuccess(`تم تسجيل السند ${voucher.voucher_no}. الموزع: ${money(voucher.allocated_amount)}، غير الموزع كرصيد مقدم: ${money(voucher.unallocated_amount)}.`);
+      setAmount(""); setAllocations({}); setReference(""); setNotes("");
+      const refreshed = await api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`);
+      setInvoices(refreshed);
+    } catch(e) { setError(e instanceof Error?e.message:"تعذر حفظ السند."); }
+    finally { setBusy(false); }
+  };
+  return <section className="panel">
+    <div className="panel-head"><div><span className="eyebrow">RECEIPTS & PAYMENTS</span><h2>سندات القبض والصرف</h2><p>قبض من العملاء أو دفع للموردين، مع توزيع المبلغ على فاتورة واحدة أو عدة فواتير أو تسجيله كدفعة مقدمة.</p></div></div>
+    <div className="quick-actions">
+      <button className={kind==="customers"?"chosen":""} onClick={()=>setKind("customers")}>سند قبض من عميل</button>
+      <button className={kind==="suppliers"?"chosen":""} onClick={()=>setKind("suppliers")}>سند دفع لمورد</button>
+    </div>
+    {error && <div className="alert">{error}</div>}
+    {success && <div className="notice">{success}</div>}
+    <div className="form-grid">
+      <label>{kind==="customers"?"العميل":"المورد"}
+        <select value={partyId} onChange={e=>setPartyId(e.target.value)}>
+          <option value="">— اختر الطرف —</option>
+          {parties.map(p=><option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
+        </select>
+      </label>
+      <label>قيمة السند
+        <input type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0.00"/>
+      </label>
+      <label>تاريخ السند
+        <input type="date" value={settlementDate} onChange={e=>setSettlementDate(e.target.value)}/>
+      </label>
+      <label>طريقة الدفع
+        <select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}>
+          <option value="cash">نقدي</option><option value="bank_transfer">تحويل بنكي</option><option value="cheque">شيك</option><option value="other">أخرى</option>
+        </select>
+      </label>
+      <label>مرجع خارجي (اختياري)<input value={reference} onChange={e=>setReference(e.target.value)} placeholder="رقم إيصال أو تحويل"/></label>
+      <label>ملاحظات<textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2}/></label>
+    </div>
+    <div className="panel-head"><div><h3>توزيع السند على الفواتير المفتوحة</h3><p>اترك التوزيع صفرًا لتسجيل دفعة مقدمة غير موزعة.</p></div><span className="status">{money(allocated)} موزع</span></div>
+    {!partyId ? <p className="empty">اختر العميل أو المورد لعرض فواتيره المرحلة غير المسددة.</p>
+      : loading ? <p className="empty">جارٍ تحميل الفواتير...</p>
+      : <div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>إجمالي الفاتورة</th><th>المتبقي</th><th>المبلغ الموزع الآن</th></tr></thead><tbody>
+        {invoices.map(inv=><tr key={inv.invoice_id}><td>{inv.invoice_no}</td><td>{inv.invoice_date}</td><td>{money(inv.total_amount)}</td><td>{money(inv.outstanding)}</td><td><input type="number" min="0" max={inv.outstanding} step="0.01" value={allocations[inv.invoice_id]||""} onChange={e=>setAllocations(p=>({...p,[inv.invoice_id]:e.target.value}))} placeholder="0.00"/></td></tr>)}
+        {!invoices.length && <tr><td colSpan={5} className="empty">لا توجد فواتير مفتوحة لهذا الطرف.</td></tr>}
+      </tbody></table></div>}
+    <div className="detail-grid">
+      <div><small>قيمة السند</small><b>{money(amount||0)}</b></div>
+      <div><small>إجمالي التوزيع</small><b>{money(allocated)}</b></div>
+      <div><small>دفعة مقدمة / غير موزع</small><b>{money(Math.max(0,Number(amount||0)-allocated))}</b></div>
+    </div>
+    {allocated > Number(amount||0) && <div className="alert">إجمالي التوزيع أكبر من قيمة السند.</div>}
+    <button className="primary" disabled={busy || !partyId || Number(amount)<=0 || allocated>Number(amount||0)} onClick={()=>void submit()}>{busy?"جارٍ حفظ السند...":kind==="customers"?"حفظ سند القبض وترحيله":"حفظ سند الدفع وترحيله"}</button>
+  </section>;
+}
