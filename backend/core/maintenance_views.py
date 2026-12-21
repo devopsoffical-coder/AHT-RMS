@@ -7,9 +7,11 @@ import uuid
 from pathlib import Path
 
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
+from django.http import FileResponse, JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
+
+from .management.commands.rms_maintenance import verified_backup
 
 
 BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
@@ -103,3 +105,17 @@ def maintenance_start(request):
             pass
         return JsonResponse({"error": f"تعذر بدء العملية: {exc}"}, status=500)
     return JsonResponse({"job_id": job_id, "status": "queued"}, status=202)
+
+
+@login_required
+@require_GET
+def maintenance_download(request, backup_id):
+    if not _admin(request):
+        return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
+    try:
+        manifest, dump_path = verified_backup(backup_id)
+    except Exception as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    response = FileResponse(dump_path.open("rb"), as_attachment=True, filename=f"AHT-RMS-{backup_id}.dump")
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
