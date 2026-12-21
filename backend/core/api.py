@@ -981,63 +981,66 @@ class FinancialAccountsAPIView(APIView):
             "currency_code": row[4], "balance": str(row[5]), "is_active": row[6],
         } for row in rows])
 
-    @transaction.atomic
     def post(self, request):
         try:
             name = str(request.data.get("name", "")).strip()
             account_type = str(request.data.get("account_type", ""))
             currency_code = str(request.data.get("currency_code", "EGP")).upper()
             opening_balance = _decimal(request.data.get("opening_balance", "0"), "الرصيد الافتتاحي").quantize(Decimal("0.01"))
-            code = str(request.data.get("code", "")).strip() or _next_document_number("financial_account")
-            if not name:
-                return _error("اسم الحساب مطلوب.")
-            if account_type not in ("cash", "bank"):
-                return _error("نوع الحساب يجب أن يكون خزينة أو بنك.")
-            if len(currency_code) != 3:
-                return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
-            if opening_balance < 0:
-                return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO financial_accounts
-                      (code, name, account_type, currency_code, opening_balance)
-                    VALUES (%s, %s, %s, %s, %s)
-                    RETURNING id
-                    """,
-                    [code, name, account_type, currency_code, opening_balance],
+            with transaction.atomic():
+                code = str(request.data.get("code", "")).strip() or _next_document_number("financial_account")
+                if not name:
+                    return _error("اسم الحساب مطلوب.")
+                if account_type not in ("cash", "bank"):
+                    return _error("نوع الحساب يجب أن يكون خزينة أو بنك.")
+                if len(currency_code) != 3:
+                    return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+                if opening_balance < 0:
+                    return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO financial_accounts
+                          (code, name, account_type, currency_code, opening_balance)
+                        VALUES (%s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        [code, name, account_type, currency_code, opening_balance],
+                    )
+                    account_id = cursor.fetchone()[0]
+                AuditLog.objects.create(
+                    entity_type="financial_account", entity_id=account_id, action="created",
+                    details={"code": code, "name": name, "account_type": account_type,
+                             "currency_code": currency_code, "opening_balance": str(opening_balance)},
                 )
-                account_id = cursor.fetchone()[0]
-            AuditLog.objects.create(
-                entity_type="financial_account", entity_id=account_id, action="created",
-                details={"code": code, "name": name, "account_type": account_type,
-                         "currency_code": currency_code, "opening_balance": str(opening_balance)},
-            )
             return Response({"id": account_id, "code": code, "name": name,
                              "account_type": account_type, "currency_code": currency_code,
                              "balance": str(opening_balance), "is_active": True}, status=201)
         except (TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", "تعذر إنشاء الحساب. تأكد من عدم تكرار الكود."))
 
-    @transaction.atomic
     def patch(self, request, account_id):
         active = request.data.get("is_active")
         if not isinstance(active, bool):
             return _error("يمكن تعديل حالة الحساب فقط.")
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE financial_accounts SET is_active = %s WHERE id = %s RETURNING code, name",
-                [active, account_id],
-            )
-            row = cursor.fetchone()
-        if not row:
-            return _error("الحساب المالي غير موجود.", 404)
-        AuditLog.objects.create(
-            entity_type="financial_account", entity_id=account_id,
-            action="activated" if active else "deactivated",
-            details={"code": row[0], "name": row[1]},
-        )
-        return Response({"id": account_id, "code": row[0], "name": row[1], "is_active": active})
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE financial_accounts SET is_active = %s WHERE id = %s RETURNING code, name",
+                        [active, account_id],
+                    )
+                    row = cursor.fetchone()
+                if not row:
+                    return _error("الحساب المالي غير موجود.", 404)
+                AuditLog.objects.create(
+                    entity_type="financial_account", entity_id=account_id,
+                    action="activated" if active else "deactivated",
+                    details={"code": row[0], "name": row[1]},
+                )
+            return Response({"id": account_id, "code": row[0], "name": row[1], "is_active": active})
+        except IntegrityError as exc:
+            return _error(getattr(exc, "message", "تعذر تعديل حالة الحساب."))
 
 
 class PartyOpenInvoicesAPIView(APIView):
