@@ -42,7 +42,6 @@ def maintenance_backups(request):
     return JsonResponse({"backups": rows[:200]})
 
 
-@login_required
 @require_GET
 def maintenance_job(request, job_id):
     if not _admin(request):
