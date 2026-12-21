@@ -314,7 +314,7 @@ function DashboardApp() {
       </aside>
       <section className="workspace">
         <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
-        {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button>{error.includes("تسجيل الدخول") && <a href="/admin/">تسجيل الدخول</a>}</div>}
+        {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>الفاتورة الأصلية: {selected.original_invoice_no} · {selected.request_date}</p></div><span className="status">{labels[selected.status] || selected.status}</span></div>
