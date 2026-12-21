@@ -98,9 +98,16 @@ def _return_data(header):
         "branch_id": header.branch_id, "warehouse_id": header.warehouse_id,
         "customer_id": header.customer_id, "supplier_id": header.supplier_id,
         "original_invoice_no": (
-            header.original_sales_invoice.invoice_no if header.return_type == "sales"
-            else header.original_purchase_invoice.invoice_no
+            header.original_sales_invoice.invoice_no if header.return_type == "sales" and header.original_sales_invoice_id
+            else header.original_purchase_invoice.invoice_no if header.return_type == "purchase" and header.original_purchase_invoice_id
+            else header.external_invoice_no or "بدون فاتورة"
         ),
+        "original_invoice_date": (
+            header.original_sales_invoice.invoice_date.isoformat() if header.return_type == "sales" and header.original_sales_invoice_id
+            else header.original_purchase_invoice.invoice_date.isoformat() if header.return_type == "purchase" and header.original_purchase_invoice_id
+            else header.original_invoice_date.isoformat() if header.original_invoice_date else None
+        ),
+        "no_invoice_reason": header.no_invoice_reason,
         "notes": header.notes, "posted_at": header.posted_at.isoformat() if header.posted_at else None,
         "lines": lines,
     }
@@ -548,6 +555,7 @@ class ReturnListCreateAPIView(APIView):
             "customer": x.customer.name if x.customer_id else None,
             "supplier": x.supplier.name if x.supplier_id else None,
             "branch": x.branch.name,
+            "source_type": "invoice" if (x.original_sales_invoice_id or x.original_purchase_invoice_id) else "manual",
         } for x in rows.select_related("customer", "supplier", "branch")[:200]])
 
     @transaction.atomic
@@ -556,71 +564,122 @@ class ReturnListCreateAPIView(APIView):
         kind = data.get("return_type")
         if kind not in ("sales", "purchase"):
             return _error("نوع المرتجع غير صحيح.")
-        source_id = data.get("invoice_id")
-        if not source_id:
-            return _error("الفاتورة الأصلية مطلوبة.")
-        invoice_model = SalesInvoice if kind == "sales" else PurchaseInvoice
-        invoice = get_object_or_404(invoice_model, pk=source_id, status="posted")
+        invoice_id = data.get("invoice_id")
+        invoice = None
+        if invoice_id:
+            invoice_model = SalesInvoice if kind == "sales" else PurchaseInvoice
+            invoice = get_object_or_404(invoice_model, pk=invoice_id, status="posted")
         return_no = str(data.get("return_no", "")).strip()
         if not return_no:
             return_no = _next_document_number("sales_return" if kind == "sales" else "purchase_return")
         try:
             request_date = date.fromisoformat(str(data.get("request_date", date.today().isoformat())))
-            branch_id = int(data.get("branch_id", invoice.branch_id))
-            if branch_id != invoice.branch_id:
-                return _error("فرع المرتجع يجب أن يطابق فرع الفاتورة الأصلية.")
+            branch_id = int(data.get("branch_id") or (invoice.branch_id if invoice else 0))
+            if not branch_id:
+                return _error("اختر الفرع.")
+            get_object_or_404(Branch, pk=branch_id, is_active=True)
             warehouse_id = data.get("warehouse_id") or None
-            if warehouse_id:
-                warehouse = get_object_or_404(Warehouse, pk=warehouse_id, branch_id=branch_id, is_active=True)
+            if not warehouse_id:
+                return _error("اختر المخزن.")
+            warehouse = get_object_or_404(Warehouse, pk=warehouse_id, branch_id=branch_id, is_active=True)
+            header_values = {
+                "return_no": return_no, "return_type": kind, "branch_id": branch_id,
+                "warehouse_id": warehouse.pk, "request_date": request_date,
+                "notes": str(data.get("notes", "")).strip() or None,
+            }
+            if invoice:
+                if branch_id != invoice.branch_id:
+                    return _error("فرع المرتجع يجب أن يطابق فرع الفاتورة الأصلية.")
+                header_values["original_invoice_date"] = invoice.invoice_date
+                header_values["external_invoice_no"] = invoice.invoice_no
+                if kind == "sales":
+                    header_values.update(customer_id=invoice.customer_id, original_sales_invoice=invoice)
+                else:
+                    header_values.update(supplier_id=invoice.supplier_id, original_purchase_invoice=invoice)
+            else:
+                no_invoice_reason = str(data.get("no_invoice_reason", "")).strip()
+                original_date = date.fromisoformat(str(data.get("original_invoice_date", "")))
+                if not no_invoice_reason:
+                    return _error("اكتب سبب عدم وجود الفاتورة.")
+                header_values.update({
+                    "original_invoice_date": original_date,
+                    "external_invoice_no": str(data.get("external_invoice_no", "")).strip() or None,
+                    "no_invoice_reason": no_invoice_reason,
+                })
+                party_id = data.get("customer_id") if kind == "sales" else data.get("supplier_id")
+                if not party_id:
+                    return _error("اختر العميل." if kind == "sales" else "اختر المورد.")
+                party_model = Customer if kind == "sales" else Supplier
+                party = get_object_or_404(party_model, pk=party_id, is_active=True)
+                header_values["customer_id" if kind == "sales" else "supplier_id"] = party.pk
+
             raw_lines = data.get("lines") or []
             if not raw_lines:
                 return _error("يجب إضافة صنف واحد على الأقل.")
-            header_values = {
-                "return_no": return_no, "return_type": kind, "branch_id": branch_id,
-                "warehouse_id": warehouse_id, "request_date": request_date,
-                "notes": str(data.get("notes", "")).strip() or None,
-            }
-            if kind == "sales":
-                header_values.update(customer_id=invoice.customer_id, original_sales_invoice=invoice)
-            else:
-                header_values.update(supplier_id=invoice.supplier_id, original_purchase_invoice=invoice)
-            prepared_lines = []
+            prepared = []
             seen = set()
             source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
             for raw in raw_lines:
-                source_id = int(raw["source_line_id"])
-                if source_id in seen:
-                    return _error("لا يمكن تكرار نفس سطر الفاتورة في طلب المرتجع.")
-                seen.add(source_id)
-                source = get_object_or_404(source_model, pk=source_id, invoice=invoice)
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
-                available = _available_source_quantity(source.pk, kind)
-                if qty <= 0 or qty > available:
-                    return _error(f"الكمية المطلوبة للصنف {source.item.name} أكبر من الكمية القابلة للارتجاع ({available}).")
-                prepared_lines.append((source, qty))
-            # Validate every line before creating the header, so a rejected request
-            # can never leave an empty or partially-created return document.
+                if qty <= 0:
+                    return _error("الكمية يجب أن تكون أكبر من صفر.")
+                if invoice:
+                    source_id = int(raw.get("source_line_id") or 0)
+                    if not source_id or source_id in seen:
+                        return _error("سطر الفاتورة غير صحيح أو مكرر.")
+                    seen.add(source_id)
+                    source = get_object_or_404(source_model, pk=source_id, invoice=invoice)
+                    available = _available_source_quantity(source.pk, kind)
+                    if qty > available:
+                        return _error(f"الكمية المطلوبة للصنف {source.item.name} أكبر من الكمية القابلة للارتجاع ({available}).")
+                    price = source.unit_price if kind == "sales" else source.unit_cost
+                    cost = source.original_unit_cost if kind == "sales" else None
+                    if kind == "sales" and cost is None:
+                        return _error(f"تكلفة المخزون التاريخية للصنف {source.item.name} غير مسجلة.")
+                    prepared.append({
+                        "item_id": source.item_id, "source_line_id": source.pk,
+                        "quantity": qty, "price": price, "cost": cost,
+                    })
+                else:
+                    item_id = int(raw.get("item_id") or 0)
+                    if item_id <= 0 or item_id in seen:
+                        return _error("الصنف غير صحيح أو مكرر.")
+                    seen.add(item_id)
+                    item = get_object_or_404(Item, pk=item_id, is_active=True)
+                    price = _decimal(raw.get("unit_price"), "سعر الوحدة")
+                    cost_raw = raw.get("unit_cost")
+                    cost = _decimal(cost_raw, "تكلفة الوحدة") if cost_raw not in (None, "") else None
+                    if price < 0 or (cost is not None and cost < 0):
+                        return _error("السعر والتكلفة لا يمكن أن يكونا سالبين.")
+                    if kind == "sales" and cost is None:
+                        return _error(f"أدخل تكلفة المخزون للصنف {item.name} قبل استلام مرتجع المبيعات.")
+                    prepared.append({
+                        "item_id": item.pk, "source_line_id": None,
+                        "quantity": qty, "price": price, "cost": cost,
+                    })
+
             header = ReturnHeader.objects.create(**header_values)
-            for source, qty in prepared_lines:
+            for line in prepared:
                 ReturnLine.objects.create(
-                    return_header=header, item_id=source.item_id,
-                    original_invoice_line_id=source.pk, requested_quantity=qty,
-                    original_unit_price=(source.unit_price if kind == "sales" else source.unit_cost),
-                    original_unit_cost=(source.original_unit_cost if kind == "sales" else None),
+                    return_header=header, item_id=line["item_id"],
+                    original_invoice_line_id=line["source_line_id"],
+                    requested_quantity=line["quantity"],
+                    original_unit_price=line["price"],
+                    original_unit_cost=line["cost"],
                 )
             AuditLog.objects.create(
-                entity_type="return",
-                entity_id=header.pk,
-                action="received",
+                entity_type="return", entity_id=header.pk, action="received",
                 details={
-                    "return_no": return_no,
-                    "return_type": kind,
-                    "invoice_id": invoice.pk,
-                    "line_count": len(prepared_lines),
+                    "return_no": return_no, "return_type": kind,
+                    "invoice_id": invoice.pk if invoice else None,
+                    "source_type": "invoice" if invoice else "manual",
+                    "external_invoice_no": header.external_invoice_no,
+                    "no_invoice_reason": header.no_invoice_reason,
+                    "line_count": len(prepared),
                 },
             )
             return Response(_return_data(header), status=201)
-        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
 
