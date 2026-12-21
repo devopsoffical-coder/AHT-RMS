@@ -36,3 +36,6 @@ td select{width:100%;min-width:120px;background:#0a1424;border:1px solid #34455e
 .settings-card .danger{background:#7f2935;border:1px solid #b94c5b;color:#fff}
 .settings-card button:disabled{opacity:.5;cursor:not-allowed}
 code{font-size:11px;direction:ltr;unicode-bidi:embed}
+
+.backup-download{display:inline-block;padding:7px 10px;border:1px solid #2d8b78;border-radius:7px;color:#8ef0d1;text-decoration:none;font-size:11px}
+.backup-download:hover{background:#123a31}
