@@ -1,3 +1,4 @@
+import "./ai-assistant.css";
 import { useState, type FormEvent } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
