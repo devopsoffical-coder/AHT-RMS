@@ -46,7 +46,7 @@ export default function PartySettlements() {
       api<Party[]>("/api/master-data/suppliers/"),
       api<FinancialAccount[]>("/api/financial-accounts/"),
     ]);
-    setCustomers(c); setSuppliers(s); setAccounts(a); if(a.length)setAccountId(String(a[0].id));
+    setCustomers(c); setSuppliers(s); setAccounts(a); const preferred = a.find(x=>x.account_type==="cash") || a[0]; if(preferred)setAccountId(String(preferred.id));
   };
   useEffect(() => { void loadParties().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل العملاء والموردين.")); }, []);
   useEffect(() => {
@@ -125,7 +125,7 @@ export default function PartySettlements() {
         <input type="date" value={settlementDate} onChange={e=>setSettlementDate(e.target.value)}/>
       </label>
       <label>طريقة الدفع
-        <select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}>
+        <select value={paymentMethod} onChange={e=>{const method=e.target.value;setPaymentMethod(method);const desired=method==="cash"?"cash":method==="bank_transfer"||method==="cheque"?"bank":null;const match=desired?accounts.find(a=>a.account_type===desired):null;if(match)setAccountId(String(match.id));}}>
           <option value="cash">نقدي</option><option value="bank_transfer">تحويل بنكي</option><option value="cheque">شيك</option><option value="other">أخرى</option>
         </select>
       </label>
