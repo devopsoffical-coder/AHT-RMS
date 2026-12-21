@@ -52,11 +52,11 @@ CREATE INDEX IF NOT EXISTS ix_return_settlement_cash_account
   ON return_settlement_cash_movements(account_id, created_at DESC);
 
 CREATE OR REPLACE FUNCTION aht_reject_return_settlement_mutation()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
   RAISE EXCEPTION 'Return settlement records are immutable; use a documented reversal workflow.';
 END;
-$;
+$fn$;
 
 DROP TRIGGER IF EXISTS trg_return_settlements_immutable ON return_settlements;
 CREATE TRIGGER trg_return_settlements_immutable
