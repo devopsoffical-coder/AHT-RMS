@@ -1,4 +1,6 @@
 from datetime import date, timedelta
+import hashlib
+import json
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
@@ -35,6 +37,7 @@ AUTO_NUMBERING = {
     "sales_invoice": ("SI", 50), "purchase_invoice": ("PI", 50),
     "sales_return": ("SR", 50), "purchase_return": ("PR", 50),
     "customer_refund": ("CRF", 50), "supplier_refund": ("SRF", 50),
+    "customer_receipt": ("CR", 50), "supplier_payment": ("SP", 50),
 }
 
 
@@ -957,6 +960,210 @@ class DashboardAPIView(APIView):
             "pending_customer_due": str(pending_due), "customer_credit_total": str(credit_total),
             "supplier_credit_total": str(supplier_credit_total),
         })
+
+
+class PartyOpenInvoicesAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        party_type = request.query_params.get("type", "customers")
+        party_id = request.query_params.get("party_id")
+        if not party_id:
+            return _error("حدد العميل أو المورد.")
+        try:
+            party_id = int(party_id)
+            if party_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return _error("معرف العميل أو المورد غير صحيح.")
+
+        if party_type == "customers":
+            get_object_or_404(Customer, pk=party_id)
+            sql = """
+                SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
+                       i.total_amount - COALESCE(SUM(a.amount), 0) AS outstanding
+                FROM sales_invoices i
+                LEFT JOIN party_settlement_allocations a ON a.sales_invoice_id = i.id
+                WHERE i.customer_id = %s AND i.status = 'posted'
+                GROUP BY i.id
+                HAVING i.total_amount - COALESCE(SUM(a.amount), 0) > 0
+                ORDER BY i.invoice_date, i.id
+            """
+        elif party_type == "suppliers":
+            get_object_or_404(Supplier, pk=party_id)
+            sql = """
+                SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
+                       i.total_amount - COALESCE(SUM(a.amount), 0) AS outstanding
+                FROM purchase_invoices i
+                LEFT JOIN party_settlement_allocations a ON a.purchase_invoice_id = i.id
+                WHERE i.supplier_id = %s AND i.status = 'posted'
+                GROUP BY i.id
+                HAVING i.total_amount - COALESCE(SUM(a.amount), 0) > 0
+                ORDER BY i.invoice_date, i.id
+            """
+        else:
+            return _error("نوع الطرف غير صحيح.")
+
+        with connection.cursor() as cursor:
+            cursor.execute(sql, [party_id])
+            rows = cursor.fetchall()
+        return Response([{
+            "invoice_id": row[0], "invoice_no": row[1],
+            "invoice_date": row[2].isoformat(),
+            "total_amount": str(row[3]), "outstanding": str(row[4]),
+        } for row in rows])
+
+
+class PartySettlementsAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    PAYMENT_METHODS = {"cash", "bank_transfer", "cheque", "other"}
+
+    def post(self, request):
+        try:
+            data = request.data
+            party_type = str(data.get("party_type", ""))
+            party_id = int(data.get("party_id"))
+            amount = _decimal(data.get("amount"), "المبلغ").quantize(Decimal("0.01"))
+            settlement_date = date.fromisoformat(str(data.get("settlement_date") or date.today().isoformat()))
+            payment_method = str(data.get("payment_method", ""))
+            idempotency_key = str(data.get("idempotency_key", "")).strip()
+            allocations = data.get("allocations", [])
+            if party_type not in ("customers", "suppliers") or party_id <= 0:
+                return _error("بيانات العميل أو المورد غير صحيحة.")
+            if amount <= 0:
+                return _error("قيمة السند يجب أن تكون أكبر من صفر.")
+            if payment_method not in self.PAYMENT_METHODS:
+                return _error("طريقة الدفع غير صحيحة.")
+            if not idempotency_key or len(idempotency_key) > 100:
+                return _error("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
+            if not isinstance(allocations, list):
+                return _error("توزيعات السند غير صحيحة.")
+
+            normalized = {}
+            for item in allocations:
+                invoice_id = int(item.get("invoice_id"))
+                allocated = _decimal(item.get("amount"), "قيمة التوزيع").quantize(Decimal("0.01"))
+                if invoice_id <= 0 or allocated <= 0:
+                    return _error("كل توزيع يجب أن يحتوي على فاتورة ومبلغ موجب.")
+                normalized[invoice_id] = normalized.get(invoice_id, Decimal("0.00")) + allocated
+            allocation_total = sum(normalized.values(), Decimal("0.00"))
+            if allocation_total > amount:
+                return _error("إجمالي التوزيع لا يمكن أن يتجاوز قيمة السند.")
+
+            party_column = "customer_id" if party_type == "customers" else "supplier_id"
+            db_party_type = "customer" if party_type == "customers" else "supplier"
+            settlement_type = "receipt" if party_type == "customers" else "payment"
+            sequence_key = "customer_receipt" if party_type == "customers" else "supplier_payment"
+            fingerprint_data = {
+                "party_type": party_type, "party_id": party_id, "amount": str(amount),
+                "settlement_date": settlement_date.isoformat(), "payment_method": payment_method,
+                "reference_no": str(data.get("reference_no", "")),
+                "notes": str(data.get("notes", "")),
+                "allocations": [{"invoice_id": key, "amount": str(value)} for key, value in sorted(normalized.items())],
+            }
+            fingerprint = hashlib.sha256(json.dumps(
+                fingerprint_data, sort_keys=True, ensure_ascii=False
+            ).encode("utf-8")).hexdigest()
+
+            with transaction.atomic():
+                existing = None
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT id, voucher_no, request_fingerprint FROM party_settlements WHERE idempotency_key = %s",
+                        [idempotency_key],
+                    )
+                    existing = cursor.fetchone()
+                if existing:
+                    if existing[2] != fingerprint:
+                        return _error("مفتاح منع التكرار مستخدم مسبقًا لبيانات سند مختلفة.", 409)
+                    return Response({"id": existing[0], "voucher_no": existing[1],
+                                     "amount": str(amount), "allocated_amount": str(allocation_total),
+                                     "unallocated_amount": str(amount - allocation_total),
+                                     "status": "posted"}, status=200)
+
+                if party_type == "customers":
+                    get_object_or_404(Customer, pk=party_id)
+                else:
+                    get_object_or_404(Supplier, pk=party_id)
+
+                invoice_table = "sales_invoices" if party_type == "customers" else "purchase_invoices"
+                invoice_party_column = party_column
+                allocation_column = "sales_invoice_id" if party_type == "customers" else "purchase_invoice_id"
+                for invoice_id, allocated in sorted(normalized.items()):
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            f"SELECT total_amount FROM {invoice_table} "
+                            f"WHERE id = %s AND {invoice_party_column} = %s AND status = 'posted' FOR UPDATE",
+                            [invoice_id, party_id],
+                        )
+                        invoice_row = cursor.fetchone()
+                        if not invoice_row:
+                            raise ValidationError("إحدى الفواتير غير موجودة أو لا تخص الطرف المحدد أو غير مرحلة.")
+                        cursor.execute(
+                            f"SELECT COALESCE(SUM(amount), 0) FROM party_settlement_allocations WHERE {allocation_column} = %s",
+                            [invoice_id],
+                        )
+                        already_allocated = Decimal(cursor.fetchone()[0])
+                        outstanding = Decimal(invoice_row[0]) - already_allocated
+                        if allocated > outstanding:
+                            raise ValidationError(
+                                f"التوزيع على الفاتورة رقم {invoice_id} يتجاوز المتبقي ({outstanding})."
+                            )
+
+                voucher_no = _next_document_number(sequence_key)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO party_settlements
+                          (voucher_no, party_type, customer_id, supplier_id, settlement_type,
+                           amount, payment_method, settlement_date, reference_no, notes,
+                           idempotency_key, request_fingerprint)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        [voucher_no, db_party_type,
+                         party_id if party_type == "customers" else None,
+                         party_id if party_type == "suppliers" else None,
+                         settlement_type, amount, payment_method, settlement_date,
+                         str(data.get("reference_no", "")), str(data.get("notes", "")),
+                         idempotency_key, fingerprint],
+                    )
+                    settlement_id = cursor.fetchone()[0]
+                    cursor.execute(
+                        """
+                        INSERT INTO invoice_party_ledger
+                          (party_type, customer_id, supplier_id, transaction_type,
+                           debit, credit, reference_no, idempotency_key)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        [db_party_type,
+                         party_id if party_type == "customers" else None,
+                         party_id if party_type == "suppliers" else None,
+                         settlement_type,
+                         amount if party_type == "suppliers" else Decimal("0.00"),
+                         amount if party_type == "customers" else Decimal("0.00"),
+                         voucher_no, f"settlement:{idempotency_key}"],
+                    )
+                    for invoice_id, allocated in sorted(normalized.items()):
+                        cursor.execute(
+                            f"INSERT INTO party_settlement_allocations "
+                            f"(settlement_id, {allocation_column}, amount) VALUES (%s, %s, %s)",
+                            [settlement_id, invoice_id, allocated],
+                        )
+                AuditLog.objects.create(
+                    entity_type="party_settlement", entity_id=settlement_id,
+                    action="posted",
+                    details={"voucher_no": voucher_no, "party_type": db_party_type,
+                             "party_id": party_id, "amount": str(amount),
+                             "allocated_amount": str(allocation_total)},
+                )
+            return Response({
+                "id": settlement_id, "voucher_no": voucher_no, "amount": str(amount),
+                "allocated_amount": str(allocation_total),
+                "unallocated_amount": str(amount - allocation_total), "status": "posted",
+            }, status=201)
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
 
 
 class PartyLedgerStatementAPIView(APIView):
