@@ -1,0 +1,100 @@
+import json
+import os
+import re
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_GET, require_POST
+
+
+BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
+JOB_DIR = BACKUP_DIR / "jobs"
+
+
+def _admin(request):
+    return request.user.is_authenticated and request.user.is_superuser
+
+
+@login_required
+@require_GET
+def maintenance_backups(request):
+    if not _admin(request):
+        return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for path in BACKUP_DIR.glob("*.json"):
+        if path.parent == JOB_DIR or path.name.startswith("."):
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("format") == "postgres-custom" and data.get("verified") is True:
+                rows.append(data)
+        except (OSError, ValueError):
+            continue
+    rows.sort(key=lambda row: row.get("created_at", ""), reverse=True)
+    return JsonResponse({"backups": rows[:200]})
+
+
+@login_required
+@require_GET
+def maintenance_job(request, job_id):
+    if not _admin(request):
+        return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        return JsonResponse({"error": "معرف المهمة غير صالح."}, status=400)
+    path = JOB_DIR / f"{job_id}.json"
+    if not path.is_file():
+        return JsonResponse({"error": "المهمة غير موجودة."}, status=404)
+    try:
+        return JsonResponse(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return JsonResponse({"error": "تعذر قراءة حالة المهمة."}, status=500)
+
+
+@login_required
+@csrf_protect
+@require_POST
+def maintenance_start(request):
+    if not _admin(request):
+        return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
+    try:
+        payload = json.loads(request.body or "{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "الطلب غير صالح."}, status=400)
+    action = payload.get("action") if isinstance(payload, dict) else None
+    if action not in ("backup", "reset", "restore"):
+        return JsonResponse({"error": "نوع العملية غير مدعوم."}, status=400)
+    if action == "reset" and payload.get("confirmation") != "إعادة ضبط البرنامج":
+        return JsonResponse({"error": "اكتب عبارة التأكيد المطلوبة حرفيًا."}, status=400)
+    if action == "restore" and not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}", str(payload.get("backup_id", ""))):
+        return JsonResponse({"error": "اختر نسخة احتياطية صحيحة."}, status=400)
+
+    JOB_DIR.mkdir(parents=True, exist_ok=True)
+    # A single lock prevents overlapping destructive operations.
+    lock_path = BACKUP_DIR / ".maintenance.lock"
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.write(fd, b"maintenance")
+        os.close(fd)
+    except FileExistsError:
+        return JsonResponse({"error": "هناك عملية صيانة أخرى قيد التنفيذ."}, status=409)
+
+    job_id = uuid.uuid4().hex
+    args = [sys.executable, "manage.py", "rms_maintenance", action, "--job-id", job_id]
+    if action == "restore":
+        args.extend(["--backup-id", payload["backup_id"]])
+    try:
+        subprocess.Popen(args, cwd=Path(__file__).resolve().parents[1], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as exc:
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return JsonResponse({"error": f"تعذر بدء العملية: {exc}"}, status=500)
+    return JsonResponse({"job_id": job_id, "status": "queued"}, status=202)
