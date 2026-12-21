@@ -216,13 +216,16 @@ def create_return_settlement(
     if cash > ZERO:
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT id, code, name, account_type, currency_code, is_active "
-                "FROM financial_accounts WHERE id = %s FOR UPDATE",
+                "SELECT fa.id, fa.code, fa.name, fa.account_type, fa.currency_code, fa.is_active, v.balance "
+                "FROM financial_accounts fa JOIN v_financial_account_balances v ON v.account_id = fa.id "
+                "WHERE fa.id = %s FOR UPDATE OF fa",
                 [financial_account_id],
             )
             account = cursor.fetchone()
         if not account or not account[5] or account[4] != "EGP":
             raise ValidationError("الحساب المالي غير موجود أو غير نشط أو عملته ليست الجنيه المصري.")
+        if Decimal(account[6]) < cash:
+            raise ValidationError("رصيد الخزينة أو البنك غير كافٍ لصرف المبلغ المطلوب.")
 
     remaining_credit = _money(entitlement - cash - goods_total)
     voucher_no = f"RSET-{header.pk:08d}"
