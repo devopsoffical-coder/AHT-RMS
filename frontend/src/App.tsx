@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -36,7 +36,8 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   if (token && options.method && options.method !== "GET") headers.set("X-CSRFToken", token);
   const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 403 || response.status === 401) throw new Error("يلزم تسجيل الدخول أولاً من صفحة إدارة النظام.");
+  if (response.status === 401) throw new Error("انتهت جلسة الدخول. سجّل الدخول مرة أخرى.");
+  if (response.status === 403) throw new Error("ليس لديك صلاحية لتنفيذ هذا الإجراء.");
   if (!response.ok) throw new Error(data.error || data.detail || "حدث خطأ أثناء تنفيذ الطلب.");
   return data as T;
 }
@@ -460,8 +461,6 @@ function DashboardApp() {
 }
 
 
-type AuthUser = { id: number; username: string; first_name: string; last_name: string };
-
 function readCsrfToken() {
   return document.cookie.split("; ").find((part) => part.startsWith("csrftoken="))?.split("=")[1] || "";
 }
@@ -477,7 +476,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
     return readCsrfToken();
   };
 
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
     setError("");
