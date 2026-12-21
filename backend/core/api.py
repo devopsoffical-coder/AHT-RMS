@@ -1213,13 +1213,17 @@ class PartySettlementsAPIView(APIView):
 
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        "SELECT currency_code FROM financial_accounts WHERE id = %s AND is_active = TRUE FOR UPDATE",
+                        "SELECT account_type, currency_code FROM financial_accounts WHERE id = %s AND is_active = TRUE FOR UPDATE",
                         [financial_account_id],
                     )
                     account_row = cursor.fetchone()
                 if not account_row:
                     raise ValidationError("حساب الخزينة أو البنك غير موجود أو متوقف.")
-                if account_row[0] != "EGP":
+                if payment_method == "cash" and account_row[0] != "cash":
+                    raise ValidationError("طريقة الدفع نقدي وتتطلب اختيار حساب خزينة.")
+                if payment_method in ("bank_transfer", "cheque") and account_row[0] != "bank":
+                    raise ValidationError("التحويل البنكي أو الشيك يتطلب اختيار حساب بنكي.")
+                if account_row[1] != "EGP":
                     raise ValidationError("حاليًا يجب أن تكون عملة حساب السند EGP؛ دعم التسويات متعددة العملات يحتاج أسعار صرف معتمدة.")
 
                 invoice_table = "sales_invoices" if party_type == "customers" else "purchase_invoices"
