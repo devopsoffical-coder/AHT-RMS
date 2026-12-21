@@ -178,6 +178,55 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(failed.status_code, 400, failed.data)
         self.assertEqual(failed.data["error"].find("الرصيد غير كافٍ") >= 0, True)
 
+    def test_party_ledger_accepts_standalone_receipt_and_supplier_payment(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO invoice_party_ledger
+                  (party_type, customer_id, transaction_type, debit, credit,
+                   reference_no, idempotency_key)
+                VALUES ('customer', %s, 'receipt', 0, 25.00, 'RCPT-TEST-1',
+                        %s)
+                RETURNING id
+                """,
+                [self.customer.pk, f"test-receipt:{uuid4().hex}"],
+            )
+            receipt_id = cursor.fetchone()[0]
+
+            supplier = Supplier.objects.create(
+                code=f"SP-{uuid4().hex[:8]}", name="مورد تسوية اختبار",
+                phone="", address="", is_active=True,
+            )
+            cursor.execute(
+                """
+                INSERT INTO invoice_party_ledger
+                  (party_type, supplier_id, transaction_type, debit, credit,
+                   reference_no, idempotency_key)
+                VALUES ('supplier', %s, 'payment', 30.00, 0, 'PAY-TEST-1',
+                        %s)
+                RETURNING id
+                """,
+                [supplier.pk, f"test-payment:{uuid4().hex}"],
+            )
+            payment_id = cursor.fetchone()[0]
+
+        self.assertIsNotNone(receipt_id)
+        self.assertIsNotNone(payment_id)
+
+    def test_party_ledger_rejects_invoice_transaction_without_invoice_link(self):
+        with self.assertRaises(Exception):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO invoice_party_ledger
+                      (party_type, customer_id, transaction_type, debit, credit,
+                       reference_no, idempotency_key)
+                    VALUES ('customer', %s, 'sales_invoice', 10.00, 0,
+                            'INVALID-TEST', %s)
+                    """,
+                    [self.customer.pk, f"invalid-invoice:{uuid4().hex}"],
+                )
+
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
