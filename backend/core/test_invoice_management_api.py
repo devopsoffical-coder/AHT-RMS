@@ -405,3 +405,53 @@ class InvoiceManagementApiTests(APITestCase):
             "lines": [],
         }, format="json")
         self.assertEqual(response.status_code, 400)
+
+
+    def test_manual_sales_return_can_be_created_without_system_invoice(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales",
+            "request_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "original_invoice_date": "2026-06-01",
+            "external_invoice_no": "OLD-SALE-77",
+            "no_invoice_reason": "فاتورة صادرة من النظام السابق وغير مدخلة هنا",
+            "lines": [{
+                "item_id": self.item.pk,
+                "requested_quantity": "2",
+                "unit_price": "15.00",
+                "unit_cost": "6.2500",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["original_invoice_no"], "OLD-SALE-77")
+        self.assertEqual(response.data["original_invoice_date"], "2026-06-01")
+        self.assertEqual(response.data["no_invoice_reason"], "فاتورة صادرة من النظام السابق وغير مدخلة هنا")
+        self.assertEqual(response.data["lines"][0]["source_line_id"], None)
+        self.assertEqual(response.data["lines"][0]["original_unit_price"], "15.00")
+        self.assertEqual(response.data["lines"][0]["original_unit_cost"], "6.2500")
+
+    def test_manual_purchase_return_can_be_created_without_system_invoice(self):
+        supplier = Supplier.objects.create(
+            code=f"SUP-MAN-{uuid4().hex[:8]}", name="مورد مرتجع يدوي",
+            phone="", address="", is_active=True,
+        )
+        response = self.client.post("/api/returns/", {
+            "return_type": "purchase",
+            "request_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "supplier_id": supplier.pk,
+            "original_invoice_date": "2026-05-15",
+            "no_invoice_reason": "مستند المورد غير متوفر",
+            "lines": [{
+                "item_id": self.item.pk,
+                "requested_quantity": "1.5",
+                "unit_price": "8.75",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["original_invoice_no"], "بدون فاتورة")
+        self.assertEqual(response.data["original_invoice_date"], "2026-05-15")
+        self.assertIsNone(response.data["lines"][0]["source_line_id"])
