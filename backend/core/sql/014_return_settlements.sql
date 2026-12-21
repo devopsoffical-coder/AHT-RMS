@@ -50,6 +50,28 @@ CREATE INDEX IF NOT EXISTS ix_return_settlement_goods_settlement
 CREATE INDEX IF NOT EXISTS ix_return_settlement_cash_account
   ON return_settlement_cash_movements(account_id, created_at DESC);
 
+CREATE OR REPLACE FUNCTION aht_reject_return_settlement_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  RAISE EXCEPTION 'Return settlement records are immutable; use a documented reversal workflow.';
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_return_settlements_immutable ON return_settlements;
+CREATE TRIGGER trg_return_settlements_immutable
+BEFORE UPDATE OR DELETE ON return_settlements
+FOR EACH ROW EXECUTE FUNCTION aht_reject_return_settlement_mutation();
+
+DROP TRIGGER IF EXISTS trg_return_settlement_goods_immutable ON return_settlement_goods_lines;
+CREATE TRIGGER trg_return_settlement_goods_immutable
+BEFORE UPDATE OR DELETE ON return_settlement_goods_lines
+FOR EACH ROW EXECUTE FUNCTION aht_reject_return_settlement_mutation();
+
+DROP TRIGGER IF EXISTS trg_return_settlement_cash_immutable ON return_settlement_cash_movements;
+CREATE TRIGGER trg_return_settlement_cash_immutable
+BEFORE UPDATE OR DELETE ON return_settlement_cash_movements
+FOR EACH ROW EXECUTE FUNCTION aht_reject_return_settlement_mutation();
+
 -- Keep the existing account ledger intact and include return cash refunds in balances.
 CREATE OR REPLACE VIEW v_financial_account_balances AS
 SELECT a.id AS account_id, a.code, a.name, a.account_type, a.currency_code,
