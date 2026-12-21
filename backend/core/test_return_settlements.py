@@ -65,6 +65,14 @@ class ReturnSettlementServiceTests(TransactionTestCase):
             )
             self.account_id = cursor.fetchone()[0]
 
+    def test_settlement_schema_and_balance_view_exist(self):
+        with connection.cursor() as cursor:
+            names = {entry.name for entry in connection.introspection.get_table_list(cursor)}
+        self.assertTrue({
+            "return_settlements", "return_settlement_goods_lines",
+            "return_settlement_cash_movements", "v_financial_account_balances",
+        }.issubset(names))
+
     def test_mixed_cash_and_replacement_goods_keeps_remainder_as_customer_credit(self):
         result = create_return_settlement(
             return_id=self.header.pk, cash_amount=Decimal("20"),
