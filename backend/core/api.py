@@ -17,6 +17,7 @@ from .models import (
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
 )
+from .services.invoices import post_invoice
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
@@ -356,6 +357,26 @@ class InvoiceDraftActionAPIView(APIView):
             details={"invoice_no": invoice.invoice_no},
         )
         return Response({"id": invoice.pk, "invoice_no": invoice.invoice_no, "status": invoice.status})
+
+
+class InvoicePostingAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, invoice_type, invoice_id):
+        try:
+            invoice = post_invoice(
+                invoice_type=invoice_type,
+                invoice_id=invoice_id,
+                idempotency_key=str(request.data.get("idempotency_key", "")),
+            )
+            return Response({
+                "id": invoice.pk,
+                "invoice_no": invoice.invoice_no,
+                "status": invoice.status,
+                "posted_at": invoice.posted_at.isoformat() if invoice.posted_at else None,
+            })
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
 
 
 class InvoiceLookupAPIView(APIView):
