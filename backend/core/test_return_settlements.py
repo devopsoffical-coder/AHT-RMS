@@ -141,7 +141,7 @@ class ReturnSettlementServiceTests(TransactionTestCase):
                 financial_account_id=None,
                 goods_lines=[{
                     "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
-                    "quantity": "11", "unit_sale_price": "1",
+                    "quantity": "14", "unit_sale_price": "1",
                 }],
                 idempotency_key=f"stock-{self.token}",
             )
