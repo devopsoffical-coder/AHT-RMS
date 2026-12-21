@@ -61,7 +61,7 @@ export default function Invoices() {
     try {
       const payload = {
         invoice_type:kind, invoice_date:invoiceDate, branch_id:Number(branchId),
-        ...(kind==="sales"?{customer_id:Number(partyId)}:{supplier_id:Number(partyId),warehouse_id:Number(warehouseId)}),
+        ...(kind==="sales"?{customer_id:Number(partyId)}:{supplier_id:Number(partyId)}), warehouse_id:Number(warehouseId),
         lines:lines.map(x=>({item_id:Number(x.item_id),quantity:x.quantity,[kind==="sales"?"unit_price":"unit_cost"]:x.price}))
       };
       const created=await api<{invoice_no:string;total_amount:string}>("/api/invoice-management/",{method:"POST",body:JSON.stringify(payload)});
@@ -84,7 +84,7 @@ export default function Invoices() {
     <div className="form-grid">
       <label>{kind==="sales"?"العميل":"المورد"}<select value={partyId} onChange={e=>setPartyId(e.target.value)}><option value="">— اختر —</option>{(kind==="sales"?customers:suppliers).map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
       <label>الفرع<select value={branchId} onChange={e=>setBranchId(e.target.value)}><option value="">— اختر —</option>{branches.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
-      {kind==="purchase"&&<label>مخزن الاستلام<select value={warehouseId} onChange={e=>setWarehouseId(e.target.value)}><option value="">— اختر —</option>{warehouses.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>}
+      <label>{kind==="purchase"?"مخزن الاستلام":"مخزن الصرف"}<select value={warehouseId} onChange={e=>setWarehouseId(e.target.value)}><option value="">— اختر —</option>{warehouses.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
       <label>تاريخ الفاتورة<input type="date" value={invoiceDate} onChange={e=>setInvoiceDate(e.target.value)}/></label>
     </div>
     <h3>الأصناف</h3>
@@ -94,7 +94,7 @@ export default function Invoices() {
       <label>{kind==="sales"?"سعر البيع":"تكلفة الوحدة"}<input type="number" min="0" step="0.01" value={line.price} onChange={e=>setLines(p=>p.map((x,i)=>i===index?{...x,price:e.target.value}:x))}/></label>
       <button className="secondary" disabled={lines.length===1} onClick={()=>setLines(p=>p.filter((_,i)=>i!==index))}>حذف السطر</button>
     </div>)}
-    <div className="quick-actions"><button className="secondary" onClick={()=>setLines(p=>[...p,{item_id:"",quantity:"1",price:"0"}])}>إضافة صنف</button><strong>الإجمالي: {money(String(total))}</strong><button className="primary" disabled={busy||!partyId||!branchId||(kind==="purchase"&&!warehouseId)||lines.some(x=>!x.item_id||Number(x.quantity)<=0||Number(x.price)<0)} onClick={()=>void save()}>{busy?"جارٍ الحفظ...":"حفظ كمسودة"}</button></div>
+    <div className="quick-actions"><button className="secondary" onClick={()=>setLines(p=>[...p,{item_id:"",quantity:"1",price:"0"}])}>إضافة صنف</button><strong>الإجمالي: {money(String(total))}</strong><button className="primary" disabled={busy||!partyId||!branchId||!warehouseId||lines.some(x=>!x.item_id||Number(x.quantity)<=0||Number(x.price)<0)} onClick={()=>void save()}>{busy?"جارٍ الحفظ...":"حفظ كمسودة"}</button></div>
     <div className="panel-head"><div><h3>الفواتير المسجلة</h3><p>{rows.length} فاتورة</p></div></div>
     <div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>{kind==="sales"?"العميل":"المورد"}</th><th>الفرع</th><th>التاريخ</th><th>عدد الأصناف</th><th>الإجمالي</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
       {rows.map(x=><tr key={x.id}><td><b>{x.invoice_no}</b></td><td>{x.party_name}</td><td>{x.branch_name}</td><td>{x.invoice_date}</td><td>{x.line_count}</td><td>{money(x.total_amount)}</td><td><span className="status">{x.status==="draft"?"مسودة":x.status==="posted"?"مرحّلة":"ملغاة"}</span></td><td>{x.status==="draft"?<button className="secondary" disabled={busy} onClick={()=>void cancelDraft(x)}>إلغاء المسودة</button>:"—"}</td></tr>)}
