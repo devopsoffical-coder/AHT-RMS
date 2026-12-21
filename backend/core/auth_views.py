@@ -36,6 +36,9 @@ def login_view(request):
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse({"error": "بيانات تسجيل الدخول غير صالحة."}, status=400)
 
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "بيانات تسجيل الدخول غير صالحة."}, status=400)
+
     username = str(payload.get("username", "")).strip()
     password = payload.get("password", "")
     if not username or not isinstance(password, str) or not password:
