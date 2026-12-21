@@ -159,6 +159,8 @@ class SalesInvoice(TimeStampedModel):
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
     currency_code = models.CharField(max_length=3, default="EGP")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    posted_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         managed = False
@@ -186,6 +188,8 @@ class PurchaseInvoice(TimeStampedModel):
     invoice_date = models.DateField()
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    posted_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         managed = False
