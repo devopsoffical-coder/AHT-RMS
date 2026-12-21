@@ -105,8 +105,8 @@ export default function PartySettlements() {
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">RECEIPTS & PAYMENTS</span><h2>سندات القبض والصرف</h2><p>قبض من العملاء أو دفع للموردين، مع توزيع المبلغ على فاتورة واحدة أو عدة فواتير أو تسجيله كدفعة مقدمة.</p></div></div>
     <div className="quick-actions">
-      <button className={kind==="customers"?"chosen":""} onClick={()=>setKind("customers")}>سند قبض من عميل</button>
-      <button className={kind==="suppliers"?"chosen":""} onClick={()=>setKind("suppliers")}>سند دفع لمورد</button>
+      <button className={kind==="customers"?"chosen":""} onClick={()=>{setKind("customers");setPaymentMethod("cash");const a=accounts.find(x=>x.account_type==="cash");if(a)setAccountId(String(a.id));}}>سند قبض من عميل</button>
+      <button className={kind==="suppliers"?"chosen":""} onClick={()=>{setKind("suppliers");setPaymentMethod("bank_transfer");const a=accounts.find(x=>x.account_type==="bank");if(a)setAccountId(String(a.id));}}>سند دفع لمورد</button>
     </div>
     {error && <div className="alert">{error}</div>}
     {success && <div className="notice">{success}</div>}
