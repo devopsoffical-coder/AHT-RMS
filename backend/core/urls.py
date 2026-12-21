@@ -4,7 +4,7 @@ from .auth_views import csrf_cookie, current_user, login_view, logout_view
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
-    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView,
+    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView,
 )
 
 urlpatterns = [
@@ -29,4 +29,5 @@ urlpatterns = [
     path("returns/<int:return_id>/<str:action>/", ReturnActionAPIView.as_view(), name="return-action"),
     path("customers/<int:customer_id>/credit/", CustomerCreditAPIView.as_view(), name="customer-credit"),
     path("suppliers/<int:supplier_id>/credit/", SupplierCreditAPIView.as_view(), name="supplier-credit"),
+    path("party-balances/", PartyBalancesAPIView.as_view(), name="party-balances"),
 ]
