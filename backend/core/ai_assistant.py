@@ -191,7 +191,7 @@ def _business_context(user, question):
         cursor.execute("SELECT COALESCE(SUM(available_credit),0) FROM v_supplier_credit_balances")
         supplier_credit = cursor.fetchone()[0]
     return {"tool": intent, "access": "granted", "data": {
-        "مرتجعات بانتظار الفحص": received,
+        "المؤشرات الحالية - مرتجعات بانتظار الفحص": received,
         "مرتجعات قيد الفحص": inspecting,
         "مستحقات العملاء قيد الاعتماد": str(pending_due),
         "أرصدة العملاء الدائنة": str(customer_credit),
@@ -223,7 +223,7 @@ def ai_chat(request):
     identity = {
         "اسم المستخدم": display_name,
         "اسم الدخول": user.get_username(),
-        "نوع الحساب": "مدير نظام" if user.is_superuser else "موظف",
+        "نوع الحساب": "مدير نظام" if user.is_superuser else "حساب موظف (الدور التفصيلي يحدد من إدارة المستخدمين لاحقًا)",
     }
     question = " ".join(message["content"] for message in messages if message["role"] == "user")[-12000:]
     business = _business_context(user, question)
