@@ -116,6 +116,40 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
     invoice.idempotency_key = stored_key
     invoice.posted_at = timezone.now()
     invoice.save(update_fields=["status", "idempotency_key", "posted_at"])
+
+    # Post the invoice amount to the party subledger in the same transaction
+    # as stock movements and invoice status. Debit increases customer receivable;
+    # credit increases supplier payable.
+    with connection.cursor() as cursor:
+        if invoice_type == "sales":
+            cursor.execute(
+                """
+                INSERT INTO invoice_party_ledger
+                  (party_type, customer_id, supplier_id, sales_invoice_id,
+                   purchase_invoice_id, transaction_type, debit, credit,
+                   reference_no, idempotency_key)
+                VALUES ('customer', %s, NULL, %s, NULL, 'sales_invoice',
+                        %s, 0, %s, %s)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                [invoice.customer_id, invoice.pk, invoice.total_amount,
+                 invoice.invoice_no, f"invoice-party:sales:{invoice.pk}"],
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO invoice_party_ledger
+                  (party_type, customer_id, supplier_id, sales_invoice_id,
+                   purchase_invoice_id, transaction_type, debit, credit,
+                   reference_no, idempotency_key)
+                VALUES ('supplier', NULL, %s, NULL, %s, 'purchase_invoice',
+                        0, %s, %s, %s)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                [invoice.supplier_id, invoice.pk, invoice.total_amount,
+                 invoice.invoice_no, f"invoice-party:purchase:{invoice.pk}"],
+            )
+
     AuditLog.objects.create(
         entity_type=f"{invoice_type}_invoice",
         entity_id=invoice.pk,
