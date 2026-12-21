@@ -154,6 +154,7 @@ class SalesInvoice(TimeStampedModel):
     invoice_no = models.CharField(max_length=50, unique=True)
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id")
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, db_column="warehouse_id", blank=True, null=True)
     invoice_date = models.DateField()
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
     currency_code = models.CharField(max_length=3, default="EGP")
