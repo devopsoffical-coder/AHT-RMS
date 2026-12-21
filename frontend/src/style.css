@@ -24,3 +24,6 @@ td select{width:100%;min-width:120px;background:#0a1424;border:1px solid #34455e
 
 
 .muted,.field-hint{color:#91a5bb;font-size:12px;line-height:1.8;padding:8px 0}
+
+.invoice-line{align-items:end;margin:10px 0;padding:12px;border:1px solid #263d55;border-radius:10px}
+.invoice-line .secondary{align-self:end}
