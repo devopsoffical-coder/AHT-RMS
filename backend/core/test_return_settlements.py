@@ -12,6 +12,7 @@ from .models import (
     ReturnHeader, ReturnLine, StockMovement, Unit, Warehouse,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
+from .services.returns import approve_return, calculate_return, inspect_return_line, post_return
 
 
 class ReturnSettlementServiceTests(TransactionTestCase):
@@ -29,26 +30,19 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.header = ReturnHeader.objects.create(
             return_no=f"RSR-{self.token}", return_type="sales", customer=self.customer,
             branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 12, 1),
-            original_invoice_date=date(2026, 1, 1), no_invoice_reason="اختبار تسوية مرتجع يدوي",
-            status="posted", posted_at=timezone.now(), idempotency_key=f"posted-{self.token}",
+            original_invoice_date=date(2026, 12, 1), no_invoice_reason="اختبار تسوية مرتجع يدوي",
         )
         self.line = ReturnLine.objects.create(
             return_header=self.header, item=self.item, requested_quantity="3.000",
-            accepted_quantity="3.000", rejected_quantity="0.000",
             original_unit_price="20.00", original_unit_cost="8.0000",
         )
-        ReturnCalculation.objects.create(
-            return_line=self.line, invoice_date_snapshot=date(2026, 1, 1),
-            calculation_date=date(2026, 12, 1), elapsed_months=11, applied_tier=11,
-            consumption_type="percent", consumption_rate_or_unit="0",
-            accepted_gross="60.00", consumption_amount="0.00", customer_due="60.00",
+        inspect_return_line(
+            return_id=self.header.pk, line_id=self.line.pk,
+            accepted_quantity=Decimal("3.000"), rejected_quantity=Decimal("0.000"),
         )
-        CustomerBalanceTransaction.objects.create(
-            customer=self.customer, return_header=self.header,
-            transaction_type="return_credit", amount="60.00", direction=1,
-            reference_no=self.header.return_no,
-            idempotency_key=f"return:{self.header.pk}:credit",
-        )
+        calculate_return(return_id=self.header.pk, calculation_date=date(2026, 12, 1))
+        approve_return(return_id=self.header.pk)
+        post_return(return_id=self.header.pk, idempotency_key=f"posted-{self.token}")
         StockMovement.objects.create(
             warehouse=self.warehouse, item=self.item, movement_type="purchase_receipt",
             quantity="10.000", direction=1, unit_cost="5.0000",
