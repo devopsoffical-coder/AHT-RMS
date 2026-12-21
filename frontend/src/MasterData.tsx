@@ -105,7 +105,8 @@ export default function MasterData() {
     <div className="quick-actions">{sections.map(section => <button key={section.id} className={kind === section.id ? "chosen" : ""} onClick={() => setKind(section.id)}>{section.label}</button>)}</div>
     {error && <div className="alert">{error}<button onClick={() => setError("")}>إغلاق</button></div>}
     {notice && <div className="notice">{notice}</div>}
-    <h3>{editing === null ? "إضافة سجل جديد" : `تعديل السجل رقم ${editing}`}</h3>\n    {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
+    <h3>{editing === null ? "إضافة سجل جديد" : `تعديل السجل رقم ${editing}`}</h3>
+    {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
       {fields[kind].map(field => <label key={field.key}>{field.label}
         {field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
