@@ -15,13 +15,13 @@ const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", n
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"code",label:"كود الصنف",required:true},{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
-  customers: [{key:"code",label:"كود العميل",required:true},{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"الرصيد الافتتاحي",type:"number"}],
-  suppliers: [{key:"code",label:"كود المورد",required:true},{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
-  branches: [{key:"code",label:"كود الفرع",required:true},{key:"name",label:"اسم الفرع",required:true}],
-  warehouses: [{key:"branch_id",label:"الفرع",type:"branch",required:true},{key:"code",label:"كود المخزن",required:true},{key:"name",label:"اسم المخزن",required:true}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"الرصيد الافتتاحي",type:"number"}],
+  suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
+  branches: [{key:"name",label:"اسم الفرع",required:true}],
+  warehouses: [{key:"branch_id",label:"الفرع",type:"branch",required:true},{key:"name",label:"اسم المخزن",required:true}],
   categories: [{key:"name",label:"اسم التصنيف",required:true}],
-  units: [{key:"code",label:"كود الوحدة",required:true},{key:"name",label:"اسم الوحدة",required:true}],
+  units: [{key:"name",label:"اسم الوحدة",required:true}],
 };
 function token() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -105,7 +105,7 @@ export default function MasterData() {
     <div className="quick-actions">{sections.map(section => <button key={section.id} className={kind === section.id ? "chosen" : ""} onClick={() => setKind(section.id)}>{section.label}</button>)}</div>
     {error && <div className="alert">{error}<button onClick={() => setError("")}>إغلاق</button></div>}
     {notice && <div className="notice">{notice}</div>}
-    <h3>{editing === null ? "إضافة سجل جديد" : `تعديل السجل رقم ${editing}`}</h3>
+    <h3>{editing === null ? "إضافة سجل جديد" : `تعديل السجل رقم ${editing}`}</h3>\n    {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
       {fields[kind].map(field => <label key={field.key}>{field.label}
         {field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
@@ -119,7 +119,7 @@ export default function MasterData() {
     <div className="quick-actions"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? "جارٍ الحفظ..." : editing === null ? "حفظ وإضافة" : "حفظ التعديلات"}</button>
       {editing !== null && <button className="secondary" onClick={() => {setEditing(null);setForm(empty(kind));}}>إلغاء التعديل</button>}</div>
     <div className="panel-head"><div><h3>السجلات المسجلة</h3><p>{visible.length} سجل</p></div><label className="inline-check"><input type="checkbox" checked={includeInactive} onChange={e => setIncludeInactive(e.target.checked)}/> إظهار السجلات المتوقفة</label></div>
-    <div className="form-grid"><label>بحث<input value={search} onChange={e => setSearch(e.target.value)} placeholder="ابحث بالكود أو الاسم أو الهاتف"/></label></div>
+    <div className="form-grid"><label>بحث<input value={search} onChange={e => setSearch(e.target.value)} placeholder="ابحث بالكود التلقائي أو الاسم أو الهاتف"/></label></div>
     <div className="table-wrap"><table><thead><tr>{fields[kind].filter(x=>x.type!=="checkbox").map(field=><th key={field.key}>{field.label}</th>)}<th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>
       {visible.map(row=><tr key={String(row.id)}>{fields[kind].filter(x=>x.type!=="checkbox").map(field=><td key={field.key}>{valueLabel(row,field.key)}</td>)}<td>{row.is_active === false ? "متوقف" : "نشط"}{kind === "categories" || kind === "units" ? "" : ""}</td><td><button className="small-primary" onClick={()=>edit(row)}>تعديل</button>{row.is_active !== false && ["branches","warehouses","customers","suppliers","items"].includes(kind) && <button className="secondary" disabled={busy} onClick={()=>void deactivate(Number(row.id))}>إيقاف</button>}{row.is_active === false && <button className="secondary" disabled={busy} onClick={()=>void reactivate(Number(row.id))}>إعادة تنشيط</button>}</td></tr>)}
       {!visible.length && <tr><td colSpan={fields[kind].length+2} className="empty">لا توجد سجلات مطابقة.</td></tr>}
