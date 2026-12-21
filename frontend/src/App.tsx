@@ -5,6 +5,7 @@ import PartyBalances from "./PartyBalances";
 import PartySettlements from "./PartySettlements";
 import FinancialAccounts from "./FinancialAccounts";
 import Maintenance from "./Maintenance";
+import AIAssistant from "./AIAssistant";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -750,6 +751,7 @@ export default function App() {
         }} style={{ padding: "7px 14px", border: "1px solid #ffffff66", borderRadius: 8, color: "#fff", background: "transparent", cursor: "pointer" }}>تسجيل الخروج</button>
       </div>
       <DashboardApp />
+      <AIAssistant />
     </>
   );
 }
