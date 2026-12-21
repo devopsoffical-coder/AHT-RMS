@@ -1018,6 +1018,43 @@ class PartySettlementsAPIView(APIView):
     permission_classes = [IsAuthenticated]
     PAYMENT_METHODS = {"cash", "bank_transfer", "cheque", "other"}
 
+    def get(self, request):
+        party_type = request.query_params.get("type", "customers")
+        if party_type not in ("customers", "suppliers"):
+            return _error("نوع الطرف غير صحيح.")
+        party_column = "customer_id" if party_type == "customers" else "supplier_id"
+        party_table = "customers" if party_type == "customers" else "suppliers"
+        db_party_type = "customer" if party_type == "customers" else "supplier"
+        party_id = request.query_params.get("party_id")
+        sql = f"""
+            SELECT s.id, s.voucher_no, s.settlement_date, s.amount,
+                   s.payment_method, s.reference_no, s.notes,
+                   COALESCE(SUM(a.amount), 0) AS allocated_amount,
+                   p.code, p.name
+            FROM party_settlements s
+            JOIN {party_table} p ON p.id = s.{party_column}
+            LEFT JOIN party_settlement_allocations a ON a.settlement_id = s.id
+            WHERE s.party_type = %s
+        """
+        params = [db_party_type]
+        if party_id:
+            try:
+                params.append(int(party_id))
+            except (TypeError, ValueError):
+                return _error("معرف العميل أو المورد غير صحيح.")
+            sql += f" AND s.{party_column} = %s"
+        sql += " GROUP BY s.id, p.id ORDER BY s.settlement_date DESC, s.id DESC LIMIT 200"
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            rows = cursor.fetchall()
+        return Response([{
+            "id": row[0], "voucher_no": row[1], "settlement_date": row[2].isoformat(),
+            "amount": str(row[3]), "payment_method": row[4], "reference_no": row[5],
+            "notes": row[6], "allocated_amount": str(row[7]),
+            "unallocated_amount": str(Decimal(row[3]) - Decimal(row[7])),
+            "party_code": row[8], "party_name": row[9],
+        } for row in rows])
+
     def post(self, request):
         try:
             data = request.data
