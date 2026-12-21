@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import health
-from .auth_views import csrf_cookie, current_user, login_view, logout_view
+from .auth_views import csrf_cookie, current_user, login_view, logout_view, setup_status, initial_setup
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
@@ -10,6 +10,8 @@ from .api import (
 urlpatterns = [
     path("health/", health, name="health"),
     path("auth/csrf/", csrf_cookie, name="auth-csrf"),
+    path("auth/setup-status/", setup_status, name="auth-setup-status"),
+    path("auth/initial-setup/", initial_setup, name="auth-initial-setup"),
     path("auth/me/", current_user, name="auth-me"),
     path("auth/login/", login_view, name="auth-login"),
     path("auth/logout/", logout_view, name="auth-logout"),
