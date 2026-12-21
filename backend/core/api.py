@@ -26,6 +26,7 @@ from .services.returns import (
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
 )
+from .services.return_settlements import create_return_settlement, get_return_settlement
 
 
 def _error(message, status=400):
@@ -721,6 +722,80 @@ class ReturnActionAPIView(APIView):
                 result = post_return(return_id=header.pk, idempotency_key=str(request.data.get("idempotency_key", "")))
                 return Response({"status": result.status, "posted_at": result.posted_at.isoformat() if result.posted_at else None})
             return _error("الإجراء المطلوب غير معروف.", 404)
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+
+class ReturnSettlementAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return_id = request.query_params.get("return_id")
+        if return_id:
+            try:
+                return_id = int(return_id)
+                if return_id <= 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return _error("معرف المرتجع غير صحيح.")
+            header = get_object_or_404(ReturnHeader.objects.select_related("customer"), pk=return_id)
+            if header.return_type != "sales":
+                return _error("تسوية النقد والبضاعة البديلة متاحة لمرتجعات المبيعات فقط.")
+            due = ReturnCalculation.objects.filter(
+                return_line__return_header=header
+            ).aggregate(total=Sum("customer_due"))["total"] or Decimal("0")
+            return Response({
+                "return_id": header.pk, "return_no": header.return_no,
+                "customer_id": header.customer_id,
+                "customer_name": header.customer.name if header.customer_id else "",
+                "status": header.status, "entitlement_amount": str(due),
+                "available_credit": str(customer_available_credit(customer_id=header.customer_id)),
+                "settlement": get_return_settlement(return_id=header.pk),
+            })
+
+        rows = ReturnHeader.objects.filter(
+            return_type="sales", status="posted"
+        ).select_related("customer").order_by("-posted_at", "-id")[:300]
+        result = []
+        for header in rows:
+            due = ReturnCalculation.objects.filter(
+                return_line__return_header=header
+            ).aggregate(total=Sum("customer_due"))["total"] or Decimal("0")
+            settlement = get_return_settlement(return_id=header.pk)
+            result.append({
+                "return_id": header.pk, "return_no": header.return_no,
+                "customer_id": header.customer_id,
+                "customer_name": header.customer.name if header.customer_id else "",
+                "posted_at": header.posted_at.isoformat() if header.posted_at else None,
+                "entitlement_amount": str(due),
+                "settled": settlement is not None,
+                "settlement_no": settlement["voucher_no"] if settlement else None,
+                "cash_amount": settlement["cash_amount"] if settlement else "0.00",
+                "goods_amount": settlement["goods_amount"] if settlement else "0.00",
+                "remaining_credit": settlement["remaining_credit"] if settlement else str(due),
+            })
+        return Response(result)
+
+    def post(self, request):
+        try:
+            return_id = int(request.data.get("return_id") or 0)
+            if return_id <= 0:
+                return _error("حدد المرتجع المطلوب تسويته.")
+            goods_lines = request.data.get("goods_lines") or []
+            if not isinstance(goods_lines, list):
+                return _error("بنود البضاعة البديلة غير صحيحة.")
+            result = create_return_settlement(
+                return_id=return_id,
+                cash_amount=_decimal(request.data.get("cash_amount", "0"), "المبلغ النقدي"),
+                financial_account_id=(
+                    int(request.data["financial_account_id"])
+                    if request.data.get("financial_account_id") not in (None, "") else None
+                ),
+                goods_lines=goods_lines,
+                idempotency_key=str(request.data.get("idempotency_key", "")),
+            )
+            return Response(result, status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
