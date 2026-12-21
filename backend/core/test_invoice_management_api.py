@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice
 
 
 class InvoiceManagementApiTests(APITestCase):
@@ -232,6 +232,84 @@ class InvoiceManagementApiTests(APITestCase):
                     """,
                     [self.customer.pk, f"invalid-invoice:{uuid4().hex}"],
                 )
+
+    def test_customer_receipt_allocates_partially_and_is_idempotent(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted_purchase = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "receipt-stock-purchase"}, format="json",
+        )
+        self.assertEqual(posted_purchase.status_code, 200, posted_purchase.data)
+
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        posted_sales = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "receipt-customer-sale"}, format="json",
+        )
+        self.assertEqual(posted_sales.status_code, 200, posted_sales.data)
+
+        payload = {
+            "party_type": "customers", "party_id": self.customer.pk,
+            "amount": "25.00", "settlement_date": "2026-12-21",
+            "payment_method": "cash", "idempotency_key": "customer-receipt-test-001",
+            "allocations": [{"invoice_id": sales.data["id"], "amount": "15.00"}],
+        }
+        receipt = self.client.post("/api/party-settlements/", payload, format="json")
+        self.assertEqual(receipt.status_code, 201, receipt.data)
+        self.assertEqual(receipt.data["allocated_amount"], "15.00")
+        self.assertEqual(receipt.data["unallocated_amount"], "10.00")
+
+        repeated = self.client.post("/api/party-settlements/", payload, format="json")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(repeated.data["voucher_no"], receipt.data["voucher_no"])
+
+        open_items = self.client.get(
+            f"/api/party-open-invoices/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(open_items.status_code, 200, open_items.data)
+        invoice = next(row for row in open_items.data if row["invoice_id"] == sales.data["id"])
+        self.assertEqual(invoice["outstanding"], "5.00")
+
+        overpay = dict(payload)
+        overpay["idempotency_key"] = "customer-receipt-over-allocation"
+        overpay["amount"] = "30.00"
+        overpay["allocations"] = [{"invoice_id": sales.data["id"], "amount": "6.00"}]
+        rejected = self.client.post("/api/party-settlements/", overpay, format="json")
+        self.assertEqual(rejected.status_code, 400)
+
+    def test_supplier_payment_reduces_payable_and_allocates_purchase_invoice(self):
+        purchase = self._create_purchase_invoice(quantity="4", unit_cost="12.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "supplier-payment-purchase"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+
+        supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
+        supplier = Supplier.objects.get(pk=supplier_id)
+        payment = self.client.post("/api/party-settlements/", {
+            "party_type": "suppliers", "party_id": supplier.pk,
+            "amount": "20.00", "settlement_date": "2026-12-21",
+            "payment_method": "bank_transfer", "idempotency_key": "supplier-payment-test-001",
+            "allocations": [{"invoice_id": purchase.data["id"], "amount": "10.00"}],
+        }, format="json")
+        self.assertEqual(payment.status_code, 201, payment.data)
+        self.assertEqual(payment.data["unallocated_amount"], "10.00")
+
+        open_items = self.client.get(
+            f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
+        )
+        self.assertEqual(open_items.status_code, 200, open_items.data)
+        invoice = next(row for row in open_items.data if row["invoice_id"] == purchase.data["id"])
+        self.assertEqual(invoice["outstanding"], "40.00")
 
     def test_sales_invoice_rejects_empty_lines(self):
         response = self.client.post("/api/invoice-management/", {
