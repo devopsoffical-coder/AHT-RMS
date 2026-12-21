@@ -80,7 +80,6 @@ function DashboardApp() {
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [returnType, setReturnType] = useState<"sales" | "purchase">("sales");
-  const [invoiceSearch, setInvoiceSearch] = useState("");
   const [sourceMode, setSourceMode] = useState<"invoice" | "external" | "none">("invoice");
   const [manualPartyId, setManualPartyId] = useState("");
   const [manualBranchId, setManualBranchId] = useState("");
@@ -162,16 +161,23 @@ function DashboardApp() {
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
   };
 
-  const searchInvoices = async () => {
-    setBusy(true); setError("");
+  const loadInvoices = useCallback(async () => {
+    setBusy(true);
     try {
-      const data = await api<Invoice[]>(`/api/invoices/?type=${returnType}&number=${encodeURIComponent(invoiceSearch)}`);
+      const data = await api<Invoice[]>(`/api/invoices/?type=${returnType}`);
       setInvoices(data);
-      setInvoice(null); setQuantities({});
-      if (!data.length) setError("لم يتم العثور على فواتير مرحلة مطابقة.");
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر البحث عن الفواتير."); }
-    finally { setBusy(false); }
-  };
+      setInvoice(null);
+      setQuantities({});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر تحميل الفواتير السابقة.");
+    } finally {
+      setBusy(false);
+    }
+  }, [returnType]);
+
+  useEffect(() => {
+    if (newOpen && sourceMode === "invoice") void loadInvoices();
+  }, [newOpen, sourceMode, loadInvoices]);
 
   const createReturn = async () => {
     if (!warehouseId) { setError("اختر المخزن قبل استلام طلب المرتجع."); return; }
@@ -392,11 +398,21 @@ function DashboardApp() {
                 <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => sourceMode !== "invoice" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
               </div>
               {sourceMode === "invoice" ? <>
-                <div className="form-grid">
-                  <label>بحث برقم الفاتورة<input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} placeholder="رقم الفاتورة الأصلية"/></label>
-                </div>
-                <button className="secondary" disabled={busy} onClick={() => void searchInvoices()}>بحث عن الفاتورة</button>
-                {invoices.length > 0 && <div className="invoice-results">{invoices.map(inv => <button key={inv.id} className={invoice?.id === inv.id ? "chosen" : ""} onClick={() => { setInvoice(inv); setQuantities({}); }}> {inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</button>)}</div>}
+                <label>اختيار فاتورة سابقة من النظام
+                  <select value={invoice?.id ?? ""} disabled={busy} onChange={e => {
+                    const selectedInvoice = invoices.find(inv => inv.id === Number(e.target.value)) || null;
+                    setInvoice(selectedInvoice);
+                    setQuantities({});
+                    if (selectedInvoice) {
+                      const matchingWarehouse = warehouses.find(w => w.branch_id === selectedInvoice.branch_id);
+                      setWarehouseId(matchingWarehouse ? String(matchingWarehouse.id) : "");
+                    }
+                  }}>
+                    <option value="">اختر فاتورة مبيعات/مشتريات مرحلة</option>
+                    {invoices.map(inv => <option key={inv.id} value={inv.id}>{inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</option>)}
+                  </select>
+                </label>
+                <div className="field-hint">{busy ? "جارٍ تحميل الفواتير السابقة..." : invoices.length ? `تم تحميل ${invoices.length} فاتورة مرحلة. اختر الفاتورة لعرض أصنافها.` : "لا توجد فواتير مرحلة من هذا النوع حتى الآن."}</div>
                 {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
               </> : <>
                 <div className="form-grid">
