@@ -65,7 +65,7 @@ function DashboardApp() {
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditReference, setCreditReference] = useState("");
-  const [refundNo, setRefundNo] = useState("");
+
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [notice, setNotice] = useState("");
   const [manualInputs, setManualInputs] = useState<Record<number, { amount: string; reason: string }>>({});
@@ -236,7 +236,7 @@ function DashboardApp() {
     setCustomerActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
-      : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
+      : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
       await api(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/customers/${creditCustomerId}/credit/`);
@@ -260,14 +260,14 @@ function DashboardApp() {
   const submitSupplierCredit = async (operation: "use" | "refund") => {
     if (!creditSupplierId || !creditAmount.trim()) { setError("اختر المورد وأدخل المبلغ."); return; }
     if (operation === "use" && !creditReference.trim()) { setError("أدخل مرجع تسوية المورد."); return; }
-    if (operation === "refund" && !refundNo.trim()) { setError("أدخل رقم إيصال الاسترداد."); return; }
+
     setBusy(true); setError(""); setNotice("");
     const keyScope = `supplier:${operation}:${creditSupplierId}`;
     const key = supplierActionKey?.startsWith(`${keyScope}:`) ? supplierActionKey : `${keyScope}:${newIdempotencyToken()}`;
     setSupplierActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
-      : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
+      : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
       await api(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/suppliers/${creditSupplierId}/credit/`);
@@ -437,7 +437,6 @@ function DashboardApp() {
               <label>العميل<select value={creditCustomerId} onChange={e => void loadCustomerCredit(e.target.value)}><option value="">اختر العميل</option>{customers.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الفاتورة أو المستند"/></label>
-              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الإيصال"/></label>
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
@@ -452,7 +451,6 @@ function DashboardApp() {
               <label>المورد<select value={creditSupplierId} onChange={e => void loadSupplierCredit(e.target.value)}><option value="">اختر المورد</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}</select></label>
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع التسوية<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم فاتورة أو مستند المورد"/></label>
-              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم الإيصال"/></label>
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
