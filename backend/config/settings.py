@@ -8,11 +8,10 @@ if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("CHANGE_ME"):
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [h.strip() for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
-CSRF_TRUSTED_ORIGINS = [
-    "http://localhost:8081",
-    "http://127.0.0.1:8081",
-    "http://192.168.1.100:8081",
-]
+CSRF_TRUSTED_ORIGINS = [origin.strip().rstrip("/") for origin in os.getenv(
+    "DJANGO_CSRF_TRUSTED_ORIGINS",
+    "http://localhost:8081,http://127.0.0.1:8081",
+).split(",") if origin.strip()]
 
 if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
     raise RuntimeError("DJANGO_ALLOWED_HOSTS must list explicit hostnames/IP addresses; wildcard hosts are not allowed.")
