@@ -52,7 +52,7 @@ DECLARE
   invoice_party BIGINT;
   invoice_status VARCHAR(12);
 BEGIN
-  SELECT * INTO settlement FROM party_settlements WHERE id = NEW.settlement_id;
+  SELECT * INTO settlement FROM party_settlements WHERE id = NEW.settlement_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Settlement voucher not found.'; END IF;
 
   IF settlement.party_type = 'customer' THEN
