@@ -83,14 +83,17 @@ if ($LASTEXITCODE -ne 0) { throw "Could not recreate the application database. A
 docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db /tmp/aht-rms-restore.dump
 if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services remain stopped; restore from the automatic safety backup if needed." }
 
-# Use a one-off container on the same named volume to clear stale media files.
-docker compose run --rm --no-deps --entrypoint sh backend -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
-if ($LASTEXITCODE -ne 0) { throw "Could not clear the media volume safely. Application services remain stopped." }
-docker compose cp "$mediaPath/." "backend:/app/media/"
-if ($LASTEXITCODE -ne 0) { throw "Database restored, but media restore failed. Application services remain stopped; keep the backup and resolve the media copy before use." }
-
+# Start the backend container before touching its named media volume. docker compose cp
+# requires a running service container; the previous stopped-container sequence could fail.
 docker compose start backend
-if ($LASTEXITCODE -ne 0) { throw "Database and media restored, but backend did not start. Review logs before restarting frontend." }
+if ($LASTEXITCODE -ne 0) { throw "Database restored, but backend did not start. Review logs before restoring media." }
+
+# Clear stale media files in the mounted named volume, then copy the selected backup.
+docker compose exec -T backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
+if ($LASTEXITCODE -ne 0) { throw "Could not clear the media volume safely. Backend is running; keep the safety backup and inspect the media volume." }
+docker compose cp "$mediaPath/." "backend:/app/media/"
+if ($LASTEXITCODE -ne 0) { throw "Database restored, but media restore failed. Backend is running; keep the safety backup and resolve the media copy before use." }
+
 docker compose start frontend
 if ($LASTEXITCODE -ne 0) { throw "Database and media restored, but frontend did not start. Review Docker Compose status." }
 
