@@ -1,0 +1,457 @@
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, connection, transaction
+from rest_framework.test import APITestCase
+
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice
+
+
+class InvoiceManagementApiTests(APITestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username=f"invoice-api-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        self.client.force_authenticate(user=user)
+        cash_account = self.client.post("/api/financial-accounts/", {
+            "name": "خزينة اختبار", "account_type": "cash",
+            "currency_code": "EGP", "opening_balance": "0.00",
+        }, format="json")
+        self.assertEqual(cash_account.status_code, 201, cash_account.data)
+        self.cash_account_id = cash_account.data["id"]
+        bank_account = self.client.post("/api/financial-accounts/", {
+            "name": "بنك اختبار", "account_type": "bank",
+            "currency_code": "EGP", "opening_balance": "0.00",
+        }, format="json")
+        self.assertEqual(bank_account.status_code, 201, bank_account.data)
+        self.bank_account_id = bank_account.data["id"]
+        suffix = uuid4().hex[:8]
+        self.branch = Branch.objects.create(code=f"B-{suffix}", name="فرع اختبار الفواتير")
+        self.warehouse = Warehouse.objects.create(branch=self.branch, code=f"W-{suffix}", name="مخزن اختبار الفواتير")
+        self.customer = Customer.objects.create(
+            code=f"C-{suffix}", name="عميل اختبار الفواتير",
+            phone="", address="", opening_balance=0,
+        )
+        self.unit = Unit.objects.create(code=f"U-{suffix}", name="قطعة")
+        self.item = Item.objects.create(
+            code=f"I-{suffix}", name="صنف اختبار الفاتورة",
+            unit=self.unit, is_active=True, track_lot=False,
+        )
+
+    def test_sales_invoice_draft_gets_automatic_number_and_calculated_total(self):
+        response = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "2.500",
+                "unit_price": "12.40",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertRegex(response.data["invoice_no"], r"^SI-\d{6}$")
+        self.assertEqual(response.data["status"], "draft")
+        self.assertEqual(response.data["total_amount"], "31.00000")
+        self.assertEqual(response.data["line_count"], 1)
+
+    def test_draft_invoice_can_be_cancelled_without_posting(self):
+        created = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "1",
+                "unit_price": "10.00",
+            }],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        cancelled = self.client.post(
+            f"/api/invoice-management/sales/{created.data['id']}/cancel/",
+            {}, format="json",
+        )
+        self.assertEqual(cancelled.status_code, 200, cancelled.data)
+        self.assertEqual(cancelled.data["status"], "cancelled")
+
+    def _create_purchase_invoice(self, quantity="10", unit_cost="4.50"):
+        supplier = Supplier.objects.create(
+            code=f"S-{uuid4().hex[:8]}", name="مورد اختبار",
+            phone="", address="", is_active=True,
+        )
+        return self.client.post("/api/invoice-management/", {
+            "invoice_type": "purchase",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "supplier_id": supplier.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": quantity,
+                "unit_cost": unit_cost,
+            }],
+        }, format="json")
+
+    def test_purchase_posting_receives_stock_and_is_idempotent(self):
+        created = self._create_purchase_invoice()
+        self.assertEqual(created.status_code, 201, created.data)
+        url = f"/api/invoice-management/purchase/{created.data['id']}/post/"
+        payload = {"idempotency_key": "purchase-test-post-001"}
+        posted = self.client.post(url, payload, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+        self.assertEqual(posted.data["status"], "posted")
+        movements = StockMovement.objects.filter(reference_no=created.data["invoice_no"])
+        self.assertEqual(movements.count(), 1)
+        self.assertEqual(movements.first().direction, 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT party_type, credit, reference_no FROM invoice_party_ledger WHERE purchase_invoice_id = %s",
+                [created.data["id"]],
+            )
+            ledger_row = cursor.fetchone()
+        self.assertEqual(ledger_row[0], "supplier")
+        self.assertEqual(str(ledger_row[1]), str(created.data["total_amount"]))
+        self.assertEqual(ledger_row[2], created.data["invoice_no"])
+        balances = self.client.get("/api/party-balances/?type=suppliers")
+        self.assertEqual(balances.status_code, 200, balances.data)
+        self.assertTrue(any(row["supplier_name"] == "مورد اختبار" and row["balance_due"] == str(ledger_row[1]) for row in balances.data))
+        repeated = self.client.post(url, payload, format="json")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(movements.count(), 1)
+
+    def test_sales_posting_uses_average_cost_and_rejects_negative_stock(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        purchase_post = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "purchase-for-sale-001"}, format="json",
+        )
+        self.assertEqual(purchase_post.status_code, 200, purchase_post.data)
+
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "2",
+                "unit_price": "10.00",
+            }],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        posted = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "sales-post-test-001"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        line = SalesInvoiceLine.objects.get(invoice_id=sales.data["id"])
+        self.assertEqual(str(line.original_unit_cost), "4.5000")
+        movement = StockMovement.objects.get(reference_no=sales.data["invoice_no"])
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(str(movement.unit_cost), "4.5000")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT party_type, debit, reference_no FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [sales.data["id"]],
+            )
+            ledger_row = cursor.fetchone()
+        self.assertEqual(ledger_row[0], "customer")
+        self.assertEqual(str(ledger_row[1]), str(sales.data["total_amount"]))
+        self.assertEqual(ledger_row[2], sales.data["invoice_no"])
+        balances = self.client.get("/api/party-balances/?type=customers&party_id=" + str(self.customer.pk))
+        self.assertEqual(balances.status_code, 200, balances.data)
+        self.assertEqual(len(balances.data), 1)
+        self.assertEqual(balances.data[0]["balance_due"], str(ledger_row[1]))
+        statement = self.client.get(
+            "/api/party-ledger/?type=customers&party_id=" + str(self.customer.pk)
+        )
+        self.assertEqual(statement.status_code, 200, statement.data)
+        self.assertTrue(any(row["invoice_no"] == sales.data["invoice_no"] for row in statement.data))
+
+        shortage = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "99",
+                "unit_price": "10.00",
+            }],
+        }, format="json")
+        self.assertEqual(shortage.status_code, 201, shortage.data)
+        failed = self.client.post(
+            f"/api/invoice-management/sales/{shortage.data['id']}/post/",
+            {"idempotency_key": "sales-shortage-test-001"}, format="json",
+        )
+        self.assertEqual(failed.status_code, 400, failed.data)
+        self.assertEqual(failed.data["error"].find("الرصيد غير كافٍ") >= 0, True)
+
+    def test_party_ledger_accepts_standalone_receipt_and_supplier_payment(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO invoice_party_ledger
+                  (party_type, customer_id, transaction_type, debit, credit,
+                   reference_no, idempotency_key)
+                VALUES ('customer', %s, 'receipt', 0, 25.00, 'RCPT-TEST-1',
+                        %s)
+                RETURNING id
+                """,
+                [self.customer.pk, f"test-receipt:{uuid4().hex}"],
+            )
+            receipt_id = cursor.fetchone()[0]
+
+            supplier = Supplier.objects.create(
+                code=f"SP-{uuid4().hex[:8]}", name="مورد تسوية اختبار",
+                phone="", address="", is_active=True,
+            )
+            cursor.execute(
+                """
+                INSERT INTO invoice_party_ledger
+                  (party_type, supplier_id, transaction_type, debit, credit,
+                   reference_no, idempotency_key)
+                VALUES ('supplier', %s, 'payment', 30.00, 0, 'PAY-TEST-1',
+                        %s)
+                RETURNING id
+                """,
+                [supplier.pk, f"test-payment:{uuid4().hex}"],
+            )
+            payment_id = cursor.fetchone()[0]
+
+        self.assertIsNotNone(receipt_id)
+        self.assertIsNotNone(payment_id)
+
+    def test_party_ledger_rejects_invoice_transaction_without_invoice_link(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                    """
+                    INSERT INTO invoice_party_ledger
+                      (party_type, customer_id, transaction_type, debit, credit,
+                       reference_no, idempotency_key)
+                    VALUES ('customer', %s, 'sales_invoice', 10.00, 0,
+                            'INVALID-TEST', %s)
+                    """,
+                    [self.customer.pk, f"invalid-invoice:{uuid4().hex}"],
+                )
+
+    def test_customer_receipt_allocates_partially_and_is_idempotent(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted_purchase = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "receipt-stock-purchase"}, format="json",
+        )
+        self.assertEqual(posted_purchase.status_code, 200, posted_purchase.data)
+
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        posted_sales = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "receipt-customer-sale"}, format="json",
+        )
+        self.assertEqual(posted_sales.status_code, 200, posted_sales.data)
+
+        second_sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "1", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(second_sales.status_code, 201, second_sales.data)
+        second_posted = self.client.post(
+            f"/api/invoice-management/sales/{second_sales.data['id']}/post/",
+            {"idempotency_key": "receipt-customer-sale-2"}, format="json",
+        )
+        self.assertEqual(second_posted.status_code, 200, second_posted.data)
+
+        payload = {
+            "party_type": "customers", "party_id": self.customer.pk,
+            "financial_account_id": self.cash_account_id, "amount": "25.00", "settlement_date": "2026-12-21",
+            "payment_method": "cash", "idempotency_key": "customer-receipt-test-001",
+            "allocations": [
+                {"invoice_id": sales.data["id"], "amount": "10.00"},
+                {"invoice_id": second_sales.data["id"], "amount": "5.00"},
+            ],
+        }
+        receipt = self.client.post("/api/party-settlements/", payload, format="json")
+        self.assertEqual(receipt.status_code, 201, receipt.data)
+        self.assertEqual(receipt.data["allocated_amount"], "15.00")
+        self.assertEqual(receipt.data["unallocated_amount"], "10.00")
+        account_rows_before_reverse = self.client.get("/api/financial-accounts/")
+        cash_before_reverse = next(row for row in account_rows_before_reverse.data if row["id"] == self.cash_account_id)
+        self.assertEqual(cash_before_reverse["balance"], "25.00")
+
+        repeated = self.client.post("/api/party-settlements/", payload, format="json")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(repeated.data["voucher_no"], receipt.data["voucher_no"])
+
+        open_items = self.client.get(
+            f"/api/party-open-invoices/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(open_items.status_code, 200, open_items.data)
+        invoice = next(row for row in open_items.data if row["invoice_id"] == sales.data["id"])
+        self.assertEqual(invoice["outstanding"], "10.00")
+        second_open = next(row for row in open_items.data if row["invoice_id"] == second_sales.data["id"])
+        self.assertEqual(second_open["outstanding"], "15.00")
+
+        overpay = dict(payload)
+        overpay["idempotency_key"] = "customer-receipt-over-allocation"
+        overpay["amount"] = "30.00"
+        overpay["allocations"] = [{"invoice_id": sales.data["id"], "amount": "11.00"}]
+        rejected = self.client.post("/api/party-settlements/", overpay, format="json")
+        self.assertEqual(rejected.status_code, 400)
+
+        reversed_receipt = self.client.post(
+            f"/api/party-settlements/{receipt.data['id']}/reverse/", {}, format="json"
+        )
+        self.assertEqual(reversed_receipt.status_code, 200, reversed_receipt.data)
+        self.assertEqual(reversed_receipt.data["status"], "reversed")
+        repeated_reverse = self.client.post(
+            f"/api/party-settlements/{receipt.data['id']}/reverse/", {}, format="json"
+        )
+        self.assertEqual(repeated_reverse.status_code, 200, repeated_reverse.data)
+        reopened = self.client.get(
+            f"/api/party-open-invoices/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertTrue(all(row["outstanding"] == "20.00" for row in reopened.data))
+        customer_balance = self.client.get(
+            f"/api/party-balances/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(customer_balance.data[0]["balance_due"], "40.00")
+        account_rows = self.client.get("/api/financial-accounts/")
+        cash_row = next(row for row in account_rows.data if row["id"] == self.cash_account_id)
+        self.assertEqual(cash_row["balance"], "0.00")
+        receipt_history = self.client.get("/api/party-settlements/?type=customers")
+        self.assertEqual(receipt_history.data[0]["status"], "reversed")
+
+    def test_supplier_payment_reduces_payable_and_allocates_purchase_invoice(self):
+        purchase = self._create_purchase_invoice(quantity="4", unit_cost="12.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "supplier-payment-purchase"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+
+        supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
+        supplier = Supplier.objects.get(pk=supplier_id)
+        payment = self.client.post("/api/party-settlements/", {
+            "party_type": "suppliers", "party_id": supplier.pk,
+            "financial_account_id": self.bank_account_id, "amount": "20.00", "settlement_date": "2026-12-21",
+            "payment_method": "bank_transfer", "idempotency_key": "supplier-payment-test-001",
+            "allocations": [{"invoice_id": purchase.data["id"], "amount": "10.00"}],
+        }, format="json")
+        self.assertEqual(payment.status_code, 201, payment.data)
+        self.assertEqual(payment.data["unallocated_amount"], "10.00")
+        account_rows_before_reverse = self.client.get("/api/financial-accounts/")
+        bank_before_reverse = next(row for row in account_rows_before_reverse.data if row["id"] == self.bank_account_id)
+        self.assertEqual(bank_before_reverse["balance"], "-20.00")
+
+        open_items = self.client.get(
+            f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
+        )
+        self.assertEqual(open_items.status_code, 200, open_items.data)
+        invoice = next(row for row in open_items.data if row["invoice_id"] == purchase.data["id"])
+        self.assertEqual(invoice["outstanding"], "40.00")
+
+        reversed_payment = self.client.post(
+            f"/api/party-settlements/{payment.data['id']}/reverse/", {}, format="json"
+        )
+        self.assertEqual(reversed_payment.status_code, 200, reversed_payment.data)
+        reopened = self.client.get(
+            f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
+        )
+        self.assertEqual(reopened.data[0]["outstanding"], "50.00")
+        supplier_balance = self.client.get(
+            f"/api/party-balances/?type=suppliers&party_id={supplier.pk}"
+        )
+        self.assertEqual(supplier_balance.data[0]["balance_due"], "50.00")
+        account_rows = self.client.get("/api/financial-accounts/")
+        bank_row = next(row for row in account_rows.data if row["id"] == self.bank_account_id)
+        self.assertEqual(bank_row["balance"], "0.00")
+
+    def test_financial_account_opening_balance_is_included_in_balance_view(self):
+        created = self.client.post("/api/financial-accounts/", {
+            "name": "حساب افتتاحي", "account_type": "bank",
+            "currency_code": "EGP", "opening_balance": "125.50",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        accounts = self.client.get("/api/financial-accounts/")
+        account = next(row for row in accounts.data if row["id"] == created.data["id"])
+        self.assertEqual(account["balance"], "125.50")
+
+    def test_sales_invoice_rejects_empty_lines(self):
+        response = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "customer_id": self.customer.pk,
+            "lines": [],
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+
+
+    def test_manual_sales_return_can_be_created_without_system_invoice(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales",
+            "request_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "original_invoice_date": "2026-06-01",
+            "external_invoice_no": "OLD-SALE-77",
+            "no_invoice_reason": "فاتورة صادرة من النظام السابق وغير مدخلة هنا",
+            "lines": [{
+                "item_id": self.item.pk,
+                "requested_quantity": "2",
+                "unit_price": "15.00",
+                "unit_cost": "6.2500",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["original_invoice_no"], "OLD-SALE-77")
+        self.assertEqual(response.data["original_invoice_date"], "2026-06-01")
+        self.assertEqual(response.data["no_invoice_reason"], "فاتورة صادرة من النظام السابق وغير مدخلة هنا")
+        self.assertEqual(response.data["lines"][0]["source_line_id"], None)
+        self.assertEqual(response.data["lines"][0]["original_unit_price"], "15.00")
+        self.assertEqual(response.data["lines"][0]["original_unit_cost"], "6.2500")
+
+    def test_manual_purchase_return_can_be_created_without_system_invoice(self):
+        supplier = Supplier.objects.create(
+            code=f"SUP-MAN-{uuid4().hex[:8]}", name="مورد مرتجع يدوي",
+            phone="", address="", is_active=True,
+        )
+        response = self.client.post("/api/returns/", {
+            "return_type": "purchase",
+            "request_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "supplier_id": supplier.pk,
+            "original_invoice_date": "2026-05-15",
+            "no_invoice_reason": "مستند المورد غير متوفر",
+            "lines": [{
+                "item_id": self.item.pk,
+                "requested_quantity": "1.5",
+                "unit_price": "8.75",
+            }],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["original_invoice_no"], "بدون فاتورة")
+        self.assertEqual(response.data["original_invoice_date"], "2026-05-15")
+        self.assertIsNone(response.data["lines"][0]["source_line_id"])

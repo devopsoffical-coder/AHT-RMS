@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useState } from "react";
+
+type Backup = { id: string; created_at: string; label: string; size_bytes: number; sha256: string; verified: boolean };
+type Job = { job_id?: string; status: "queued" | "running" | "success" | "failed"; action?: string; message?: string; backup?: Backup; restored_backup?: Backup; safety_backup?: Backup };
+
+function csrfToken() {
+  return document.cookie.split("; ").find(part => part.startsWith("csrftoken="))?.split("=")[1] || "";
+}
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (options.body) headers.set("Content-Type", "application/json");
+  if (options.method && options.method !== "GET") headers.set("X-CSRFToken", csrfToken());
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || data.detail || "تعذر تنفيذ العملية.");
+  return data as T;
+}
+
+function formatSize(bytes: number) {
+  if (!bytes) return "—";
+  const mb = bytes / 1024 / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+}
+
+export default function Maintenance() {
+  const [backups, setBackups] = useState<Backup[]>([]);
+  const [selected, setSelected] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [jobId, setJobId] = useState("");
+  const [job, setJob] = useState<Job | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const data = await request<{ backups: Backup[] }>("/api/maintenance/backups/");
+    setBackups(data.backups);
+    setSelected(current => current || data.backups[0]?.id || "");
+  }, []);
+
+  useEffect(() => { void load().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل النسخ.")); }, [load]);
+
+  useEffect(() => {
+    if (!jobId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const data = await request<Job>(`/api/maintenance/jobs/${jobId}/`);
+        if (cancelled) return;
+        setJob(data);
+        if (data.status === "success" || data.status === "failed") {
+          setBusy(false);
+          if (data.status === "success") {
+            setConfirmation("");
+            await load();
+            if (data.action === "reset" || data.action === "restore") {
+              window.setTimeout(() => window.location.reload(), 500);
+            }
+          }
+          return;
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "تعذر متابعة العملية.");
+          setBusy(false);
+          return;
+        }
+      }
+      if (!cancelled) timer = setTimeout(poll, 1500);
+    };
+    void poll();
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [jobId, load]);
+
+  const start = async (action: "backup" | "reset" | "restore") => {
+    setBusy(true); setError(""); setJob(null);
+    try {
+      const data = await request<{ job_id: string }>("/api/maintenance/start/", {
+        method: "POST",
+        body: JSON.stringify({
+          action,
+          confirmation,
+          backup_id: selected,
+        }),
+      });
+      setJobId(data.job_id);
+      setJob({ status: "queued", action, message: "تم إرسال العملية إلى الخادم." });
+    } catch (e) {
+      setBusy(false);
+      setError(e instanceof Error ? e.message : "تعذر بدء العملية.");
+    }
+  };
+
+  const startReset = () => {
+    if (confirmation !== "إعادة ضبط البرنامج") {
+      setError("اكتب عبارة «إعادة ضبط البرنامج» كما هي لتأكيد المسح الكامل.");
+      return;
+    }
+    if (!window.confirm("سيتم حفظ نسخة احتياطية والتحقق منها أولًا، ثم مسح جميع البيانات بما فيها الشركة والمستخدمون. هل تريد المتابعة؟")) return;
+    void start("reset");
+  };
+
+  const startRestore = () => {
+    if (!selected) { setError("اختر نسخة احتياطية أولًا."); return; }
+    if (!window.confirm("سيتم إنشاء نسخة أمان من قاعدة البيانات الحالية ثم استبدال بياناتها بالنسخة المختارة. هل تريد المتابعة؟")) return;
+    void start("restore");
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div><span className="eyebrow">BACKUP & RECOVERY</span><h2>النسخ الاحتياطي والاستعادة</h2>
+          <p>العمليات متاحة لمدير النظام فقط. كل نسخة تُفحص باستخدام SHA-256 ويفحص PostgreSQL إمكانية قراءتها قبل اعتمادها.</p>
+        </div>
+        <button className="secondary" disabled={busy} onClick={() => void load().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث النسخ."))}>تحديث القائمة ↻</button>
+      </div>
+
+      {error && <div className="alert" role="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
+
+      <div className="settings-grid">
+        <div className="settings-card">
+          <strong>إنشاء نسخة احتياطية</strong>
+          <span>نسخة PostgreSQL كاملة بصيغة قابلة للاستعادة، محفوظة في مساحة مستقلة عن بيانات البرنامج.</span>
+          <button className="primary" disabled={busy} onClick={() => void start("backup")}>إنشاء نسخة الآن</button>
+        </div>
+        <div className="settings-card">
+          <strong>استعادة نسخة محفوظة</strong>
+          <span>يتم التحقق من النسخة المختارة، ثم حفظ نسخة أمان من الوضع الحالي قبل الاستعادة.</span>
+          <select value={selected} onChange={e => setSelected(e.target.value)} disabled={busy}>
+            <option value="">اختر نسخة احتياطية</option>
+            {backups.map(item => <option key={item.id} value={item.id}>{new Date(item.created_at).toLocaleString("ar-EG")} · {item.label} · {formatSize(item.size_bytes)}</option>)}
+          </select>
+          <button className="secondary" disabled={busy || !selected} onClick={startRestore}>استعادة النسخة المختارة</button>
+        </div>
+        <div className="settings-card">
+          <strong>إعادة ضبط البرنامج بالكامل</strong>
+          <span>ينشئ النظام نسخة احتياطية ويتحقق منها أولًا، ثم يمسح بيانات الشركة والمستخدمين والعمليات. بعد ذلك تظهر صفحة إنشاء أول مستخدم وشركة.</span>
+          <label>اكتب عبارة التأكيد: إعادة ضبط البرنامج
+            <input value={confirmation} onChange={e => setConfirmation(e.target.value)} disabled={busy} placeholder="إعادة ضبط البرنامج" />
+          </label>
+          <button className="danger" disabled={busy || confirmation !== "إعادة ضبط البرنامج"} onClick={startReset}>حفظ نسخة ثم إعادة الضبط</button>
+        </div>
+      </div>
+
+      <h3>النسخ الاحتياطية المتاحة ({backups.length})</h3>
+      <div className="table-wrap"><table><thead><tr><th>تاريخ النسخة</th><th>الوصف</th><th>الحجم</th><th>التحقق</th><th>معرف النسخة</th><th>تنزيل</th></tr></thead><tbody>
+        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? "سليمة" : "غير معتمدة"}</td><td><code>{item.id}</code></td><td><a className="backup-download" href={`/api/maintenance/backups/${item.id}/download/`}>تنزيل النسخة</a></td></tr>)}
+        {!backups.length && <tr><td colSpan={6} className="empty">لا توجد نسخ احتياطية حتى الآن.</td></tr>}
+      </tbody></table></div>
+
+      {job && <div className="notice" aria-live="polite">
+        <strong>{job.status === "success" ? "اكتملت العملية" : job.status === "failed" ? "فشلت العملية" : "العملية قيد التنفيذ"}</strong>
+        <p>{job.message || "جارٍ تنفيذ العملية..."}</p>
+        {job.backup && <small>النسخة الناتجة: {job.backup.id} · {formatSize(job.backup.size_bytes)}</small>}
+        {job.safety_backup && <small>نسخة الأمان قبل الاستعادة: {job.safety_backup.id}</small>}
+      </div>}
+    </section>
+  );
+}

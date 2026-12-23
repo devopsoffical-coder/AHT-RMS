@@ -97,6 +97,7 @@ def calculate_return(
     if header.status != "inspecting":
         raise ValidationError("يجب أن يكون المرتجع في حالة قيد الفحص قبل الحساب.")
     invoice = header.original_sales_invoice if header.return_type == "sales" else header.original_purchase_invoice
+    invoice_date = invoice.invoice_date if invoice else (header.original_invoice_date or header.request_date)
     lines = list(
         ReturnLine.objects.select_for_update()
         .filter(return_header=header)
@@ -120,7 +121,7 @@ def calculate_return(
         rate_or_unit = ZERO
         manual_reason = None
         rule_id = None
-        elapsed = _months_elapsed(invoice.invoice_date, calculation_date)
+        elapsed = _months_elapsed(invoice_date, calculation_date)
 
         if line.accepted_quantity > 0 and header.return_type == "sales":
             # Select the policy effective on the original invoice date, including
@@ -129,9 +130,9 @@ def calculate_return(
             rule = (
                 ItemConsumptionRule.objects.filter(
                     item_id=line.item_id,
-                    effective_from__lte=invoice.invoice_date,
+                    effective_from__lte=invoice_date,
                 )
-                .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice.invoice_date))
+                .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice_date))
                 .order_by("-effective_from")
                 .first()
             )
@@ -181,7 +182,7 @@ def calculate_return(
             return_line=line,
             defaults={
                 "policy_rule_id": rule_id,
-                "invoice_date_snapshot": invoice.invoice_date,
+                "invoice_date_snapshot": invoice_date,
                 "calculation_date": calculation_date,
                 "elapsed_months": elapsed,
                 "applied_tier": applied_tier,

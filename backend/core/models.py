@@ -154,10 +154,13 @@ class SalesInvoice(TimeStampedModel):
     invoice_no = models.CharField(max_length=50, unique=True)
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, db_column="customer_id")
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, db_column="warehouse_id", blank=True, null=True)
     invoice_date = models.DateField()
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
     currency_code = models.CharField(max_length=3, default="EGP")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    posted_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         managed = False
@@ -185,6 +188,8 @@ class PurchaseInvoice(TimeStampedModel):
     invoice_date = models.DateField()
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="posted")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    idempotency_key = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    posted_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         managed = False
@@ -214,6 +219,9 @@ class ReturnHeader(TimeStampedModel):
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id", blank=True, null=True)
     original_sales_invoice = models.ForeignKey(SalesInvoice, on_delete=models.PROTECT, db_column="original_sales_invoice_id", blank=True, null=True)
     original_purchase_invoice = models.ForeignKey(PurchaseInvoice, on_delete=models.PROTECT, db_column="original_purchase_invoice_id", blank=True, null=True)
+    external_invoice_no = models.CharField(max_length=60, blank=True, null=True)
+    original_invoice_date = models.DateField(blank=True, null=True)
+    no_invoice_reason = models.TextField(blank=True, null=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, db_column="warehouse_id", blank=True, null=True)
     request_date = models.DateField()

@@ -1,0 +1,77 @@
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+
+from .models import Branch, Unit, Customer, Item
+
+
+class MasterDataApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username=f"master-api-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def test_customer_can_be_created_updated_and_deactivated_from_api(self):
+        response = self.client.post("/api/master-data/customers/", {
+            "code": f"C-{uuid4().hex[:8]}",
+            "name": "عميل اختبار",
+            "phone": "01000000000",
+            "opening_balance": "125.50",
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        customer_id = response.data["id"]
+
+        response = self.client.patch(
+            f"/api/master-data/customers/{customer_id}/",
+            {"name": "عميل بعد التعديل"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["name"], "عميل بعد التعديل")
+
+        response = self.client.delete(f"/api/master-data/customers/{customer_id}/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(Customer.objects.get(pk=customer_id).is_active)
+
+    def test_customer_code_is_generated_when_omitted(self):
+        response = self.client.post("/api/master-data/customers/", {
+            "name": "عميل بكود تلقائي",
+            "phone": "01000000000",
+            "opening_balance": "0",
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertRegex(response.data["code"], r"^CUS-\d{6}$")
+
+    def test_item_creation_requires_an_existing_unit(self):
+        unit = Unit.objects.create(code=f"U-{uuid4().hex[:8]}", name="قطعة")
+        response = self.client.post("/api/master-data/items/", {
+            "code": f"I-{uuid4().hex[:8]}",
+            "name": "صنف اختبار",
+            "unit_id": unit.pk,
+            "track_lot": True,
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        item = Item.objects.get(pk=response.data["id"])
+        self.assertEqual(item.unit_id, unit.pk)
+        self.assertTrue(item.track_lot)
+
+    def test_warehouse_must_belong_to_an_active_branch(self):
+        branch = Branch.objects.create(code=f"B-{uuid4().hex[:8]}", name="فرع اختبار")
+        response = self.client.post("/api/master-data/warehouses/", {
+            "branch_id": branch.pk,
+            "code": f"W-{uuid4().hex[:8]}",
+            "name": "مخزن اختبار",
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+
+        branch.is_active = False
+        branch.save(update_fields=["is_active"])
+        response = self.client.post("/api/master-data/warehouses/", {
+            "branch_id": branch.pk,
+            "code": f"W2-{uuid4().hex[:8]}",
+            "name": "مخزن غير مسموح",
+        }, format="json")
+        self.assertEqual(response.status_code, 404)
