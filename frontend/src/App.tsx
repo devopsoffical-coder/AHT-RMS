@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import MasterData from "./MasterData";
+import Invoices from "./Invoices";
+import PartyBalances from "./PartyBalances";
+import PartySettlements from "./PartySettlements";
+import FinancialAccounts from "./FinancialAccounts";
+import Maintenance from "./Maintenance";
+import AIAssistant from "./AIAssistant";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
 type StockMovementRow = { id: number; created_at: string; movement_type: string; quantity: string; direction: number; unit_cost: string; reference_no: string | null; item_code: string; item_name: string; warehouse_name: string; signed_quantity: string; movement_value: string };
 type ReportSummary = { total_returns: number; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
 type ReportRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; party_name: string; branch_name: string; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
-type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string };
+type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string; source_type?: "invoice" | "manual" };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; quantity: string; unit_price: string; available_quantity: string };
 type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
 type Branch = { id: number; code: string; name: string };
@@ -16,7 +23,8 @@ type Item = { id: number; code: string; name: string; unit_id: number };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
 type ReturnLine = { id: number; item_name: string; item_code: string; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
-type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; lines: ReturnLine[] };
+type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; lines: ReturnLine[] };
+type ManualReturnLine = { item_id: string; quantity: string; unit_price: string; unit_cost: string };
 
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
 const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP", maximumFractionDigits: 2 }).format(Number(v || 0));
@@ -63,7 +71,7 @@ function DashboardApp() {
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditReference, setCreditReference] = useState("");
-  const [refundNo, setRefundNo] = useState("");
+
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [notice, setNotice] = useState("");
   const [manualInputs, setManualInputs] = useState<Record<number, { amount: string; reason: string }>>({});
@@ -72,10 +80,15 @@ function DashboardApp() {
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [returnType, setReturnType] = useState<"sales" | "purchase">("sales");
-  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [sourceMode, setSourceMode] = useState<"invoice" | "external" | "none">("invoice");
+  const [manualPartyId, setManualPartyId] = useState("");
+  const [manualBranchId, setManualBranchId] = useState("");
+  const [manualInvoiceDate, setManualInvoiceDate] = useState(localDate());
+  const [manualInvoiceNo, setManualInvoiceNo] = useState("");
+  const [manualReason, setManualReason] = useState("");
+  const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
-  const [returnNo, setReturnNo] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
@@ -148,31 +161,62 @@ function DashboardApp() {
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
   };
 
-  const searchInvoices = async () => {
-    setBusy(true); setError("");
+  const loadInvoices = useCallback(async () => {
+    setBusy(true);
     try {
-      const data = await api<Invoice[]>(`/api/invoices/?type=${returnType}&number=${encodeURIComponent(invoiceSearch)}`);
+      const data = await api<Invoice[]>(`/api/invoices/?type=${returnType}`);
       setInvoices(data);
-      setInvoice(null); setQuantities({});
-      if (!data.length) setError("لم يتم العثور على فواتير مرحلة مطابقة.");
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر البحث عن الفواتير."); }
-    finally { setBusy(false); }
-  };
+      setInvoice(null);
+      setQuantities({});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر تحميل الفواتير السابقة.");
+    } finally {
+      setBusy(false);
+    }
+  }, [returnType]);
+
+  useEffect(() => {
+    if (newOpen && sourceMode === "invoice") void loadInvoices();
+  }, [newOpen, sourceMode, loadInvoices]);
 
   const createReturn = async () => {
-    if (!invoice) return;
-    if (!warehouseId) { setError("اختر المخزن المرتبط بالفرع قبل استلام طلب المرتجع."); return; }
-    const lines = invoice.lines.filter(x => Number(quantities[x.source_line_id] || 0) > 0)
-      .map(x => ({ source_line_id: x.source_line_id, requested_quantity: quantities[x.source_line_id] }));
-    if (!lines.length) { setError("حدد كمية مرتجع لصنف واحد على الأقل."); return; }
+    if (!warehouseId) { setError("اختر المخزن قبل استلام طلب المرتجع."); return; }
+    let payload: Record<string, unknown>;
+    if (sourceMode === "invoice") {
+      if (!invoice) { setError("ابحث عن الفاتورة واخترها، أو غيّر مصدر المرتجع إلى بدون فاتورة."); return; }
+      const lines = invoice.lines.filter(x => Number(quantities[x.source_line_id] || 0) > 0)
+        .map(x => ({ source_line_id: x.source_line_id, requested_quantity: quantities[x.source_line_id] }));
+      if (!lines.length) { setError("حدد كمية مرتجع لصنف واحد على الأقل."); return; }
+      payload = {
+        return_type: returnType, invoice_id: invoice.id, request_date: localDate(),
+        branch_id: invoice.branch_id, warehouse_id: warehouseId, lines
+      };
+    } else {
+      if (!manualPartyId || !manualBranchId || !manualInvoiceDate || (sourceMode === "none" && !manualReason.trim()) || (sourceMode === "external" && !manualInvoiceNo.trim())) {
+        setError(sourceMode === "external" ? "أكمل العميل/المورد والفرع وتاريخ الفاتورة ورقم الفاتورة الخارجية." : "أكمل العميل/المورد والفرع وتاريخ الفاتورة وسبب عدم وجودها."); return;
+      }
+      const lines = manualLines.filter(x => x.item_id && Number(x.quantity) > 0).map(x => ({
+        item_id: Number(x.item_id), requested_quantity: x.quantity,
+        unit_price: x.unit_price, unit_cost: x.unit_cost || null
+      }));
+      if (!lines.length) { setError("أضف صنفًا واحدًا على الأقل وحدد الكمية."); return; }
+      if (returnType === "sales" && lines.some(x => !x.unit_cost || Number(x.unit_cost) < 0)) {
+        setError("في مرتجع المبيعات بدون فاتورة، أدخل تكلفة المخزون لكل صنف."); return;
+      }
+      payload = {
+        return_type: returnType, request_date: localDate(), branch_id: Number(manualBranchId),
+        warehouse_id: warehouseId, customer_id: returnType === "sales" ? Number(manualPartyId) : undefined,
+        supplier_id: returnType === "purchase" ? Number(manualPartyId) : undefined,
+        original_invoice_date: manualInvoiceDate, external_invoice_no: manualInvoiceNo,
+        no_invoice_reason: sourceMode === "none" ? manualReason : "فاتورة خارجية غير مسجلة داخل النظام", lines
+      };
+    }
     setBusy(true); setError("");
     try {
-      const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify({
-        return_type: returnType, invoice_id: invoice.id, return_no: returnNo,
-        request_date: localDate(), branch_id: invoice.branch_id,
-        warehouse_id: warehouseId || null, lines
-      }) });
-      setNewOpen(false); setInvoice(null); setInvoices([]); setReturnNo(""); setWarehouseId("");
+      const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify(payload) });
+      setNewOpen(false); setInvoice(null); setInvoices([]); setWarehouseId("");
+      setManualPartyId(""); setManualReason(""); setManualInvoiceNo("");
+      setManualLines([{ item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
       await refresh(); await openReturn(created.id);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنشاء طلب المرتجع."); }
     finally { setBusy(false); }
@@ -235,12 +279,12 @@ function DashboardApp() {
     setCustomerActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
-      : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
+      : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
-      await api(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
+      const actionResult = await api<{ refund_no?: string }>(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/customers/${creditCustomerId}/credit/`);
       setCreditBalance(result.available_credit); setCreditAmount(""); setCustomerActionKey(null);
-      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : "تم تسجيل الاسترداد النقدي.");
+      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : `تم تسجيل الاسترداد النقدي. رقم الإيصال: ${actionResult.refund_no || "—"}`);
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية الرصيد."); }
     finally { setBusy(false); }
@@ -259,19 +303,19 @@ function DashboardApp() {
   const submitSupplierCredit = async (operation: "use" | "refund") => {
     if (!creditSupplierId || !creditAmount.trim()) { setError("اختر المورد وأدخل المبلغ."); return; }
     if (operation === "use" && !creditReference.trim()) { setError("أدخل مرجع تسوية المورد."); return; }
-    if (operation === "refund" && !refundNo.trim()) { setError("أدخل رقم إيصال الاسترداد."); return; }
+
     setBusy(true); setError(""); setNotice("");
     const keyScope = `supplier:${operation}:${creditSupplierId}`;
     const key = supplierActionKey?.startsWith(`${keyScope}:`) ? supplierActionKey : `${keyScope}:${newIdempotencyToken()}`;
     setSupplierActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
-      : { operation, amount: creditAmount, refund_no: refundNo, payment_method: paymentMethod, idempotency_key: key };
+      : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
-      await api(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
+      const actionResult = await api<{ refund_no?: string }>(`/api/suppliers/${creditSupplierId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string }>(`/api/suppliers/${creditSupplierId}/credit/`);
       setSupplierCreditBalance(result.available_credit); setCreditAmount(""); setSupplierActionKey(null);
-      setNotice(operation === "use" ? "تم تسجيل تسوية رصيد المورد." : "تم تسجيل استرداد المورد نقديًا.");
+      setNotice(operation === "use" ? "تم تسجيل تسوية رصيد المورد." : `تم تسجيل استرداد المورد نقديًا. رقم الإيصال: ${actionResult.refund_no || "—"}`);
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية رصيد المورد."); }
     finally { setBusy(false); }
@@ -300,22 +344,30 @@ function DashboardApp() {
         <nav>
           <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>
           <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>
+          <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>
           <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>◷ فحص المرتجعات</button>
           <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
+          <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>⇄ سندات القبض والصرف</button>
+          <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>▤ كشف أرصدة الفواتير</button>
           <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>
-          <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ الأصناف وسياسة الاستهلاك</button>
+          <div className="nav-section-label">التشغيل</div>
+          <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>
+          <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>
+          <div className="nav-section-label">إدارة النظام</div>
+          <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); setSelected(null); }}>⚙ الإعدادات</button>
+          <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>
           <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>
           <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>
-          <a href="/admin/">إدارة النظام والإعدادات ↗</a>
+
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
-        {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button>{error.includes("تسجيل الدخول") && <a href="/admin/">تسجيل الدخول</a>}</div>}
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
-            <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>الفاتورة الأصلية: {selected.original_invoice_no} · {selected.request_date}</p></div><span className="status">{labels[selected.status] || selected.status}</span></div>
+            <div className="panel-head"><div><span className="eyebrow">RETURN WORKFLOW</span><h2>{selected.return_no}</h2><p>المصدر: {selected.original_invoice_no} · تاريخ المستند: {selected.original_invoice_date || "غير محدد"} · تاريخ الاستلام: {selected.request_date}</p>{selected.no_invoice_reason && <p className="field-hint">سبب عدم توفر الفاتورة: {selected.no_invoice_reason}</p>}</div><span className="status">{labels[selected.status] || selected.status}</span></div>
             <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}</small><b>{money(totalDue)}</b></div></div>
             <h3>الأصناف والفحص</h3>
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
@@ -339,16 +391,54 @@ function DashboardApp() {
             <div className="panel-head"><div><span className="eyebrow">RETURNS REGISTER</span><h2>سجل طلبات المرتجعات</h2><p>استلام الطلب ثم فحص الكميات وحساب المستحقات واعتمادها وترحيلها.</p></div><button className="primary" onClick={() => { setNewOpen(v => !v); setError(""); }}>＋ استلام طلب مرتجع</button></div>
             {newOpen && <div className="create-box">
               <h3>طلب مرتجع جديد</h3>
-              <div className="form-grid"><label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
-                <label>رقم المرتجع<input value={returnNo} onChange={e => setReturnNo(e.target.value)} placeholder="مثال: SR-0001"/></label>
-                <label>بحث برقم الفاتورة<input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} placeholder="رقم الفاتورة الأصلية"/></label>
-                <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label></div>
-              <button className="secondary" disabled={busy} onClick={() => void searchInvoices()}>بحث عن الفاتورة</button>
-              {invoices.length > 0 && <div className="invoice-results">{invoices.map(inv => <button key={inv.id} className={invoice?.id === inv.id ? "chosen" : ""} onClick={() => { setInvoice(inv); setQuantities({}); }}> {inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</button>)}</div>}
-              {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !returnNo.trim() || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+              <div className="form-grid">
+                <label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); setManualPartyId(""); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
+                <label>مصدر المرتجع<select value={sourceMode} onChange={e => { setSourceMode(e.target.value as "invoice" | "external" | "none"); setInvoice(null); setInvoices([]); setError(""); }}><option value="invoice">اختيار فاتورة موجودة بالنظام</option><option value="external">إدخال فاتورة خارجية يدويًا</option><option value="none">بدون فاتورة نهائيًا</option></select></label>
+                <div className="field-hint">رقم المرتجع سيتم إنشاؤه تلقائيًا عند الحفظ.</div>
+                <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => sourceMode !== "invoice" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
+              </div>
+              {sourceMode === "invoice" ? <>
+                <label>اختيار فاتورة سابقة من النظام
+                  <select value={invoice?.id ?? ""} disabled={busy} onChange={e => {
+                    const selectedInvoice = invoices.find(inv => inv.id === Number(e.target.value)) || null;
+                    setInvoice(selectedInvoice);
+                    setQuantities({});
+                    if (selectedInvoice) {
+                      const matchingWarehouse = warehouses.find(w => w.branch_id === selectedInvoice.branch_id);
+                      setWarehouseId(matchingWarehouse ? String(matchingWarehouse.id) : "");
+                    }
+                  }}>
+                    <option value="">اختر فاتورة مبيعات/مشتريات مرحلة</option>
+                    {invoices.map(inv => <option key={inv.id} value={inv.id}>{inv.invoice_no} · {inv.party_name} · {inv.invoice_date}</option>)}
+                  </select>
+                </label>
+                <div className="field-hint">{busy ? "جارٍ تحميل الفواتير السابقة..." : invoices.length ? `تم تحميل ${invoices.length} فاتورة مرحلة. اختر الفاتورة لعرض أصنافها.` : "لا توجد فواتير مرحلة من هذا النوع حتى الآن."}</div>
+                {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+              </> : <>
+                <div className="form-grid">
+                  <label>{returnType === "sales" ? "العميل" : "المورد"}<select value={manualPartyId} onChange={e => setManualPartyId(e.target.value)}><option value="">اختر {returnType === "sales" ? "العميل" : "المورد"}</option>{(returnType === "sales" ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
+                  <label>الفرع<select value={manualBranchId} onChange={e => { setManualBranchId(e.target.value); setWarehouseId(""); }}><option value="">اختر الفرع</option>{branches.map(b => <option key={b.id} value={b.id}>{b.name} · {b.code}</option>)}</select></label>
+                  <label>تاريخ البيع / الشراء الأصلي<input type="date" value={manualInvoiceDate} onChange={e => setManualInvoiceDate(e.target.value)}/></label>
+                  <label>{sourceMode === "external" ? "رقم الفاتورة الخارجية" : "رقم فاتورة (اختياري)"}<input required={sourceMode === "external"} value={manualInvoiceNo} onChange={e => setManualInvoiceNo(e.target.value)} placeholder="اكتب رقم الفاتورة إن وجد"/></label>
+                  {sourceMode === "none" && <label style={{ gridColumn: "1 / -1" }}>سبب عدم وجود الفاتورة<textarea required value={manualReason} onChange={e => setManualReason(e.target.value)} placeholder="مثال: العميل لا يحمل الفاتورة أو الفاتورة من نظام قديم"/></label>}
+                  {sourceMode === "external" && <div className="field-hint">سيتم حفظ رقم وتاريخ الفاتورة كمرجع خارجي، دون إنشاء فاتورة داخلية أو التأثير على فواتير المبيعات والمشتريات.</div>}
+                </div>
+                <h4>الأصناف والكميات والأسعار</h4>
+                <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th>تكلفة الوحدة</th>}<th></th></tr></thead><tbody>
+                  {manualLines.map((line, index) => <tr key={index}>
+                    <td><select value={line.item_id} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:e.target.value} : x))}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}</select></td>
+                    <td><input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,quantity:e.target.value} : x))}/></td>
+                    <td><input type="number" min="0" step="0.01" value={line.unit_price} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_price:e.target.value} : x))}/></td>
+                    {returnType === "sales" && <td><input type="number" min="0" step="0.0001" value={line.unit_cost} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_cost:e.target.value} : x))}/></td>}
+                    <td><button className="small-primary" type="button" onClick={() => setManualLines(rows => rows.length > 1 ? rows.filter((_,i) => i !== index) : rows)}>حذف</button></td>
+                  </tr>)}
+                </tbody></table></div>
+                <button className="secondary" type="button" onClick={() => setManualLines(rows => [...rows,{item_id:"",quantity:"1",unit_price:"0",unit_cost:""}])}>＋ إضافة صنف</button>
+                <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>{sourceMode === "external" ? "حفظ واستلام المرتجع بفاتورة خارجية" : "حفظ واستلام المرتجع بدون فاتورة"}</button>
+              </>}
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
-              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
+              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b><small>{row.source_type === "manual" ? "بدون فاتورة" : "مرتبط بفاتورة"}</small></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
               {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
             </tbody></table></div>
           </section>
@@ -393,6 +483,28 @@ function DashboardApp() {
               {!stockMovements.length && <tr><td colSpan={7} className="empty">لا توجد حركات مخزون مسجلة.</td></tr>}
             </tbody></table></div>
           </section>
+        ) : tab === "master" ? (
+          <MasterData />
+        ) : tab === "invoices" ? (
+          <Invoices />
+        ) : tab === "party-balances" ? (
+          <PartyBalances />
+        ) : tab === "settlements" ? (
+          <PartySettlements />
+        ) : tab === "financial-accounts" ? (
+          <FinancialAccounts />
+        ) : tab === "maintenance" ? (
+          <Maintenance />
+        ) : tab === "settings" ? (
+          <section className="panel settings-hub">
+            <div className="panel-head"><div><span className="eyebrow">SYSTEM SETTINGS</span><h2>إعدادات النظام</h2><p>الوصول إلى البيانات والسياسات التي تتحكم في تشغيل نظام المرتجعات.</p></div></div>
+            <div className="settings-grid">
+              <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>
+              <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>
+              <button className="settings-card" onClick={() => setTab("maintenance")}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>
+              <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>هذه معلومات للعرض فقط حاليًا؛ لم يتم إنشاء واجهة لحفظ إعدادات عامة قابلة للتعديل بعد.</small></div>
+            </div>
+          </section>
         ) : tab === "reports" ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
@@ -418,7 +530,6 @@ function DashboardApp() {
               <label>العميل<select value={creditCustomerId} onChange={e => void loadCustomerCredit(e.target.value)}><option value="">اختر العميل</option>{customers.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الفاتورة أو المستند"/></label>
-              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الإيصال"/></label>
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
@@ -433,7 +544,6 @@ function DashboardApp() {
               <label>المورد<select value={creditSupplierId} onChange={e => void loadSupplierCredit(e.target.value)}><option value="">اختر المورد</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}</select></label>
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع التسوية<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم فاتورة أو مستند المورد"/></label>
-              <label>رقم إيصال الاسترداد<input value={refundNo} onChange={e => { setRefundNo(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم الإيصال"/></label>
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
@@ -463,6 +573,97 @@ function DashboardApp() {
 
 function readCsrfToken() {
   return document.cookie.split("; ").find((part) => part.startsWith("csrftoken="))?.split("=")[1] || "";
+}
+
+function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
+  const [companyName, setCompanyName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [username, setUsername] = useState("");
+  const [phone, setPhone] = useState("");
+  const [taxNumber, setTaxNumber] = useState("");
+  const [address, setAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await fetch("/api/auth/csrf/", { credentials: "same-origin" });
+      const token = readCsrfToken();
+      const response = await fetch("/api/auth/initial-setup/", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": token },
+        body: JSON.stringify({
+          company_name: companyName.trim(), first_name: firstName.trim(), username: username.trim(),
+          phone: phone.trim(), tax_number: taxNumber.trim(), address: address.trim(),
+          password, password_confirm: passwordConfirm,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "تعذر إتمام إعداد البرنامج.");
+      setPassword("");
+      setPasswordConfirm("");
+      onComplete();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حدث خطأ أثناء إعداد البرنامج.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
+          <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT RMS</h1>
+          <p style={{ margin: 0, color: "#64748b" }}>أنشئ بيانات الشركة وحساب مدير النظام للبدء.</p>
+        </div>
+        <h3 style={{ margin: "8px 0 0", color: "#14213d" }}>بيانات الشركة</h3>
+        <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>اسم الشركة *
+          <input required value={companyName} onChange={e => setCompanyName(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+        </label>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>الرقم الضريبي
+            <input value={taxNumber} onChange={e => setTaxNumber(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>الهاتف
+            <input value={phone} onChange={e => setPhone(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+        </div>
+        <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>العنوان
+          <textarea value={address} onChange={e => setAddress(e.target.value)} rows={2} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+        </label>
+        <h3 style={{ margin: "8px 0 0", color: "#14213d" }}>حساب مدير النظام الأول</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>اسم المدير بالكامل *
+            <input required value={firstName} onChange={e => setFirstName(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>اسم المستخدم *
+            <input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>كلمة المرور * (14 حرفًا على الأقل)
+            <input required type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>تأكيد كلمة المرور *
+            <input required type="password" autoComplete="new-password" value={passwordConfirm} onChange={e => setPasswordConfirm(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          </label>
+        </div>
+        {error && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 12, borderRadius: 9 }}>{error}</div>}
+        <button type="submit" disabled={busy || !companyName.trim() || !firstName.trim() || !username.trim() || password.length < 14 || password !== passwordConfirm} style={{ padding: 14, border: 0, borderRadius: 10, color: "#fff", background: busy ? "#64748b" : "#176b57", font: "inherit", fontWeight: 800, cursor: busy ? "wait" : "pointer" }}>
+          {busy ? "جارٍ إعداد البرنامج..." : "إنشاء الشركة وحساب المدير والبدء"}
+        </button>
+        <small style={{ textAlign: "center", color: "#94a3b8" }}>يتم إنشاء مدير النظام مرة واحدة فقط، ولا يمكن إعادة فتح الإعداد الأول بعد الإنشاء.</small>
+      </form>
+    </main>
+  );
 }
 
 function LoginScreen({ onLogin }: { onLogin: () => void }) {
@@ -527,21 +728,32 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
     try {
       await fetch("/api/auth/csrf/", { credentials: "same-origin" });
+      const setupResponse = await fetch("/api/auth/setup-status/", { credentials: "same-origin" });
+      if (!setupResponse.ok) throw new Error("تعذر التحقق من حالة إعداد البرنامج.");
+      const setupData = await setupResponse.json();
+      setSetupRequired(Boolean(setupData.setup_required));
+      if (setupData.setup_required) {
+        setAuthenticated(false);
+        return;
+      }
       const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
       setAuthenticated(response.ok);
     } catch {
+      setSetupRequired(false);
       setAuthenticated(false);
     }
   }, []);
 
   useEffect(() => { void checkSession(); }, [checkSession]);
 
-  if (authenticated === null) {
-    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من جلسة الدخول...</main>;
+  if (authenticated === null || setupRequired === null) {
+    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
   }
+  if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
 
   return (
@@ -555,6 +767,7 @@ export default function App() {
         }} style={{ padding: "7px 14px", border: "1px solid #ffffff66", borderRadius: 8, color: "#fff", background: "transparent", cursor: "pointer" }}>تسجيل الخروج</button>
       </div>
       <DashboardApp />
+      <AIAssistant />
     </>
   );
 }

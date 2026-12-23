@@ -1,15 +1,24 @@
 from django.urls import path
 from .views import health
-from .auth_views import csrf_cookie, current_user, login_view, logout_view
+from .ai_assistant import ai_chat
+from .maintenance_views import maintenance_backups, maintenance_download, maintenance_job, maintenance_start
+from .auth_views import csrf_cookie, current_user, login_view, logout_view, setup_status, initial_setup
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
-    ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView,
-    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView,
+    ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
+    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView,
 )
 
 urlpatterns = [
     path("health/", health, name="health"),
+    path("ai/chat/", ai_chat, name="ai-chat"),
+    path("maintenance/backups/", maintenance_backups, name="maintenance-backups"),
+    path("maintenance/backups/<str:backup_id>/download/", maintenance_download, name="maintenance-download"),
+    path("maintenance/jobs/<str:job_id>/", maintenance_job, name="maintenance-job"),
+    path("maintenance/start/", maintenance_start, name="maintenance-start"),
     path("auth/csrf/", csrf_cookie, name="auth-csrf"),
+    path("auth/setup-status/", setup_status, name="auth-setup-status"),
+    path("auth/initial-setup/", initial_setup, name="auth-initial-setup"),
     path("auth/me/", current_user, name="auth-me"),
     path("auth/login/", login_view, name="auth-login"),
     path("auth/logout/", logout_view, name="auth-logout"),
@@ -18,11 +27,22 @@ urlpatterns = [
     path("stock/movements/", StockMovementsAPIView.as_view(), name="stock-movements"),
     path("reports/returns/", ReturnsReportAPIView.as_view(), name="returns-report"),
     path("lookups/", LookupAPIView.as_view(), name="lookups"),
-    path("invoices/", InvoiceLookupAPIView.as_view(), name="invoice-lookup"),
+    path("master-data/<str:kind>/", MasterDataAPIView.as_view(), name="master-data-list-create"),
+    path("master-data/<str:kind>/<int:object_id>/", MasterDataAPIView.as_view(), name="master-data-detail"),
+    path("invoices/", InvoiceLookupAPIView.as_view(), name="invoice-lookup"),    path("invoice-management/", InvoiceManagementAPIView.as_view(), name="invoice-management"),
+    path("invoice-management/<str:invoice_type>/<int:invoice_id>/cancel/", InvoiceDraftActionAPIView.as_view(), name="invoice-draft-cancel"),
+    path("invoice-management/<str:invoice_type>/<int:invoice_id>/post/", InvoicePostingAPIView.as_view(), name="invoice-post"),
     path("consumption-policies/", ConsumptionPolicyAPIView.as_view(), name="consumption-policies"),
     path("returns/", ReturnListCreateAPIView.as_view(), name="return-list-create"),
     path("returns/<int:return_id>/", ReturnDetailAPIView.as_view(), name="return-detail"),
     path("returns/<int:return_id>/<str:action>/", ReturnActionAPIView.as_view(), name="return-action"),
     path("customers/<int:customer_id>/credit/", CustomerCreditAPIView.as_view(), name="customer-credit"),
     path("suppliers/<int:supplier_id>/credit/", SupplierCreditAPIView.as_view(), name="supplier-credit"),
+    path("party-balances/", PartyBalancesAPIView.as_view(), name="party-balances"),
+    path("party-open-invoices/", PartyOpenInvoicesAPIView.as_view(), name="party-open-invoices"),
+    path("financial-accounts/", FinancialAccountsAPIView.as_view(), name="financial-accounts"),
+    path("financial-accounts/<int:account_id>/", FinancialAccountsAPIView.as_view(), name="financial-account-detail"),
+    path("party-settlements/", PartySettlementsAPIView.as_view(), name="party-settlements"),
+    path("party-settlements/<int:settlement_id>/reverse/", PartySettlementReverseAPIView.as_view(), name="party-settlement-reverse"),
+    path("party-ledger/", PartyLedgerStatementAPIView.as_view(), name="party-ledger"),
 ]
