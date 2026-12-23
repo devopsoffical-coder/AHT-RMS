@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -36,12 +36,13 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   if (token && options.method && options.method !== "GET") headers.set("X-CSRFToken", token);
   const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 403 || response.status === 401) throw new Error("يلزم تسجيل الدخول أولاً من صفحة إدارة النظام.");
+  if (response.status === 401) throw new Error("انتهت جلسة الدخول. سجّل الدخول مرة أخرى.");
+  if (response.status === 403) throw new Error("ليس لديك صلاحية لتنفيذ هذا الإجراء.");
   if (!response.ok) throw new Error(data.error || data.detail || "حدث خطأ أثناء تنفيذ الطلب.");
   return data as T;
 }
 
-export default function App() {
+function DashboardApp() {
   const [tab, setTab] = useState("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
@@ -456,5 +457,104 @@ export default function App() {
         <footer>© AHT — Ali Hany Technology <span>نسخة محلية مستقلة · البيانات من PostgreSQL</span></footer>
       </section>
     </main>
+  );
+}
+
+
+function readCsrfToken() {
+  return document.cookie.split("; ").find((part) => part.startsWith("csrftoken="))?.split("=")[1] || "";
+}
+
+function LoginScreen({ onLogin }: { onLogin: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const ensureCsrf = async () => {
+    await fetch("/api/auth/csrf/", { credentials: "same-origin" });
+    return readCsrfToken();
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const token = await ensureCsrf();
+      const response = await fetch("/api/auth/login/", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": token },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "تعذر تسجيل الدخول. راجع اسم المستخدم وكلمة المرور.");
+      setPassword("");
+      onLogin();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حدث خطأ أثناء تسجيل الدخول.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
+        <div style={{ textAlign: "center", marginBottom: 8 }}>
+          <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
+          <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT RMS</h1>
+          <p style={{ margin: 0, color: "#64748b" }}>سجّل الدخول للمتابعة إلى نظام إدارة المرتجعات</p>
+        </div>
+        <label style={{ display: "grid", gap: 7, color: "#24324a", fontWeight: 700 }}>
+          اسم المستخدم
+          <input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} style={{ padding: 13, border: "1px solid #cbd5e1", borderRadius: 10, font: "inherit" }} />
+        </label>
+        <label style={{ display: "grid", gap: 7, color: "#24324a", fontWeight: 700 }}>
+          كلمة المرور
+          <input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} style={{ padding: 13, border: "1px solid #cbd5e1", borderRadius: 10, font: "inherit" }} />
+        </label>
+        {error && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 12, borderRadius: 9 }}>{error}</div>}
+        <button type="submit" disabled={busy || !username.trim() || !password} style={{ padding: 14, border: 0, borderRadius: 10, color: "#fff", background: busy ? "#64748b" : "#176b57", font: "inherit", fontWeight: 800, cursor: busy ? "wait" : "pointer" }}>
+          {busy ? "جارٍ تسجيل الدخول..." : "تسجيل الدخول"}
+        </button>
+        <small style={{ textAlign: "center", color: "#94a3b8" }}>نسخة محلية · اتصال آمن بجلسة المستخدم</small>
+      </form>
+    </main>
+  );
+}
+
+export default function App() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const checkSession = useCallback(async () => {
+    try {
+      await fetch("/api/auth/csrf/", { credentials: "same-origin" });
+      const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
+      setAuthenticated(response.ok);
+    } catch {
+      setAuthenticated(false);
+    }
+  }, []);
+
+  useEffect(() => { void checkSession(); }, [checkSession]);
+
+  if (authenticated === null) {
+    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من جلسة الدخول...</main>;
+  }
+  if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
+
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, alignItems: "center", padding: "8px 24px", background: "#10243b", color: "#fff", direction: "rtl" }}>
+        <span style={{ fontSize: 13 }}>تم تسجيل الدخول</span>
+        <button onClick={async () => {
+          const token = readCsrfToken();
+          const response = await fetch("/api/auth/logout/", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": token } });
+          if (response.ok) setAuthenticated(false);
+        }} style={{ padding: "7px 14px", border: "1px solid #ffffff66", borderRadius: 8, color: "#fff", background: "transparent", cursor: "pointer" }}>تسجيل الخروج</button>
+      </div>
+      <DashboardApp />
+    </>
   );
 }
