@@ -111,11 +111,16 @@ function DashboardApp() {
     const data = await api<ReturnRow[]>("/api/returns/");
     setReturns(data);
   }, []);
+  const loadWarehouses = useCallback(async () => {
+    const data = await api<Warehouse[]>("/api/lookups/?kind=warehouses");
+    setWarehouses(data);
+    return data;
+  }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { const [, , br, wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Branch[]>("/api/lookups/?kind=branches"), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setBranches(br); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
+    try { const [, , br, wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Branch[]>("/api/lookups/?kind=branches"), loadWarehouses(), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setBranches(br); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
-  }, [loadDashboard, loadReturns]);
+  }, [loadDashboard, loadReturns, loadWarehouses]);
   const loadStock = useCallback(async () => {
     const query = new URLSearchParams();
     if (stockBranchId) query.set("branch_id", stockBranchId);
@@ -138,6 +143,11 @@ function DashboardApp() {
   }, [reportFrom, reportTo, reportBranchId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (newOpen) {
+      void loadWarehouses().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث قائمة المخازن."));
+    }
+  }, [newOpen, loadWarehouses]);
   useEffect(() => {
     if (tab === "stock") {
       void loadStock().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل بيانات المخزون."));
@@ -399,6 +409,8 @@ function DashboardApp() {
                 <label>مصدر المرتجع<select value={sourceMode} onChange={e => { setSourceMode(e.target.value as "invoice" | "external" | "none"); setInvoice(null); setInvoices([]); setError(""); }}><option value="invoice">اختيار فاتورة موجودة بالنظام</option><option value="external">إدخال فاتورة خارجية يدويًا</option><option value="none">بدون فاتورة نهائيًا</option></select></label>
                 <div className="field-hint">رقم المرتجع سيتم إنشاؤه تلقائيًا عند الحفظ.</div>
                 <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => sourceMode !== "invoice" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
+                <button className="secondary" type="button" disabled={busy} onClick={() => void loadWarehouses().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث قائمة المخازن."))}>↻ تحديث قائمة المخازن</button>
+                <div className="field-hint">{warehouses.filter(w => sourceMode !== "invoice" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).length ? "المخازن المعروضة نشطة وتتبع الفرع المحدد." : "لا توجد مخازن نشطة تابعة لهذا الفرع. راجع ربط المخزن بالفرع وحالة النشاط من البيانات الأساسية."}</div>
               </div>
               {sourceMode === "invoice" ? <>
                 <label>اختيار فاتورة سابقة من النظام
