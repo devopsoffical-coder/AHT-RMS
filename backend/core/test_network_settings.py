@@ -61,7 +61,7 @@ class NetworkSettingsApiTests(APITestCase):
 
         lan_client = APIClient()
         health = lan_client.get("/api/health/", HTTP_HOST="192.168.1.100")
-        self.assertEqual(health.status_code, 200, health.data)
+        self.assertEqual(health.status_code, 200, health.content.decode())
 
         self.assertTrue(AuditLog.objects.filter(
             entity_type="network_configuration", entity_id=1, action="updated",
