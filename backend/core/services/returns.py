@@ -660,6 +660,12 @@ def receive_supplier_credit_settlement(
     if total > money(supplier_available_credit(supplier_id=supplier.pk) + already_applied):
         raise ValidationError("إجمالي البضاعة والنقد أكبر من رصيد المورد المتاح.")
 
+    prior_stock_count = StockMovement.objects.filter(
+        idempotency_key__startswith=f"{idempotency_key}:stock:"
+    ).count()
+    if prior_stock_count not in (0, len(prepared)):
+        raise ValidationError("مفتاح منع التكرار مرتبط بعدد مختلف من حركات استلام البضاعة.")
+
     goods_settlement = None
     if total_goods > ZERO:
         goods_settlement = use_supplier_credit(
