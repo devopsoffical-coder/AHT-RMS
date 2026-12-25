@@ -72,13 +72,13 @@ def _read_network_configuration():
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT allowed_hosts, trusted_origins, public_base_url, updated_at, updated_by_id, lan_address
+            SELECT allowed_hosts, trusted_origins, public_base_url, updated_at, updated_by_id, lan_address, lan_adapter_id, lan_adapters
             FROM network_configurations WHERE id = 1
             """
         )
         row = cursor.fetchone()
     if not row:
-        return {"allowed_hosts": [], "trusted_origins": [], "public_base_url": "", "updated_at": None, "updated_by_id": None, "lan_address": ""}
+        return {"allowed_hosts": [], "trusted_origins": [], "public_base_url": "", "updated_at": None, "updated_by_id": None, "lan_address": "", "lan_adapter_id": "", "lan_adapters": []}
     return {
         "allowed_hosts": row[0] if isinstance(row[0], list) else json.loads(row[0] or "[]"),
         "trusted_origins": row[1] if isinstance(row[1], list) else json.loads(row[1] or "[]"),
@@ -86,6 +86,8 @@ def _read_network_configuration():
         "updated_at": row[3].isoformat() if row[3] else None,
         "updated_by_id": row[4],
         "lan_address": row[5],
+        "lan_adapter_id": row[6],
+        "lan_adapters": row[7] if isinstance(row[7], list) else json.loads(row[7] or "[]"),
     }
 
 
@@ -129,21 +131,30 @@ def network_configuration(request):
         if public_base_url:
             public_base_url = _normalize_origin(public_base_url, effective_hosts)
 
+        adapter_id = request.data.get("lan_adapter_id", "")
+        current = _read_network_configuration()
+        if not isinstance(adapter_id, str) or (adapter_id and adapter_id not in [a["id"] for a in current["lan_adapters"]]):
+            raise ValueError("كارت الشبكة المختار غير متاح في القائمة.")
+        selected = next((a for a in current["lan_adapters"] if a["id"] == adapter_id), None)
+        lan_address = selected["address"] if selected else (current["lan_adapters"][0]["address"] if current["lan_adapters"] else "")
+
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
                     INSERT INTO network_configurations
-                      (id, allowed_hosts, trusted_origins, public_base_url, updated_by_id, updated_at)
-                    VALUES (1, %s::jsonb, %s::jsonb, %s, %s, NOW())
+                      (id, allowed_hosts, trusted_origins, public_base_url, updated_by_id, updated_at, lan_adapter_id, lan_address)
+                    VALUES (1, %s::jsonb, %s::jsonb, %s, %s, NOW(), %s, %s)
                     ON CONFLICT (id) DO UPDATE SET
                       allowed_hosts = EXCLUDED.allowed_hosts,
                       trusted_origins = EXCLUDED.trusted_origins,
                       public_base_url = EXCLUDED.public_base_url,
                       updated_by_id = EXCLUDED.updated_by_id,
-                      updated_at = NOW()
+                      updated_at = NOW(),
+                      lan_adapter_id = EXCLUDED.lan_adapter_id,
+                      lan_address = EXCLUDED.lan_address
                     """,
-                    [json.dumps(hosts), json.dumps(normalized_origins), public_base_url, request.user.pk],
+                    [json.dumps(hosts), json.dumps(normalized_origins), public_base_url, request.user.pk, adapter_id, lan_address],
                 )
             AuditLog.objects.create(
                 entity_type="network_configuration", entity_id=1, action="updated",
@@ -152,6 +163,7 @@ def network_configuration(request):
                     "trusted_origins": normalized_origins,
                     "public_base_url": public_base_url,
                     "updated_by_id": request.user.pk,
+                    "lan_adapter_id": adapter_id,
                 },
             )
         NetworkConfigurationMiddleware.invalidate_cache()
