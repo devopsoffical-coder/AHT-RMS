@@ -15,7 +15,7 @@ const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", m
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الموردون المرتبطون",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الشركات المرتبطة",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
   customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"مديونية افتتاحية (مستحق على العميل)",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],
@@ -32,6 +32,42 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || data.detail || "تعذر تنفيذ العملية.");
   return data as T;
+}
+type Tier = { month_number: number; value_type: "percent" | "fixed"; value: string };
+type Policy = { id: number; item_id: number; is_active: boolean; effective_from: string; tiers: Tier[] };
+function ItemConsumptionEditor({ itemId, warranty }: { itemId: number; warranty: number }) {
+  const [policy, setPolicy] = useState<Policy | null>(null);
+  const [tiers, setTiers] = useState<Tier[]>([]);
+  const [effective, setEffective] = useState(new Date().toISOString().slice(0,10));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const count = Math.min(warranty || 12, 12);
+  const load = useCallback(async () => {
+    const rows = await request<Policy[]>("/api/consumption-policies/");
+    const current = rows.find(p => p.item_id === itemId && p.is_active) || null;
+    setPolicy(current);
+    setTiers(Array.from({length:count}, (_,i) => current?.tiers.find(t => t.month_number === i+1) || {month_number:i+1,value_type:"percent",value:"0"}));
+    setEffective(current?.effective_from || new Date().toISOString().slice(0,10));
+  }, [itemId,count]);
+  useEffect(() => { setError(""); void load().catch(e=>setError(e.message)); }, [load]);
+  const save = async () => {
+    setBusy(true); setError("");
+    try {
+      await request("/api/consumption-policies/", {method:"POST",body:JSON.stringify({item_id:itemId,effective_from:effective,tiers})});
+      await load();
+    } catch(e) { setError(e instanceof Error ? e.message : "تعذر حفظ شرائح الاستهلاك."); }
+    finally { setBusy(false); }
+  };
+  return <div className="panel"><h3>إعداد استهلاك الصنف</h3>
+    <p>عدّل نسبة أو قيمة كل شهر. بعد الشهر 12 يكون الإدخال يدويًا. القيم غير المعدلة تظل صفرًا.</p>
+    {error && <div className="alert">{error}</div>}
+    <label>تاريخ سريان الإعداد<input type="date" value={effective} onChange={e=>setEffective(e.target.value)}/></label>
+    <div className="table-wrap"><table><thead><tr><th>الشهر</th><th>نوع الاستهلاك</th><th>القيمة</th></tr></thead><tbody>
+      {tiers.map((tier,i)=><tr key={tier.month_number}><td>{tier.month_number}</td><td><select value={tier.value_type} onChange={e=>setTiers(old=>old.map((t,j)=>j===i?{...t,value_type:e.target.value as Tier["value_type"]}:t))}><option value="percent">نسبة %</option><option value="fixed">قيمة ثابتة</option></select></td><td><input aria-label={`قيمة الشهر ${tier.month_number}`} type="number" min="0" max={tier.value_type==="percent"?100:undefined} step="any" value={tier.value} onChange={e=>setTiers(old=>old.map((t,j)=>j===i?{...t,value:e.target.value}:t))}/></td></tr>)}
+    </tbody></table></div>
+    <button className="primary" disabled={busy || !effective} onClick={()=>void save()}>حفظ إعدادات الاستهلاك</button>
+    {policy && <p className="muted">الإعداد الحالي يبدأ من {policy.effective_from}</p>}
+  </div>;
 }
 export default function MasterData() {
   const [kind, setKind] = useState<Kind>("items");
@@ -70,6 +106,7 @@ export default function MasterData() {
       await request(url, { method: editing === null ? "POST" : "PATCH", body: JSON.stringify(form) });
       setNotice(editing === null ? "تمت إضافة السجل بنجاح." : "تم حفظ التعديلات بنجاح.");
       setForm(empty(kind)); setEditing(null); await load();
+      if (kind === "suppliers") { setSuppliers(await request<Row[]>("/api/master-data/suppliers/")); }
       if (["branches","categories","units"].includes(kind)) {
         const [b,c,u] = await Promise.all([request<Row[]>("/api/master-data/branches/"),request<Row[]>("/api/master-data/categories/"),request<Row[]>("/api/master-data/units/")]);
         setBranches(b); setCategories(c); setUnits(u);
@@ -113,7 +150,7 @@ export default function MasterData() {
     {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
       {fields[kind].map(field => <label key={field.key}>{field.label}
-        {field.type === "suppliers" ? <select multiple value={(Array.isArray(form[field.key]) ? form[field.key] as number[] : []).map(String)} onChange={e => setForm(p => ({...p,[field.key]:Array.from(e.target.selectedOptions, option => Number(option.value))}))}>{suppliers.map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.name)}</option>)}</select>
+        {field.type === "suppliers" ? <div role="group" aria-label="الشركات المرتبطة">{suppliers.length === 0 && <span className="muted">لا توجد شركات نشطة. أضف شركة من البيانات الأساسية أولًا.</span>}{suppliers.map(option => { const id = Number(option.id); const selected = (Array.isArray(form[field.key]) ? form[field.key] as number[] : []).map(Number); return <label key={String(option.id)}><input type="checkbox" checked={selected.includes(id)} onChange={e => setForm(p => { const current = (Array.isArray(p[field.key]) ? p[field.key] as number[] : []).map(Number); return {...p,[field.key]:e.target.checked ? [...new Set([...current,id])] : current.filter(value=>value!==id)}; })}/>{String(option.name)}</label>; })}</div>
         : field.type === "basis" ? <select value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
         : field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
@@ -125,6 +162,7 @@ export default function MasterData() {
     </div>
     <div className="quick-actions"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? "جارٍ الحفظ..." : editing === null ? "حفظ وإضافة" : "حفظ التعديلات"}</button>
       {editing !== null && <button className="secondary" onClick={() => {setEditing(null);setForm(empty(kind));}}>إلغاء التعديل</button>}</div>
+    {kind === "items" && editing !== null && <ItemConsumptionEditor key={editing} itemId={editing} warranty={Number(rows.find(r=>Number(r.id)===editing)?.warranty_months || 0)}/>}
     <div className="panel-head"><div><h3>السجلات المسجلة</h3><p>{visible.length} سجل</p></div><label className="inline-check"><input type="checkbox" checked={includeInactive} onChange={e => setIncludeInactive(e.target.checked)}/> إظهار السجلات المتوقفة</label></div>
     <div className="form-grid"><label>بحث<input value={search} onChange={e => setSearch(e.target.value)} placeholder="ابحث بالكود التلقائي أو الاسم أو الهاتف"/></label></div>
     <div className="table-wrap"><table><thead><tr>{fields[kind].filter(x=>x.type!=="checkbox").map(field=><th key={field.key}>{field.label}</th>)}<th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>

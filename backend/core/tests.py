@@ -80,6 +80,101 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 {"pieces": [{"piece_code": "98-07-150"}]}, self.item.pk, Decimal("1"), date(2098, 7, 1)
             )
 
+    def test_manual_piece_code_rejects_duplicate_within_same_request(self):
+        from .api import _prepare_return_pieces
+        with self.assertRaisesMessage(ValueError, "كود القطعة مكرر"):
+            _prepare_return_pieces(
+                {"pieces": [
+                    {"piece_code": "98-07-000151"},
+                    {"piece_code": "98-07-000151"},
+                ]},
+                self.item.pk, Decimal("2"), date(2098, 7, 1),
+            )
+
+    def test_manual_piece_code_rejects_code_already_saved_globally(self):
+        from .api import _prepare_return_pieces
+        from .models import ReturnPieceDetail
+        header = ReturnHeader.objects.create(
+            return_no=f"RET-{self.token}", return_type="sales",
+            customer=self.customer, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2098, 7, 1),
+            original_invoice_date=date(2098, 6, 1),
+            no_invoice_reason="اختبار فاتورة خارجية",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=Decimal("1"),
+            original_unit_price=Decimal("20.00"), original_unit_cost=Decimal("7.5000"),
+        )
+        existing_code = f"98-07-{int(self.token[-6:], 16) % 1000000:06d}"
+        ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=existing_code,
+        )
+        with self.assertRaisesMessage(ValueError, "أحد أكواد القطع مستخدم بالفعل"):
+            _prepare_return_pieces(
+                {"pieces": [{"piece_code": existing_code}]},
+                self.item.pk, Decimal("1"), date(2098, 7, 1),
+            )
+
+    def test_creating_item_saves_companies_and_builds_warranty_policy(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+        from .models import ItemSupplierLink
+
+        supplier = Supplier.objects.create(code=f"COMP-{self.token}", name="Linked company")
+        user = get_user_model().objects.create_superuser(
+            username="item-create-" + self.token, email="", password="test-password"
+        )
+        request = APIRequestFactory().post(
+            "/api/master-data/items/",
+            {
+                "name": "New warranty item " + self.token,
+                "unit_id": self.item.unit_id,
+                "warranty_months": 6,
+                "consumption_date_basis": "invoice",
+                "supplier_ids": [supplier.pk],
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        response = MasterDataAPIView.as_view()(request, kind="items")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        created = Item.objects.get(pk=response.data["id"])
+        self.assertEqual(
+            list(ItemSupplierLink.objects.filter(item=created, is_active=True).values_list("supplier_id", flat=True)),
+            [supplier.pk],
+        )
+        self.assertEqual(response.data["supplier_ids"], [supplier.pk])
+        rule = ItemConsumptionRule.objects.get(item=created, is_active=True)
+        self.assertEqual(
+            list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
+            [1, 2, 3, 4, 5, 6],
+        )
+
+    def test_editing_item_warranty_creates_consumption_policy(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+
+        user = get_user_model().objects.create_superuser(
+            username="warranty-" + self.token, email="", password="test-password"
+        )
+        request = APIRequestFactory().patch(
+            f"/api/master-data/items/{self.item.pk}/",
+            {"warranty_months": 6, "consumption_date_basis": "invoice"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        response = MasterDataAPIView.as_view()(request, kind="items", object_id=self.item.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        rule = ItemConsumptionRule.objects.get(item=self.item, is_active=True)
+        self.assertEqual(
+            list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
+            [1, 2, 3, 4, 5, 6],
+        )
+
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
@@ -896,6 +991,29 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(detail.data["lines"][0]["requested_quantity"], "2.000")
         self.assertEqual(detail.data["lines"][0]["original_unit_cost"], "7.5000")
 
+    def test_multi_invoice_preserves_user_selected_primary_invoice(self):
+        second = SalesInvoice.objects.create(
+            invoice_no=f"SI2-{self.token}", customer=self.customer, branch=self.branch,
+            invoice_date=date(2026, 1, 20), status="posted", total_amount="40.00",
+        )
+        second_line = SalesInvoiceLine.objects.create(
+            invoice=second, item=self.item, quantity="2", unit_price="20", original_unit_cost="7.5",
+        )
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_ids": [second.pk, self.invoice.pk],
+            "return_no": f"MULTI-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [
+                {"source_line_id": second_line.pk, "requested_quantity": "1", "pieces": [{}]},
+                {"source_line_id": self.invoice_line.pk, "requested_quantity": "1", "pieces": [{}]},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        header = ReturnHeader.objects.get(pk=response.data["id"])
+        self.assertEqual(header.original_sales_invoice_id, second.pk)
+        self.assertEqual(header.original_invoice_date, second.invoice_date)
+        self.assertEqual(header.external_invoice_no, second.invoice_no)
+
     def test_return_piece_details_are_saved_and_returned(self):
         from .models import ItemSupplierLink, ReturnPieceDetail
         supplier = Supplier.objects.create(code=f"PIECE-{self.token}", name="Piece supplier")
@@ -916,6 +1034,58 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(pieces[0]["supplier_id"], supplier.pk)
         self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)
+
+    def test_external_invoice_after_return_date_is_rejected_without_saving(self):
+        payload = {
+            "return_type": "sales", "customer_id": self.customer.pk,
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "return_no": f"FUTURE-{self.token}", "request_date": "2026-02-10",
+            "no_invoice_reason": "External invoice",
+            "lines": [{"item_id": self.item.pk, "requested_quantity": "1",
+                       "unit_price": "20", "unit_cost": "7", "pieces": [{}],
+                       "external_invoice_no": "EXT-FUTURE",
+                       "original_invoice_date": "2026-02-11"}],
+        }
+        response = self.client.post("/api/returns/", payload, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ReturnHeader.objects.filter(return_no=payload["return_no"]).exists())
+
+    def test_item_lookup_exposes_warranty_and_type(self):
+        self.item.item_type = "electrical"
+        self.item.warranty_months = 12
+        self.item.save(update_fields=["item_type", "warranty_months"])
+        response = self.client.get("/api/lookups/", {"kind": "items"})
+        self.assertEqual(response.status_code, 200)
+        row = next(row for row in response.data if row["id"] == self.item.pk)
+        self.assertEqual(row["item_type"], "electrical")
+        self.assertEqual(row["warranty_months"], 12)
+
+    def test_external_invoice_metadata_round_trips_per_line(self):
+        other = Item.objects.create(
+            code=f"EXT-{self.token}", name="External invoice item",
+            unit=self.item.unit,
+        )
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "customer_id": self.customer.pk,
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "return_no": f"EXT-SR-{self.token}", "request_date": "2026-02-10",
+            "no_invoice_reason": "External invoices",
+            "lines": [
+                {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "20",
+                 "unit_cost": "7", "pieces": [{}], "external_invoice_no": "EXT-001",
+                 "original_invoice_date": "2026-01-10"},
+                {"item_id": other.pk, "requested_quantity": "1", "unit_price": "30",
+                 "unit_cost": "9", "pieces": [{}], "external_invoice_no": "EXT-002",
+                 "original_invoice_date": "2026-01-20"},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        detail = self.client.get(f"/api/returns/{response.data['id']}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(
+            [(line["external_invoice_no"], line["original_invoice_date"]) for line in detail.data["lines"]],
+            [("EXT-001", "2026-01-10"), ("EXT-002", "2026-01-20")],
+        )
 
     def test_piece_inspection_and_production_date_consumption(self):
         from .models import ReturnPieceDetail
@@ -952,6 +1122,171 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         }, format="json")
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("مرتجع العميل", response.data["error"])
+
+    def test_purchase_return_detail_exposes_source_invoice_group(self):
+        supplier = Supplier.objects.create(code=f"SUP-{self.token}", name="Test Supplier")
+        invoice = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-{self.token}", supplier=supplier, branch=self.branch,
+            warehouse=self.warehouse, invoice_date=date(2026, 1, 12),
+            status="posted", total_amount="40.00",
+        )
+        source_line = PurchaseInvoiceLine.objects.create(
+            invoice=invoice, item=self.item, quantity="2.000", unit_cost="20.00",
+        )
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-{self.token}", return_type="purchase", supplier=supplier,
+            original_purchase_invoice=invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
+        )
+        ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=source_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+        )
+        response = self.client.get(f"/api/returns/{header.pk}/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["lines"][0]["source_invoice_id"], invoice.pk)
+        self.assertEqual(response.data["lines"][0]["external_invoice_no"], invoice.invoice_no)
+        self.assertEqual(response.data["lines"][0]["original_invoice_date"], invoice.invoice_date.isoformat())
+
+    def test_external_invoice_group_can_be_edited_and_removed_as_a_unit(self):
+        from .models import ReturnPieceDetail
+        second_item = Item.objects.create(
+            code=f"I2-{self.token}", name="Second Test Item", unit=self.item.unit,
+        )
+        header = ReturnHeader.objects.create(
+            return_no=f"EXT-RET-{self.token}", return_type="sales", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
+            original_invoice_date=date(2026, 1, 1), external_invoice_no="EXT-OLD",
+            no_invoice_reason="فاتورة خارجية",
+        )
+        first = ReturnLine.objects.create(
+            return_header=header, item=self.item, external_invoice_no="EXT-OLD",
+            original_invoice_date=date(2026, 1, 1), requested_quantity="1.000",
+            original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        second = ReturnLine.objects.create(
+            return_header=header, item=second_item, external_invoice_no="EXT-DELETE",
+            original_invoice_date=date(2026, 1, 2), requested_quantity="1.000",
+            original_unit_price="15.00", original_unit_cost="5.0000",
+        )
+        ReturnPieceDetail.objects.create(return_line=first, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+6:06d}")
+        ReturnPieceDetail.objects.create(return_line=second, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+7:06d}")
+        edited = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"update_external_invoice", "old_external_invoice_no":"EXT-OLD",
+            "old_original_invoice_date":"2026-01-01", "external_invoice_no":"EXT-NEW",
+            "original_invoice_date":"2026-01-03",
+        }, format="json")
+        self.assertEqual(edited.status_code, 200, edited.data)
+        first.refresh_from_db()
+        header.refresh_from_db()
+        self.assertEqual(first.external_invoice_no, "EXT-NEW")
+        self.assertEqual(first.original_invoice_date, date(2026, 1, 3))
+        self.assertEqual(header.external_invoice_no, "EXT-NEW")
+        self.assertEqual(header.original_invoice_date, date(2026, 1, 3))
+        removed = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"remove_invoice", "external_invoice_no":"EXT-NEW",
+            "original_invoice_date":"2026-01-03",
+        }, format="json")
+        self.assertEqual(removed.status_code, 200, removed.data)
+        self.assertFalse(ReturnLine.objects.filter(pk=first.pk).exists())
+        self.assertTrue(ReturnLine.objects.filter(pk=second.pk).exists())
+        header.refresh_from_db()
+        self.assertEqual(header.external_invoice_no, "EXT-DELETE")
+        self.assertEqual(header.original_invoice_date, date(2026, 1, 2))
+
+    def test_open_return_line_can_be_removed_with_piece_history_audit(self):
+        from .models import ReturnPieceDetail, AuditLog
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=f"26-02-{int(self.token[:6], 16) % 800000 + 100000:06d}",
+            original_invoice_line_id=self.invoice_line.pk,
+        )
+        second_item = Item.objects.create(code=f"IX-{self.token}", name="Second Return Item", unit=self.item.unit)
+        second_source = SalesInvoiceLine.objects.create(
+            invoice=self.invoice, item=second_item, quantity="1.000", unit_price="10.00", original_unit_cost="3.0000",
+        )
+        keep = ReturnLine.objects.create(
+            return_header=header, item=second_item, original_invoice_line_id=second_source.pk,
+            requested_quantity="1.000", original_unit_price="10.00", original_unit_cost="3.0000",
+        )
+        keep_piece = ReturnPieceDetail.objects.create(
+            return_line=keep, piece_code=f"26-02-{int(self.token[:6], 16) % 800000 + 100001:06d}",
+            original_invoice_line_id=second_source.pk,
+        )
+        response = self.client.patch(f"/api/returns/{header.pk}/", {"action":"remove_line","line_id":line.pk}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(ReturnLine.objects.filter(pk=line.pk).exists())
+        self.assertFalse(ReturnPieceDetail.objects.filter(pk=piece.pk).exists())
+        self.assertTrue(ReturnLine.objects.filter(pk=keep.pk).exists())
+        self.assertTrue(ReturnPieceDetail.objects.filter(pk=keep_piece.pk).exists())
+        self.assertTrue(AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="lines_removed").exists())
+
+    def test_open_return_invoice_can_be_removed_without_touching_other_invoice_lines(self):
+        from .models import ReturnPieceDetail, AuditLog
+        second = SalesInvoice.objects.create(
+            invoice_no=f"SI2-{self.token}", customer=self.customer, branch=self.branch,
+            invoice_date=date(2026, 1, 15), status="posted", total_amount="50.00",
+        )
+        second_line = SalesInvoiceLine.objects.create(
+            invoice=second, item=self.item, quantity="2.000", unit_price="25.00", original_unit_cost="8.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        remove = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        keep = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=second_line.pk,
+            requested_quantity="1.000", original_unit_price="25.00", original_unit_cost="8.0000",
+        )
+        ReturnPieceDetail.objects.create(return_line=remove, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+2:06d}", original_invoice_line_id=self.invoice_line.pk)
+        ReturnPieceDetail.objects.create(return_line=keep, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+3:06d}", original_invoice_line_id=second_line.pk)
+        response = self.client.patch(f"/api/returns/{header.pk}/", {"action":"remove_invoice","invoice_id":self.invoice.pk}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(ReturnLine.objects.filter(pk=keep.pk).exists())
+        self.assertFalse(ReturnLine.objects.filter(pk=remove.pk).exists())
+        header.refresh_from_db()
+        self.assertEqual(header.original_sales_invoice_id, second.pk)
+        self.assertTrue(AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="invoice_removed").exists())
+
+    def test_open_return_quantity_edit_adjusts_piece_records_and_checks_source_limit(self):
+        from .models import ReturnPieceDetail
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        ReturnPieceDetail.objects.create(return_line=line, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+4:06d}", original_invoice_line_id=self.invoice_line.pk)
+        ReturnPieceDetail.objects.create(return_line=line, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+5:06d}", original_invoice_line_id=self.invoice_line.pk)
+        response = self.client.patch(f"/api/returns/{header.pk}/", {"action":"update_quantity","line_id":line.pk,"requested_quantity":"3"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("3"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 3)
+        too_many = self.client.patch(f"/api/returns/{header.pk}/", {"action":"update_quantity","line_id":line.pk,"requested_quantity":"6"}, format="json")
+        self.assertEqual(too_many.status_code, 400)
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 3)
+
+    def test_return_creation_rolls_back_header_lines_and_pieces_on_late_failure(self):
+        from unittest.mock import patch
+        from .models import ReturnPieceDetail
+        return_no = f"ROLLBACK-{self.token}"
+        with patch("core.api.AuditLog.objects.create", side_effect=ValueError("simulated audit failure")):
+            response = self.client.post("/api/returns/", {
+                "return_type": "sales", "invoice_id": self.invoice.pk,
+                "return_no": return_no, "request_date": "2026-02-10",
+                "warehouse_id": self.warehouse.pk,
+                "lines": [{"source_line_id": self.invoice_line.pk,
+                           "requested_quantity": "1", "pieces": [{}]}],
+            }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
+        self.assertFalse(ReturnLine.objects.filter(return_header__return_no=return_no).exists())
+        self.assertFalse(ReturnPieceDetail.objects.filter(return_line__return_header__return_no=return_no).exists())
 
     def test_invalid_return_quantity_does_not_leave_a_header(self):
         return_no = f"API-BAD-{self.token}"
