@@ -920,6 +920,10 @@ class ReturnDetailAPIView(APIView):
                        or ReturnCalculation.objects.filter(return_line=row).exists() for row in rows):
                     raise ValueError("لا يمكن تعديل بيانات فاتورة بدأ فحص أصنافها.")
                 group.update(external_invoice_no=new_no, original_invoice_date=new_date)
+                if not header.original_sales_invoice_id and not header.original_purchase_invoice_id and header.external_invoice_no == old_no and header.original_invoice_date == old_date:
+                    header.external_invoice_no = new_no
+                    header.original_invoice_date = new_date
+                    header.save(update_fields=["external_invoice_no", "original_invoice_date"])
                 AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="external_invoice_updated",
                                         details={"previous_invoice_no": old_no, "previous_invoice_date": str(old_date),
                                                  "invoice_no": new_no, "invoice_date": str(new_date),
@@ -983,6 +987,12 @@ class ReturnDetailAPIView(APIView):
                             external_invoice_no=invoice_no, original_invoice_date=invoice_date,
                         )
                     removed_ids = remove_lines(lines_to_remove)
+                    if not invoice and not header.original_sales_invoice_id and not header.original_purchase_invoice_id and header.external_invoice_no == invoice_no and header.original_invoice_date == invoice_date:
+                        remaining = header.lines.order_by("id").first()
+                        header.external_invoice_no = remaining.external_invoice_no if remaining else None
+                        header.original_invoice_date = (remaining.original_invoice_date if remaining and remaining.original_invoice_date else header.request_date)
+                        header.no_invoice_reason = header.no_invoice_reason or "تمت إزالة الفاتورة الخارجية من أمر المرتجع."
+                        header.save(update_fields=["external_invoice_no", "original_invoice_date", "no_invoice_reason"])
                     if invoice and header.return_type == "sales" and header.original_sales_invoice_id == invoice.pk:
                         remaining_source = ReturnLine.objects.filter(return_header=header, original_invoice_line_id__isnull=False).values_list("original_invoice_line_id", flat=True)
                         next_invoice_line = SalesInvoiceLine.objects.filter(pk__in=remaining_source).select_related("invoice").first()
