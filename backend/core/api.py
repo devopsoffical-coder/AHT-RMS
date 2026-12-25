@@ -894,6 +894,103 @@ class ReturnDetailAPIView(APIView):
         header = get_object_or_404(ReturnHeader.objects.select_for_update(), pk=return_id)
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
+        edit_action = request.data.get("action")
+        if edit_action in ("remove_line", "remove_invoice", "update_quantity"):
+            if header.status not in ("received", "inspecting"):
+                return _error("لا يمكن تعديل أمر المرتجع بعد احتسابه أو اعتماده أو ترحيله.")
+            try:
+                def ensure_removable(line):
+                    if line.accepted_quantity or line.rejected_quantity:
+                        raise ValueError("لا يمكن حذف أو تعديل صنف بدأ فحصه.")
+                    if line.pieces.exclude(inspection_status="pending").exists():
+                        raise ValueError("لا يمكن حذف أو تعديل صنف تم فحص إحدى قطعه.")
+                    if ReturnCalculation.objects.filter(return_line=line).exists():
+                        raise ValueError("لا يمكن تعديل صنف له نتيجة احتساب محفوظة.")
+                    if ReturnLine.objects.filter(source_customer_return_line=line).exists():
+                        raise ValueError("لا يمكن حذف مرتجع عميل مرتبط بمرتجع مشتريات.")
+                def remove_lines(lines):
+                    rows = list(lines.select_for_update())
+                    if not rows:
+                        raise ValueError("لم يتم العثور على أصناف مرتبطة بالاختيار.")
+                    if header.lines.count() - len(rows) < 1:
+                        raise ValueError("لا يمكن حذف كل الأصناف؛ يجب أن يحتوي أمر المرتجع على صنف واحد على الأقل.")
+                    for row in rows:
+                        ensure_removable(row)
+                    for row in rows:
+                        row.pieces.all().delete()
+                        row.delete()
+                    return [row.pk for row in rows]
+
+                if edit_action == "remove_line":
+                    line = get_object_or_404(ReturnLine.objects.select_for_update(), pk=int(request.data.get("line_id") or 0), return_header=header)
+                    removed_ids = remove_lines(ReturnLine.objects.filter(pk=line.pk))
+                    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="lines_removed",
+                                            details={"line_ids": removed_ids, "reason": "manual_line_removal"})
+                elif edit_action == "remove_invoice":
+                    invoice_id = int(request.data.get("invoice_id") or 0)
+                    if header.return_type == "sales":
+                        invoice = get_object_or_404(SalesInvoice, pk=invoice_id, status="posted",
+                                                    customer_id=header.customer_id, branch_id=header.branch_id)
+                        source_ids = SalesInvoiceLine.objects.filter(invoice=invoice).values_list("pk", flat=True)
+                    else:
+                        invoice = get_object_or_404(PurchaseInvoice, pk=invoice_id, status="posted",
+                                                    supplier_id=header.supplier_id, branch_id=header.branch_id)
+                        source_ids = PurchaseInvoiceLine.objects.filter(invoice=invoice).values_list("pk", flat=True)
+                    removed_ids = remove_lines(ReturnLine.objects.filter(return_header=header, original_invoice_line_id__in=source_ids))
+                    if header.return_type == "sales" and header.original_sales_invoice_id == invoice.pk:
+                        remaining_source = ReturnLine.objects.filter(return_header=header, original_invoice_line_id__isnull=False).values_list("original_invoice_line_id", flat=True)
+                        next_invoice_line = SalesInvoiceLine.objects.filter(pk__in=remaining_source).select_related("invoice").first()
+                        header.original_sales_invoice = next_invoice_line.invoice if next_invoice_line else None
+                        if next_invoice_line:
+                            header.original_invoice_date = next_invoice_line.invoice.invoice_date
+                            header.external_invoice_no = next_invoice_line.invoice.invoice_no
+                        header.save(update_fields=["original_sales_invoice", "original_invoice_date", "external_invoice_no"])
+                    elif header.return_type == "purchase" and header.original_purchase_invoice_id == invoice.pk:
+                        header.original_purchase_invoice = None
+                        remaining = header.lines.order_by("id").first()
+                        header.original_invoice_date = remaining.original_invoice_date if remaining else None
+                        header.external_invoice_no = remaining.external_invoice_no if remaining else None
+                        header.save(update_fields=["original_purchase_invoice", "original_invoice_date", "external_invoice_no"])
+                    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="invoice_removed",
+                                            details={"invoice_id": invoice.pk, "invoice_no": invoice.invoice_no, "line_ids": removed_ids})
+                else:
+                    line = get_object_or_404(ReturnLine.objects.select_for_update().select_related("item"), pk=int(request.data.get("line_id") or 0), return_header=header)
+                    ensure_removable(line)
+                    quantity = _decimal(request.data.get("requested_quantity"), "الكمية")
+                    if quantity <= 0 or quantity != quantity.to_integral_value():
+                        return _error("الكمية يجب أن تكون عددًا صحيحًا أكبر من صفر.")
+                    if line.original_invoice_line_id:
+                        available = _available_source_quantity(line.original_invoice_line_id, header.return_type) + line.requested_quantity
+                        if quantity > available:
+                            return _error(f"الكمية تتجاوز المتاح من الفاتورة الأصلية ({available}).")
+                    if line.source_customer_return_line_id:
+                        reserved = ReturnLine.objects.filter(
+                            source_customer_return_line_id=line.source_customer_return_line_id,
+                            return_header__status__in=["received", "inspecting", "calculated", "approved", "posted"],
+                        ).exclude(pk=line.pk).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+                        source = ReturnLine.objects.get(pk=line.source_customer_return_line_id)
+                        if quantity > source.accepted_quantity - reserved:
+                            return _error("الكمية تتجاوز المتاح من مرتجع العميل المصدر.")
+                    pieces = list(line.pieces.select_for_update().order_by("id"))
+                    if line.item.consumption_date_basis == "production" and quantity > len(pieces):
+                        return _error("الصنف يتطلب تاريخ إنتاج لكل قطعة جديدة؛ احذف الصنف وأعد إضافته مع تفاصيل القطع.")
+                    if quantity < len(pieces):
+                        for piece in pieces[int(quantity):]:
+                            piece.delete()
+                    elif quantity > len(pieces):
+                        for _ in range(int(quantity) - len(pieces)):
+                            ReturnPieceDetail.objects.create(
+                                return_line=line, piece_code=_next_piece_code(header.request_date),
+                                original_invoice_line_id=line.original_invoice_line_id,
+                            )
+                    previous = str(line.requested_quantity)
+                    line.requested_quantity = quantity
+                    line.save(update_fields=["requested_quantity"])
+                    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="line_quantity_updated",
+                                            details={"line_id": line.pk, "previous_quantity": previous, "requested_quantity": str(quantity)})
+                return Response(_return_data(header))
+            except (TypeError, ValueError, ValidationError, IntegrityError) as exc:
+                return _error(getattr(exc, "message", str(exc)))
         if set(request.data.keys()) == {"line_id", "external_invoice_no"}:
             try:
                 line = ReturnLine.objects.select_for_update().get(pk=int(request.data["line_id"]), return_header=header)
