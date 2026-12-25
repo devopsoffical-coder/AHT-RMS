@@ -15,7 +15,7 @@ const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", m
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الموردون المرتبطون",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الشركات المرتبطة",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
   customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"مديونية افتتاحية (مستحق على العميل)",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],
@@ -70,6 +70,7 @@ export default function MasterData() {
       await request(url, { method: editing === null ? "POST" : "PATCH", body: JSON.stringify(form) });
       setNotice(editing === null ? "تمت إضافة السجل بنجاح." : "تم حفظ التعديلات بنجاح.");
       setForm(empty(kind)); setEditing(null); await load();
+      if (kind === "suppliers") { setSuppliers(await request<Row[]>("/api/master-data/suppliers/")); }
       if (["branches","categories","units"].includes(kind)) {
         const [b,c,u] = await Promise.all([request<Row[]>("/api/master-data/branches/"),request<Row[]>("/api/master-data/categories/"),request<Row[]>("/api/master-data/units/")]);
         setBranches(b); setCategories(c); setUnits(u);
@@ -113,7 +114,7 @@ export default function MasterData() {
     {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
       {fields[kind].map(field => <label key={field.key}>{field.label}
-        {field.type === "suppliers" ? <select multiple value={(Array.isArray(form[field.key]) ? form[field.key] as number[] : []).map(String)} onChange={e => setForm(p => ({...p,[field.key]:Array.from(e.target.selectedOptions, option => Number(option.value))}))}>{suppliers.map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.name)}</option>)}</select>
+        {field.type === "suppliers" ? <div role="group" aria-label="الشركات المرتبطة">{suppliers.length === 0 && <span className="muted">لا توجد شركات نشطة. أضف شركة من البيانات الأساسية أولًا.</span>}{suppliers.map(option => { const id = Number(option.id); const selected = (Array.isArray(form[field.key]) ? form[field.key] as number[] : []).map(Number); return <label key={String(option.id)}><input type="checkbox" checked={selected.includes(id)} onChange={e => setForm(p => { const current = (Array.isArray(p[field.key]) ? p[field.key] as number[] : []).map(Number); return {...p,[field.key]:e.target.checked ? [...new Set([...current,id])] : current.filter(value=>value!==id)}; })}/>{String(option.name)}</label>; })}</div>
         : field.type === "basis" ? <select value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
         : field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
