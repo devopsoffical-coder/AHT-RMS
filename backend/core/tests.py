@@ -1178,15 +1178,21 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         }, format="json")
         self.assertEqual(edited.status_code, 200, edited.data)
         first.refresh_from_db()
+        header.refresh_from_db()
         self.assertEqual(first.external_invoice_no, "EXT-NEW")
         self.assertEqual(first.original_invoice_date, date(2026, 1, 3))
+        self.assertEqual(header.external_invoice_no, "EXT-NEW")
+        self.assertEqual(header.original_invoice_date, date(2026, 1, 3))
         removed = self.client.patch(f"/api/returns/{header.pk}/", {
-            "action":"remove_invoice", "external_invoice_no":"EXT-DELETE",
-            "original_invoice_date":"2026-01-02",
+            "action":"remove_invoice", "external_invoice_no":"EXT-NEW",
+            "original_invoice_date":"2026-01-03",
         }, format="json")
         self.assertEqual(removed.status_code, 200, removed.data)
-        self.assertTrue(ReturnLine.objects.filter(pk=first.pk).exists())
-        self.assertFalse(ReturnLine.objects.filter(pk=second.pk).exists())
+        self.assertFalse(ReturnLine.objects.filter(pk=first.pk).exists())
+        self.assertTrue(ReturnLine.objects.filter(pk=second.pk).exists())
+        header.refresh_from_db()
+        self.assertEqual(header.external_invoice_no, "EXT-DELETE")
+        self.assertEqual(header.original_invoice_date, date(2026, 1, 2))
 
     def test_open_return_line_can_be_removed_with_piece_history_audit(self):
         from .models import ReturnPieceDetail, AuditLog
