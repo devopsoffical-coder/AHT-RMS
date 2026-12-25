@@ -98,6 +98,56 @@ class RoleEnforcementTests(TestCase):
         allowed = client.get(reverse("return-list-create"))
         self.assertEqual(allowed.status_code, 200)
 
+    
+    def test_customer_permissions_cannot_read_supplier_ledgers_or_settlements(self):
+        user = get_user_model().objects.create_user(
+            username="customer-ledger-viewer", password="Customer-Viewer-Password-2026!",
+        )
+        customer_permissions = Permission.objects.filter(
+            content_type__app_label="core",
+            codename__in=[
+                "view_customerbalancetransaction",
+                "view_salesinvoice",
+            ],
+        )
+        group = Group.objects.create(name="Customer Ledger Viewers")
+        group.permissions.set(customer_permissions)
+        user.groups.add(group)
+        client = Client()
+        client.force_login(user)
+
+        self.assertEqual(client.get("/api/party-balances/?type=customers").status_code, 200)
+        self.assertEqual(client.get("/api/party-balances/?type=suppliers").status_code, 403)
+        self.assertEqual(client.get("/api/party-ledger/?type=customers&party_id=1").status_code, 200)
+        self.assertEqual(client.get("/api/party-ledger/?type=suppliers&party_id=1").status_code, 403)
+        self.assertEqual(client.get("/api/party-settlements/?type=customers").status_code, 200)
+        self.assertEqual(client.get("/api/party-settlements/?type=suppliers").status_code, 403)
+        self.assertEqual(client.get("/api/party-open-invoices/?type=suppliers&party_id=1").status_code, 403)
+
+    def test_financial_account_permissions_separate_view_and_create(self):
+        user = get_user_model().objects.create_user(
+            username="cash-account-operator", password="Cash-Operator-Password-2026!",
+        )
+        add_permission = Permission.objects.get(
+            content_type__app_label="core", codename="add_financialaccount",
+        )
+        group = Group.objects.create(name="Financial Account Creators")
+        group.permissions.add(add_permission)
+        user.groups.add(group)
+        client = Client()
+        client.force_login(user)
+
+        response = client.post(
+            "/api/financial-accounts/",
+            data=json.dumps({
+                "name": "خزينة صلاحية اختبار", "account_type": "cash",
+                "currency_code": "EGP", "opening_balance": "0.00",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201, response.json())
+        self.assertEqual(client.get("/api/financial-accounts/").status_code, 403)
+
     def test_superuser_bypasses_module_permissions(self):
         admin = get_user_model().objects.create_superuser(
             username="root-role-bypass", password="Root-Password-2026!",
