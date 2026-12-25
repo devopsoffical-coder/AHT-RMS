@@ -607,7 +607,7 @@ function DashboardApp() {
               <label>مخزن الاستلام<select value={supplierGoodsWarehouseId} onChange={e => { setSupplierGoodsWarehouseId(e.target.value); setSupplierActionKey(null); }}><option value="">اختر المخزن</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
               <label>كمية البضاعة البديلة<input type="number" min="0.001" step="0.001" value={supplierGoodsQuantity} onChange={e => { setSupplierGoodsQuantity(e.target.value); setSupplierActionKey(null); }} placeholder="0.000"/></label>
               <label>تكلفة الوحدة المتفق عليها<input type="number" min="0.0001" step="0.0001" value={supplierGoodsUnitCost} onChange={e => { setSupplierGoodsUnitCost(e.target.value); setSupplierActionKey(null); }} placeholder="0.0000"/></label>
-              <label>المبلغ النقدي المستلم<input type="number" min="0" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
+              <label>المبلغ النقدي المستلم<input type="number" min="0" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); }} placeholder="0.00"/></label>
             </div>
             <div className="quick-actions"><button className="primary" disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCombined()}>تسجيل استلام البضاعة والنقدية معًا</button></div>
             <div className="field-hint">قيمة البضاعة تُحسب من الكمية × تكلفة الوحدة المتفق عليها، وتُضاف للمخزون في مخزن الاستلام. لا يمكن أن يتجاوز إجمالي البضاعة والنقد رصيد المورد المتاح.</div>
