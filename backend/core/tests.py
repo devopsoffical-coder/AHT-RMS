@@ -103,7 +103,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         )
         line = ReturnLine.objects.create(
             return_header=header, item=self.item, requested_quantity=Decimal("1"),
-            original_unit_price=Decimal("20.00"),
+            original_unit_price=Decimal("20.00"), original_unit_cost=Decimal("7.5000"),
         )
         existing_code = f"98-07-{int(self.token[-6:], 16) % 1000000:06d}"
         ReturnPieceDetail.objects.create(
