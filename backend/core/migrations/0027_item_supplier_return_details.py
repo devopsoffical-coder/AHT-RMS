@@ -57,7 +57,7 @@ class Migration(migrations.Migration):
         database_operations=[migrations.RunSQL(FORWARD, REVERSE)],
         state_operations=[
             migrations.CreateModel(name="ItemSupplierLink", fields=[
-                ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
                 ("created_at", __import__("django").db.models.DateTimeField(auto_now_add=True)),
                 ("is_active", __import__("django").db.models.BooleanField(default=True)),
                 ("is_preferred", __import__("django").db.models.BooleanField(default=False)),
