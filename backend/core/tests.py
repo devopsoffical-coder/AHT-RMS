@@ -80,6 +80,38 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 {"pieces": [{"piece_code": "98-07-150"}]}, self.item.pk, Decimal("1"), date(2098, 7, 1)
             )
 
+    def test_manual_piece_code_rejects_duplicate_within_same_request(self):
+        from .api import _prepare_return_pieces
+        with self.assertRaisesMessage(ValueError, "كود القطعة مكرر"):
+            _prepare_return_pieces(
+                {"pieces": [
+                    {"piece_code": "98-07-000151"},
+                    {"piece_code": "98-07-000151"},
+                ]},
+                self.item.pk, Decimal("2"), date(2098, 7, 1),
+            )
+
+    def test_manual_piece_code_rejects_code_already_saved_globally(self):
+        from .api import _prepare_return_pieces
+        from .models import ReturnPieceDetail
+        header = ReturnHeader.objects.create(
+            return_no=f"RET-{self.token}", return_type="sales",
+            customer=self.customer, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2098, 7, 1),
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=Decimal("1"),
+            original_unit_price=Decimal("20.00"),
+        )
+        ReturnPieceDetail.objects.create(
+            return_line=line, piece_code="98-07-990001",
+        )
+        with self.assertRaisesMessage(ValueError, "أحد أكواد القطع مستخدم بالفعل"):
+            _prepare_return_pieces(
+                {"pieces": [{"piece_code": "98-07-990001"}]},
+                self.item.pk, Decimal("1"), date(2098, 7, 1),
+            )
+
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
