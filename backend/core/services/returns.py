@@ -259,8 +259,12 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
         requested_sources = {}
         for line in lines:
-            if not line.source_customer_return_line_id or line.accepted_quantity <= 0:
+            if line.accepted_quantity <= 0:
                 continue
+            if not line.source_customer_return_line_id:
+                raise ValidationError(
+                    "لا يمكن ترحيل مرتجع المورد إلا لبضاعة سبق قبولها في مرتجع عميل مرحّل؛ اختر مصدر مرتجع العميل لكل صنف."
+                )
             source = sources[line.source_customer_return_line_id]
             source_header = ReturnHeader.objects.get(pk=source.return_header_id)
             if source_header.return_type != "sales" or source_header.status != "posted":
