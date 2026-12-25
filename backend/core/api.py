@@ -77,7 +77,7 @@ def _return_data(header):
         calc = getattr(line, "calculation", None)
         lines.append({
             "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
-            "item_name": line.item.name, "source_line_id": line.original_invoice_line_id,
+            "item_name": line.item.name, "item_model": line.item.model, "source_line_id": line.original_invoice_line_id,
             "requested_quantity": str(line.requested_quantity),
             "accepted_quantity": str(line.accepted_quantity),
             "rejected_quantity": str(line.rejected_quantity),
@@ -128,7 +128,7 @@ class LookupAPIView(APIView):
         elif kind == "suppliers":
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "items":
-            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "unit_id")
+            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "model", "unit_id")
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
@@ -411,7 +411,7 @@ class InvoiceLookupAPIView(APIView):
                 "party_name": inv.customer.name,
                 "lines": [{
                     "source_line_id": line.id, "item_id": line.item_id,
-                    "item_code": line.item.code, "item_name": line.item.name,
+                    "item_code": line.item.code, "item_name": line.item.name, "item_model": line.item.model,
                     "quantity": str(line.quantity), "unit_price": str(line.unit_price),
                     "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
                     "available_quantity": str(_available_source_quantity(line.id, "sales")),
@@ -427,7 +427,7 @@ class InvoiceLookupAPIView(APIView):
                 "party_name": inv.supplier.name,
                 "lines": [{
                     "source_line_id": line.id, "item_id": line.item_id,
-                    "item_code": line.item.code, "item_name": line.item.name,
+                    "item_code": line.item.code, "item_name": line.item.name, "item_model": line.item.model,
                     "quantity": str(line.quantity), "unit_price": str(line.unit_cost),
                     "available_quantity": str(_available_source_quantity(line.id, "purchase")),
                 } for line in inv.lines.select_related("item").all()],
@@ -460,7 +460,7 @@ class ConsumptionPolicyAPIView(APIView):
         )
         return Response([{
             "id": rule.pk, "item_id": rule.item_id, "item_code": rule.item.code,
-            "item_name": rule.item.name, "effective_from": rule.effective_from.isoformat(),
+            "item_name": rule.item.name, "item_model": rule.item.model, "effective_from": rule.effective_from.isoformat(),
             "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
             "is_active": rule.is_active,
             "tiers": [{
@@ -533,7 +533,7 @@ class ConsumptionPolicyAPIView(APIView):
                 },
             )
             return Response({
-                "id": rule.pk, "item_id": item.pk, "item_name": item.name,
+                "id": rule.pk, "item_id": item.pk, "item_name": item.name, "item_model": item.model,
                 "effective_from": rule.effective_from.isoformat(),
                 "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
                 "is_active": rule.is_active,
