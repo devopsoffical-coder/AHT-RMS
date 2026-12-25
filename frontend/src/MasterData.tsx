@@ -118,7 +118,7 @@ export default function MasterData() {
         : field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
           <select required={field.required} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}>
-            <option value="">— اختر —</option>{(field.type === "category" ? categories : field.type === "unit" ? units : branches).map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.code ? option.code + " · " : "")}{String(option.name)}</option>)}
+            <option value="">— اختر —</option>{(field.type === "category" ? categories : field.type === "unit" ? units : branches).map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.code ? String(option.code) + " · " : "")}{String(option.name)}</option>)}
           </select>
         : <input required={field.required} type={field.type || "text"} step={field.key === "warranty_months" ? "1" : field.type === "number" ? "0.01" : undefined} min={field.key === "warranty_months" ? "1" : undefined} max={field.key === "warranty_months" ? "36" : undefined} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}/>}
       </label>)}
