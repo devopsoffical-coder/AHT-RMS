@@ -56,8 +56,8 @@ def user_collection(request):
     first_name = str(data.get("first_name", "")).strip()
     password = data.get("password", "")
     role_id = data.get("role_id")
-    if not username or not first_name or not isinstance(password, str):
-        return JsonResponse({"error": "اسم المستخدم والاسم الكامل وكلمة المرور مطلوبة."}, status=400)
+    if not username or not first_name or not isinstance(password, str) or len(password) < 14:
+        return JsonResponse({"error": "اسم المستخدم والاسم الكامل وكلمة المرور (14 حرفًا على الأقل) مطلوبة."}, status=400)
     if User.objects.filter(username=username).exists():
         return JsonResponse({"error": "اسم المستخدم مستخدم بالفعل."}, status=409)
     try:
@@ -113,8 +113,8 @@ def user_detail(request, user_id):
                 user.is_active = data["is_active"]
             if "password" in data:
                 password = data["password"]
-                if not isinstance(password, str) or not password:
-                    return JsonResponse({"error": "كلمة المرور غير صحيحة."}, status=400)
+                if not isinstance(password, str) or len(password) < 14:
+                    return JsonResponse({"error": "كلمة المرور يجب ألا تقل عن 14 حرفًا."}, status=400)
                 validate_password(password, user=user)
                 user.set_password(password)
             target_group = None
