@@ -89,6 +89,9 @@ def _return_data(header):
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
+                "consumption_rate_or_unit": str(calc.consumption_rate_or_unit),
+                "invoice_date_snapshot": calc.invoice_date_snapshot.isoformat(),
+                "calculation_date": calc.calculation_date.isoformat(),
                 "accepted_gross": str(calc.accepted_gross),
                 "consumption_amount": str(calc.consumption_amount),
                 "customer_due": str(calc.customer_due),
