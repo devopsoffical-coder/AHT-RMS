@@ -74,3 +74,34 @@ class UserAndRoleManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("users", response.json())
         self.assertNotIn("password", json.dumps(response.json()).lower())
+
+
+class RoleEnforcementTests(TestCase):
+    def test_group_permissions_control_return_api_access(self):
+        User = get_user_model()
+        user = User.objects.create_user(
+            username="limited-operator", password="Limited-Operator-Password-2026!",
+        )
+        client = Client()
+        client.force_login(user)
+        denied = client.get(reverse("return-list-create"))
+        self.assertEqual(denied.status_code, 403)
+
+        from django.contrib.auth.models import Permission
+        permission = Permission.objects.get(
+            content_type__app_label="core",
+            codename="view_returnheader",
+        )
+        group = Group.objects.create(name="Return Viewer")
+        group.permissions.add(permission)
+        user.groups.add(group)
+        allowed = client.get(reverse("return-list-create"))
+        self.assertEqual(allowed.status_code, 200)
+
+    def test_superuser_bypasses_module_permissions(self):
+        admin = get_user_model().objects.create_superuser(
+            username="root-role-bypass", password="Root-Password-2026!",
+        )
+        client = Client()
+        client.force_login(admin)
+        self.assertEqual(client.get(reverse("return-list-create")).status_code, 200)
