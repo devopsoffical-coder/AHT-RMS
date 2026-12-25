@@ -262,8 +262,10 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if line.accepted_quantity <= 0:
                 continue
             if not line.source_customer_return_line_id:
+                if line.original_invoice_line_id:
+                    continue
                 raise ValidationError(
-                    "لا يمكن ترحيل مرتجع المورد إلا لبضاعة سبق قبولها في مرتجع عميل مرحّل؛ اختر مصدر مرتجع العميل لكل صنف."
+                    "لا يمكن ترحيل مرتجع المورد لصنف غير مرتبط بفاتورة مشتريات أصلية أو بمرتجع عميل مرحّل."
                 )
             source = sources[line.source_customer_return_line_id]
             source_header = ReturnHeader.objects.get(pk=source.return_header_id)
