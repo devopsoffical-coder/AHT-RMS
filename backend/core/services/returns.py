@@ -21,6 +21,8 @@ from ..models import (
     ReturnCalculation,
     ReturnHeader,
     ReturnLine,
+    SalesInvoiceLine,
+    PurchaseInvoiceLine,
     ReturnPieceDetail,
     StockMovement,
     Supplier,
@@ -188,6 +190,11 @@ def calculate_return(
 
     results: list[ReturnCalculation] = []
     for line in lines:
+        line_invoice_date = invoice_date
+        if line.original_invoice_line_id:
+            source_model = SalesInvoiceLine if header.return_type == "sales" else PurchaseInvoiceLine
+            line_invoice_date = source_model.objects.get(pk=line.original_invoice_line_id).invoice.invoice_date
+        invoice_date = line_invoice_date
         gross = money(line.accepted_quantity * line.original_unit_price)
         consumption = ZERO
         applied_tier = None
