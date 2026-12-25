@@ -24,7 +24,8 @@ from .services.invoices import post_invoice
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
-    refund_supplier_credit, supplier_available_credit, use_supplier_credit,\n    receive_supplier_credit_settlement,
+    refund_supplier_credit, supplier_available_credit, use_supplier_credit,
+    receive_supplier_credit_settlement,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
 
