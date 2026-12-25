@@ -31,12 +31,12 @@ nav button.nav-active,nav button:hover:not(:disabled),nav a.active,nav a:hover{b
 .header-meta b,.status{background:var(--soft);color:var(--text)}
 .invoice-line{border-color:var(--border)}
 /* The authentication and initial setup screens currently use inline styles. */
-main[style*="place-items: center"]{background:var(--bg)!important;color:var(--text)!important}
-main[style*="place-items: center"] form{background:var(--surface)!important;color:var(--text)!important;box-shadow:0 24px 70px var(--shadow)!important}
-main[style*="place-items: center"] h1,main[style*="place-items: center"] h3,main[style*="place-items: center"] label{color:var(--text)!important}
-main[style*="place-items: center"] p,main[style*="place-items: center"] small{color:var(--muted)!important}
-main[style*="place-items: center"] input,main[style*="place-items: center"] textarea{background:var(--surface2)!important;border-color:var(--border)!important;color:var(--text)!important}
-main[style*="place-items: center"] button[type="submit"]{background:var(--accent)!important;color:var(--accent-text)!important}
+.auth-screen{background:var(--bg)!important;color:var(--text)!important}
+.auth-screen .auth-card{background:var(--surface)!important;color:var(--text)!important;box-shadow:0 24px 70px var(--shadow)!important}
+.auth-screen h1,.auth-screen h3,.auth-screen label{color:var(--text)!important}
+.auth-screen p,.auth-screen small{color:var(--muted)!important}
+.auth-screen input,.auth-screen textarea{background:var(--surface2)!important;border-color:var(--border)!important;color:var(--text)!important}
+.auth-screen button[type="submit"]{background:var(--accent)!important;color:var(--accent-text)!important}
 .theme-picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
 .theme-option{display:flex;align-items:center;gap:12px;text-align:right;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface2);color:var(--text);cursor:pointer;font:inherit}
 .theme-option[aria-pressed="true"]{border:2px solid var(--accent);background:var(--soft)}
