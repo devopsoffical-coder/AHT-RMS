@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -5,7 +6,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice, ReturnHeader
 
 
 class InvoiceManagementApiTests(APITestCase):
@@ -498,6 +499,9 @@ class InvoiceManagementApiTests(APITestCase):
         lines = list(ReturnLine.objects.filter(return_header_id=response.data["id"]).order_by("id"))
         self.assertEqual([line.external_invoice_no for line in lines], ["OLD-1", "OLD-2"])
         self.assertEqual([str(line.original_invoice_date) for line in lines], ["2026-06-01", "2026-07-01"])
+        header = ReturnHeader.objects.get(pk=response.data["id"])
+        self.assertEqual(header.external_invoice_no, "OLD-1")
+        self.assertEqual(header.original_invoice_date, date(2026, 6, 1))
 
     def test_manual_purchase_return_rejects_stock_without_customer_return_source(self):
         supplier = Supplier.objects.create(
