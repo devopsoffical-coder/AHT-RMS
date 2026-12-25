@@ -438,7 +438,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
         approve_return(return_id=header.pk)
-        with self.assertRaisesMessage(ValidationError, "مرتجع عميل مرحّل"):
+        with self.assertRaisesMessage(ValidationError, "فاتورة مشتريات أصلية أو بمرتجع عميل مرحّل"):
             post_return(return_id=header.pk, idempotency_key=f"source-required-{self.token}")
 
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
