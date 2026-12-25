@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
@@ -13,6 +14,9 @@ class InvoiceManagementApiTests(APITestCase):
             username=f"invoice-api-{uuid4().hex[:8]}",
             password="Test-Only-Password-2026!",
         )
+        role = Group.objects.create(name=f"invoice-test-role-{uuid4().hex[:8]}")
+        role.permissions.set(Permission.objects.filter(content_type__app_label="core"))
+        user.groups.add(role)
         self.client.force_authenticate(user=user)
         cash_account = self.client.post("/api/financial-accounts/", {
             "name": "خزينة اختبار", "account_type": "cash",
