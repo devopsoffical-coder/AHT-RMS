@@ -105,6 +105,8 @@ class Item(TimeStampedModel):
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT, db_column="unit_id")
     is_active = models.BooleanField(default=True)
     track_lot = models.BooleanField(default=False)
+    warranty_months = models.PositiveSmallIntegerField(blank=True, null=True)
+    consumption_date_basis = models.CharField(max_length=16, choices=[("invoice", "تاريخ الفاتورة"), ("production", "تاريخ الإنتاج")], default="invoice")
 
     class Meta:
         managed = False
@@ -392,3 +394,29 @@ class AuditLog(models.Model):
         managed = False
         db_table = "audit_logs"
         indexes = [models.Index(fields=["entity_type", "entity_id", "created_at"], name="ix_audit_entity_history")]
+
+
+class ItemSupplierLink(TimeStampedModel):
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id", related_name="supplier_links")
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id", related_name="item_links")
+    is_active = models.BooleanField(default=True)
+    is_preferred = models.BooleanField(default=False)
+
+    class Meta:
+        managed = False
+        db_table = "item_supplier_links"
+
+
+class ReturnPieceDetail(TimeStampedModel):
+    INSPECTION_CHOICES = [("pending", "قيد الفحص"), ("accepted", "مقبول"), ("rejected", "مرفوض")]
+    return_line = models.ForeignKey(ReturnLine, on_delete=models.PROTECT, db_column="return_line_id", related_name="pieces")
+    piece_code = models.CharField(max_length=50, unique=True)
+    original_invoice_line_id = models.BigIntegerField(blank=True, null=True)
+    production_date = models.DateField(blank=True, null=True)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id", blank=True, null=True)
+    inspection_status = models.CharField(max_length=12, choices=INSPECTION_CHOICES, default="pending")
+    rejection_reason = models.TextField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = "return_piece_details"
