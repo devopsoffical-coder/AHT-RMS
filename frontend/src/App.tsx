@@ -7,6 +7,7 @@ import FinancialAccounts from "./FinancialAccounts";
 import Maintenance from "./Maintenance";
 import AIAssistant from "./AIAssistant";
 import UserManagement from "./UserManagement";
+import NetworkSettings from "./NetworkSettings";
 import ReturnSettlements from "./ReturnSettlements";
 import { themes, readTheme, applyTheme } from "./themes";
 
@@ -96,7 +97,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (["view_itemconsumptionrule", "view_item", "add_itemconsumptionrule", "change_itemconsumptionrule"].every(hasPermission)) tabs.add("policies");
     if (["view_financialaccount", "add_financialaccount", "change_financialaccount"].every(hasPermission)) tabs.add("financial-accounts");
     if (hasPermission("view_stockmovement")) tabs.add("stock");
-    if (isSuperuser) tabs.add("users");
+    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); }
     return tabs;
   }, [permissions, isSuperuser, balanceTypes, settlementTypes]);
   useEffect(() => {
@@ -498,6 +499,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); setSelected(null); }}>⚙ الإعدادات</button>
           {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>}
           {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
+          {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); setSelected(null); }}>⌁ إعدادات الشبكة</button>}
           {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>}
           {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>}
 
@@ -505,7 +507,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
@@ -641,6 +643,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <FinancialAccounts />
         ) : tab === "users" ? (
           <UserManagement />
+        ) : tab === "network-settings" ? (
+          <NetworkSettings />
         ) : tab === "maintenance" ? (
           <Maintenance />
         ) : tab === "settings" ? (
@@ -651,7 +655,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               {visibleTabs.has("master") && <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>}
               {visibleTabs.has("policies") && <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>}
               {isSuperuser && <button className="settings-card" onClick={() => setTab("maintenance")}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
-              <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>هذه معلومات للعرض فقط حاليًا؛ لم يتم إنشاء واجهة لحفظ إعدادات عامة قابلة للتعديل بعد.</small></div>
+              {isSuperuser && <button className="settings-card" onClick={() => setTab("network-settings")}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
+              <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>يمكن الآن إدارة عناوين الشبكة والمصادر الموثوقة من صفحة إعدادات الشبكة.</small></div>
             </div>
           </section>
         ) : tab === "reports" ? (
