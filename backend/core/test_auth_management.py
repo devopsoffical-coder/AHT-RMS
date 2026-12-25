@@ -124,6 +124,22 @@ class RoleEnforcementTests(TestCase):
         self.assertEqual(client.get("/api/party-settlements/?type=suppliers").status_code, 403)
         self.assertEqual(client.get("/api/party-open-invoices/?type=suppliers&party_id=1").status_code, 403)
 
+    def test_sales_invoice_permission_does_not_grant_purchase_invoice_access(self):
+        user = get_user_model().objects.create_user(
+            username="sales-invoice-viewer", password="Sales-Viewer-Password-2026!",
+        )
+        permission = Permission.objects.get(
+            content_type__app_label="core", codename="view_salesinvoice",
+        )
+        group = Group.objects.create(name="Sales Invoice Viewers")
+        group.permissions.add(permission)
+        user.groups.add(group)
+        client = Client()
+        client.force_login(user)
+
+        self.assertEqual(client.get("/api/invoice-management/?type=sales").status_code, 200)
+        self.assertEqual(client.get("/api/invoice-management/?type=purchase").status_code, 403)
+
     def test_financial_account_permissions_separate_view_and_create(self):
         user = get_user_model().objects.create_user(
             username="cash-account-operator", password="Cash-Operator-Password-2026!",
