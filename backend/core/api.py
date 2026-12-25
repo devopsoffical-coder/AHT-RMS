@@ -1013,18 +1013,11 @@ class StockInquiryAPIView(APIView):
                     "SELECT sb.branch_id, b.name AS branch_name, "
                     "sb.warehouse_id, w.name AS warehouse_name, sb.item_id, "
                     "sb.item_code, sb.item_name, sb.on_hand_quantity, i.model, "
-                    "COALESCE(sv.stock_value, 0)::NUMERIC(14,2), "
-                    "CASE WHEN sb.on_hand_quantity <> 0 "
-                    "THEN (COALESCE(sv.stock_value, 0) / sb.on_hand_quantity)::NUMERIC(14,4) "
-                    "ELSE 0::NUMERIC(14,4) END "
+                    "sb.stock_value, sb.average_unit_cost "
                     "FROM v_stock_balances sb "
                     "JOIN branches b ON b.id = sb.branch_id "
                     "JOIN warehouses w ON w.id = sb.warehouse_id "
-                    "JOIN items i ON i.id = sb.item_id "
-                    "LEFT JOIN (SELECT warehouse_id, item_id, "
-                    "SUM(quantity * unit_cost * direction)::NUMERIC(14,2) AS stock_value "
-                    "FROM stock_movements GROUP BY warehouse_id, item_id) sv "
-                    "ON sv.warehouse_id = sb.warehouse_id AND sv.item_id = sb.item_id"
+                    "JOIN items i ON i.id = sb.item_id"
                     + where_sql +
                     " ORDER BY b.name, w.name, sb.item_name LIMIT 2000",
                     params,
