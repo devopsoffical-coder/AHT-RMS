@@ -191,7 +191,7 @@ def calculate_return(
     base_invoice_date = invoice_date
     results: list[ReturnCalculation] = []
     for line in lines:
-        line_invoice_date = base_invoice_date
+        line_invoice_date = line.original_invoice_date or base_invoice_date
         if line.original_invoice_line_id:
             source_model = SalesInvoiceLine if header.return_type == "sales" else PurchaseInvoiceLine
             line_invoice_date = source_model.objects.get(pk=line.original_invoice_line_id).invoice.invoice_date
