@@ -1010,6 +1010,12 @@ class ReturnDetailAPIView(APIView):
                     item = get_object_or_404(Item, pk=item_id, is_active=True)
                     if line.source_customer_return_line_id and item.pk != line.item_id:
                         raise ValueError("لا يمكن تغيير صنف مرتبط بمرتجع عميل مصدر.")
+                    if item.pk != line.item_id and ReturnLine.objects.filter(
+                        return_header=header, original_invoice_line_id__isnull=True,
+                        external_invoice_no=line.external_invoice_no,
+                        original_invoice_date=line.original_invoice_date, item=item,
+                    ).exclude(pk=line.pk).exists():
+                        raise ValueError("الصنف موجود بالفعل داخل مجموعة الفاتورة نفسها.")
                     price = _decimal(request.data.get("original_unit_price"), "سعر الوحدة")
                     cost_raw = request.data.get("original_unit_cost")
                     cost = _decimal(cost_raw, "تكلفة الوحدة") if cost_raw not in (None, "") else None
