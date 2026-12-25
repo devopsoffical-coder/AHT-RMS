@@ -892,6 +892,23 @@ class ReturnDetailAPIView(APIView):
         header = get_object_or_404(ReturnHeader.objects.select_for_update(), pk=return_id)
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
+        if set(request.data.keys()) == {"line_id", "external_invoice_no"}:
+            try:
+                line = ReturnLine.objects.select_for_update().get(pk=int(request.data["line_id"]), return_header=header)
+            except (TypeError, ValueError, ReturnLine.DoesNotExist):
+                return _error("الصنف المحدد غير موجود داخل أمر المرتجع.")
+            if line.original_invoice_line_id:
+                return _error("لا يمكن تغيير رقم الفاتورة الأصلية المرتبطة بالصنف.")
+            invoice_no = str(request.data.get("external_invoice_no") or "").strip()
+            if len(invoice_no) > 60:
+                return _error("رقم الفاتورة لا يجب أن يتجاوز 60 حرفًا.")
+            previous = line.external_invoice_no
+            line.external_invoice_no = invoice_no or None
+            line.save(update_fields=["external_invoice_no"])
+            AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="updated",
+                                    details={"line_id": line.pk, "previous_external_invoice_no": previous,
+                                             "external_invoice_no": line.external_invoice_no})
+            return Response(_return_data(header))
         if set(request.data.keys()) == {"line_id", "original_invoice_date"}:
             try:
                 line = ReturnLine.objects.select_for_update().get(pk=int(request.data["line_id"]), return_header=header)
