@@ -8,7 +8,8 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 
 from .models import (
-    Branch, Customer, CustomerBalanceTransaction, Item, ReturnCalculation,
+    Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
+    ItemConsumptionTier, ReturnCalculation,
     ReturnHeader, ReturnLine, StockMovement, Unit, Warehouse,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
@@ -27,6 +28,12 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.customer = Customer.objects.create(code=f"RSC-{self.token}", name="Settlement Customer")
         unit = Unit.objects.create(code=f"RSU-{self.token}", name="Piece")
         self.item = Item.objects.create(code=f"RSI-{self.token}", name="Replacement Item", unit=unit)
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 12, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="0.0000",
+        )
         self.header = ReturnHeader.objects.create(
             return_no=f"RSR-{self.token}", return_type="sales", customer=self.customer,
             branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 12, 1),
