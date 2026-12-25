@@ -896,6 +896,7 @@ class SupplierCreditAPIView(APIView):
                     supplier_id=supplier_id,
                     cash_amount=_decimal(request.data.get("cash_amount", "0"), "المبلغ النقدي"),
                     payment_method=str(request.data.get("payment_method", "")),
+                    financial_account_id=int(request.data.get("financial_account_id") or 0) or None,
                     document_reference=str(request.data.get("document_reference", "")),
                     goods_lines=request.data.get("goods_lines") or [],
                     idempotency_key=str(request.data.get("idempotency_key", "")),
