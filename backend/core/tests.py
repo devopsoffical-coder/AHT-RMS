@@ -386,16 +386,24 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
         customer = Customer.objects.create(code=f"CS-{self.token}", name="Source customer")
         supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
+        ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
         customer_return = ReturnHeader.objects.create(
             return_no=f"SR-SOURCE-{self.token}", return_type="sales", customer=customer,
-            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
-            status="posted",
+            original_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
         )
         source = ReturnLine.objects.create(
             return_header=customer_return, item=self.item, requested_quantity="2",
-            accepted_quantity="2", original_unit_price="30",
+            original_invoice_line_id=self.invoice_line.pk, original_unit_price="30",
         )
-        StockMovement.objects.create(
+        inspect_return_line(return_id=customer_return.pk, line_id=source.pk, accepted_quantity="2", rejected_quantity="0")
+        calculate_return(return_id=customer_return.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=customer_return.pk)
+        post_return(return_id=customer_return.pk, idempotency_key=f"customer-source-{self.token}")
+        # Posting the customer return already creates its inbound stock movement.
+        # Do not add a second receipt.
+        StockMovement.objects.none()
+        # 
             warehouse=self.warehouse, item=self.item, return_header=customer_return,
             movement_type="sales_return", quantity="2", direction=1, unit_cost="10",
             reference_no=customer_return.return_no,
