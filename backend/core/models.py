@@ -99,6 +99,7 @@ class Unit(models.Model):
 class Item(TimeStampedModel):
     code = models.CharField(max_length=50, unique=True)
     barcode = models.CharField(max_length=80, blank=True, null=True)
+    model = models.CharField(max_length=100, blank=True, default="")
     name = models.CharField(max_length=200)
     category = models.ForeignKey(ItemCategory, on_delete=models.PROTECT, db_column="category_id", blank=True, null=True)
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT, db_column="unit_id")
