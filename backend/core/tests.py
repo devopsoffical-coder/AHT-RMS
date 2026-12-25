@@ -429,6 +429,9 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             )
             cash_movement = cursor.fetchone()
         self.assertEqual(cash_movement, (cash_account_id, "adjustment", 1, Decimal("20.00")))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id = %s", [cash_account_id])
+            self.assertEqual(cursor.fetchone()[0], Decimal("20.00"))
         with self.assertRaises(ValidationError):
             receive_supplier_credit_settlement(
                 **{**payload, "cash_amount": Decimal("21.00")}
