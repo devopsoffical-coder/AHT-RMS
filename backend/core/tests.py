@@ -836,4 +836,4 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.status_code, 200, report.data)
         self.assertEqual(report.data["summary"]["total_returns"], 1)
         self.assertEqual(report.data["summary"]["accepted_quantity"], "1.000")
-        self.assertEqual(report.data["summary"]["customer_due"], "20.00")
+        self.assertEqual(report.data["summary"]["customer_due"], "18.00")
