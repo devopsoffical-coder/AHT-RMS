@@ -1148,6 +1148,46 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(response.data["lines"][0]["external_invoice_no"], invoice.invoice_no)
         self.assertEqual(response.data["lines"][0]["original_invoice_date"], invoice.invoice_date.isoformat())
 
+    def test_external_invoice_group_can_be_edited_and_removed_as_a_unit(self):
+        from .models import ReturnPieceDetail
+        second_item = Item.objects.create(
+            code=f"I2-{self.token}", name="Second Test Item", unit=self.item.unit,
+        )
+        header = ReturnHeader.objects.create(
+            return_no=f"EXT-RET-{self.token}", return_type="sales", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
+            original_invoice_date=date(2026, 1, 1), external_invoice_no="EXT-OLD",
+            no_invoice_reason="فاتورة خارجية",
+        )
+        first = ReturnLine.objects.create(
+            return_header=header, item=self.item, external_invoice_no="EXT-OLD",
+            original_invoice_date=date(2026, 1, 1), requested_quantity="1.000",
+            original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        second = ReturnLine.objects.create(
+            return_header=header, item=second_item, external_invoice_no="EXT-DELETE",
+            original_invoice_date=date(2026, 1, 2), requested_quantity="1.000",
+            original_unit_price="15.00", original_unit_cost="5.0000",
+        )
+        ReturnPieceDetail.objects.create(return_line=first, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+6:06d}")
+        ReturnPieceDetail.objects.create(return_line=second, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+7:06d}")
+        edited = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"update_external_invoice", "old_external_invoice_no":"EXT-OLD",
+            "old_original_invoice_date":"2026-01-01", "external_invoice_no":"EXT-NEW",
+            "original_invoice_date":"2026-01-03",
+        }, format="json")
+        self.assertEqual(edited.status_code, 200, edited.data)
+        first.refresh_from_db()
+        self.assertEqual(first.external_invoice_no, "EXT-NEW")
+        self.assertEqual(first.original_invoice_date, date(2026, 1, 3))
+        removed = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"remove_invoice", "external_invoice_no":"EXT-DELETE",
+            "original_invoice_date":"2026-01-02",
+        }, format="json")
+        self.assertEqual(removed.status_code, 200, removed.data)
+        self.assertTrue(ReturnLine.objects.filter(pk=first.pk).exists())
+        self.assertFalse(ReturnLine.objects.filter(pk=second.pk).exists())
+
     def test_open_return_line_can_be_removed_with_piece_history_audit(self):
         from .models import ReturnPieceDetail, AuditLog
         header = self.create_return(warehouse=self.warehouse)
