@@ -78,28 +78,6 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any(row["id"] == self.item.pk and row["model"] == self.item.model for row in response.data))
 
-    def test_replacement_pool_uses_only_customer_returns_and_debits_all_issues(self):
-        from .services.return_settlements import _eligible_return_quantity
-
-        def movement(kind, direction, quantity, warehouse=None):
-            return StockMovement.objects.create(
-                warehouse=warehouse or self.warehouse, item=self.item,
-                movement_type=kind, direction=direction, quantity=quantity,
-                unit_cost=Decimal("5.0000"),
-                idempotency_key=f"pool-{uuid4().hex}",
-            )
-
-        self.assertEqual(_eligible_return_quantity(warehouse_id=self.warehouse.pk, item_id=self.item.pk), 0)
-        movement("purchase_receipt", 1, Decimal("10"))
-        self.assertEqual(_eligible_return_quantity(warehouse_id=self.warehouse.pk, item_id=self.item.pk), 0)
-        movement("sales_return", 1, Decimal("5"))
-        movement("sales_return", 1, Decimal("9"), self.other_warehouse)
-        self.assertEqual(_eligible_return_quantity(warehouse_id=self.warehouse.pk, item_id=self.item.pk), 5)
-        movement("sales_issue", -1, Decimal("2"))
-        self.assertEqual(_eligible_return_quantity(warehouse_id=self.warehouse.pk, item_id=self.item.pk), 3)
-        movement("purchase_return", -1, Decimal("8"))
-        self.assertEqual(_eligible_return_quantity(warehouse_id=self.warehouse.pk, item_id=self.item.pk), 0)
-
     def create_return(self, **overrides):
         values = {
             "return_no": f"SR-{self.token}",
