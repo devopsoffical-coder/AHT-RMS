@@ -800,8 +800,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
         self.assertEqual(balance.data["opening_balance"], "100.00")
-        self.assertEqual(len(balance.data["transactions"]), 2)
-        first_movement, second_movement = balance.data["transactions"]
+        self.assertEqual(len(balance.data["transactions"]), 3)
+        opening_credit, first_movement, second_movement = balance.data["transactions"]
+        self.assertEqual(opening_credit["transaction_type"], "adjustment")
+        self.assertEqual(opening_credit["signed_amount"], "100.00")
+        self.assertEqual(opening_credit["balance_after"], "100.00")
         self.assertEqual(first_movement["transaction_type"], "purchase_use")
         self.assertEqual(first_movement["signed_amount"], "-30.00")
         self.assertEqual(first_movement["balance_after"], "70.00")
