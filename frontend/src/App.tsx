@@ -347,8 +347,11 @@ function DashboardApp() {
     if (supplierGoodsItemId && (!supplierGoodsWarehouseId || !supplierGoodsQuantity.trim() || !supplierGoodsUnitCost.trim())) {
       setError("أكمل المخزن والكمية وتكلفة البضاعة البديلة."); return;
     }
-    if (Number(creditAmount || 0) > 0 && !["cash", "bank"].includes(paymentMethod)) {
-      setError("اختر نقدي أو تحويل بنكي لاستلام المبلغ النقدي."); return;
+    if (Number(creditAmount || 0) > 0 && !["cash", "bank", "bank_transfer", "cheque"].includes(paymentMethod)) {
+      setError("اختر نقدي أو تحويل بنكي أو شيك لاستلام المبلغ النقدي."); return;
+    }
+    if (Number(creditAmount || 0) > 0 && !supplierFinancialAccountId) {
+      setError("اختر حساب الخزينة أو البنك الذي سيستقبل النقدية."); return;
     }
     setBusy(true); setError(""); setNotice("");
     const scope = `supplier:combined:${creditSupplierId}`;
@@ -364,6 +367,7 @@ function DashboardApp() {
         { method: "POST", body: JSON.stringify({
           operation: "receive_settlement", cash_amount: creditAmount || "0",
           payment_method: Number(creditAmount || 0) > 0 ? paymentMethod : "",
+          financial_account_id: Number(creditAmount || 0) > 0 ? Number(supplierFinancialAccountId) : null,
           document_reference: creditReference.trim(),
           goods_lines, idempotency_key: key,
         }) }
@@ -616,6 +620,7 @@ function DashboardApp() {
               <label>كمية البضاعة البديلة<input type="number" min="0.001" step="0.001" value={supplierGoodsQuantity} onChange={e => { setSupplierGoodsQuantity(e.target.value); setSupplierActionKey(null); }} placeholder="0.000"/></label>
               <label>تكلفة الوحدة المتفق عليها<input type="number" min="0.0001" step="0.0001" value={supplierGoodsUnitCost} onChange={e => { setSupplierGoodsUnitCost(e.target.value); setSupplierActionKey(null); }} placeholder="0.0000"/></label>
               <label>المبلغ النقدي المستلم<input type="number" min="0" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); }} placeholder="0.00"/></label>
+              <label>حساب استلام النقدية<select value={supplierFinancialAccountId} onChange={e => { setSupplierFinancialAccountId(e.target.value); setSupplierActionKey(null); }}><option value="">اختر حساب الخزينة أو البنك</option>{supplierFinancialAccounts.filter(account => (paymentMethod === "cash" ? account.account_type === "cash" : account.account_type === "bank")).map(account => <option key={account.id} value={account.id}>{account.code} · {account.name} ({money(account.balance)})</option>)}</select></label>
             </div>
             <div className="quick-actions"><button className="primary" disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCombined()}>تسجيل استلام البضاعة والنقدية معًا</button></div>
             <div className="field-hint">قيمة البضاعة تُحسب من الكمية × تكلفة الوحدة المتفق عليها، وتُضاف للمخزون في مخزن الاستلام. لا يمكن أن يتجاوز إجمالي البضاعة والنقد رصيد المورد المتاح.</div>
