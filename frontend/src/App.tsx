@@ -12,7 +12,7 @@ import { themes, readTheme, applyTheme } from "./themes";
 
 type FinancialAccountOption = { id: number; code: string; name: string; account_type: "cash" | "bank"; currency_code: string; balance: string; is_active: boolean };
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
-type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; item_model?: string; on_hand_quantity: string };
+type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; item_model?: string; on_hand_quantity: string; average_unit_cost: string; stock_value: string };
 type StockMovementRow = { id: number; created_at: string; movement_type: string; quantity: string; direction: number; unit_cost: string; reference_no: string | null; item_code: string; item_name: string; item_model?: string; warehouse_name: string; signed_quantity: string; movement_value: string };
 type ReportSummary = { total_returns: number; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
 type ReportRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; party_name: string; branch_name: string; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
@@ -472,6 +472,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (!term) return stockRows;
     return stockRows.filter(row => [row.item_code, row.item_name, row.item_model || "", row.branch_name, row.warehouse_name].some(value => value.toLowerCase().includes(term)));
   }, [stockRows, stockSearch]);
+  const stockValueTotal = useMemo(
+    () => filteredStockRows.reduce((sum, row) => sum + Number(row.stock_value || 0), 0),
+    [filteredStockRows],
+  );
 
   return (
     <main className="shell">
@@ -612,14 +616,15 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">STOCK INQUIRY</span><h2>أرصدة المخزون حسب المخزن</h2><p>الأرصدة الفعلية المحسوبة من حركات المخزون المرحلة.</p></div><button className="secondary" disabled={busy} onClick={() => void loadStock().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث المخزون."))}>تحديث البيانات ↻</button></div>
             <div className="form-grid"><label>تصفية حسب الفرع<select value={stockBranchId} onChange={e => setStockBranchId(e.target.value)}><option value="">كل الفروع</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label><label>بحث بالصنف أو المخزن<input value={stockSearch} onChange={e => setStockSearch(e.target.value)} placeholder="اكتب كود أو اسم الصنف"/></label></div>
-            <div className="table-wrap"><table><thead><tr><th>كود الصنف</th><th>الصنف</th><th>الفرع</th><th>المخزن</th><th>الرصيد المتاح</th></tr></thead><tbody>
-              {filteredStockRows.map(row => <tr key={`${row.warehouse_id}-${row.item_id}`}><td>{row.item_code}</td><td>{row.item_name}{row.item_model ? ` · ${row.item_model}` : ""}</td><td>{row.branch_name}</td><td>{row.warehouse_name}</td><td><b>{row.on_hand_quantity}</b></td></tr>)}
-              {!filteredStockRows.length && <tr><td colSpan={5} className="empty">لا توجد أرصدة مخزون مطابقة.</td></tr>}
+            <div className="detail-grid"><div><small>عدد أرصدة الأصناف</small><b>{filteredStockRows.length}</b></div><div><small>إجمالي قيمة المخزون حسب التصفية</small><b>{money(stockValueTotal.toFixed(2))}</b></div></div>
+            <div className="table-wrap"><table><thead><tr><th>كود الصنف</th><th>الصنف</th><th>الفرع</th><th>المخزن</th><th>الرصيد المتاح</th><th>متوسط تكلفة الوحدة</th><th>قيمة المخزون</th></tr></thead><tbody>
+              {filteredStockRows.map(row => <tr key={`${row.warehouse_id}-${row.item_id}`}><td>{row.item_code}</td><td>{row.item_name}{row.item_model ? ` · ${row.item_model}` : ""}</td><td>{row.branch_name}</td><td>{row.warehouse_name}</td><td><b>{row.on_hand_quantity}</b></td><td>{money(row.average_unit_cost)}</td><td><b>{money(row.stock_value)}</b></td></tr>)}
+              {!filteredStockRows.length && <tr><td colSpan={7} className="empty">لا توجد أرصدة مخزون مطابقة.</td></tr>}
             </tbody></table></div>
-            <h3>آخر حركات المخزون</h3>
-            <div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>الصنف</th><th>المخزن</th><th>نوع الحركة</th><th>الكمية</th><th>تكلفة الوحدة</th><th>المرجع</th></tr></thead><tbody>
-              {stockMovements.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.item_name}<small>{row.item_code}{row.item_model ? ` · ${row.item_model}` : ""}</small></td><td>{row.warehouse_name}</td><td>{row.movement_type}</td><td>{row.signed_quantity}</td><td>{money(row.unit_cost)}</td><td>{row.reference_no || "—"}</td></tr>)}
-              {!stockMovements.length && <tr><td colSpan={7} className="empty">لا توجد حركات مخزون مسجلة.</td></tr>}
+            <h3>أحدث 500 حركة مخزون</h3>
+            <div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>الصنف</th><th>المخزن</th><th>نوع الحركة</th><th>الكمية</th><th>تكلفة الوحدة</th><th>قيمة الحركة</th><th>المرجع</th></tr></thead><tbody>
+              {stockMovements.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.item_name}<small>{row.item_code}{row.item_model ? ` · ${row.item_model}` : ""}</small></td><td>{row.warehouse_name}</td><td>{row.movement_type}</td><td>{row.signed_quantity}</td><td>{money(row.unit_cost)}</td><td>{money(row.movement_value)}</td><td>{row.reference_no || "—"}</td></tr>)}
+              {!stockMovements.length && <tr><td colSpan={8} className="empty">لا توجد حركات مخزون مسجلة.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "return-settlements" ? (
