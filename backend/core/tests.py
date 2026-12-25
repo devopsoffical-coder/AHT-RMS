@@ -743,6 +743,39 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.client = APIClient()
         self.client.force_authenticate(user=user)
 
+    def test_detailed_reports_filter_and_expose_inspection_and_consumption(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="3.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(return_id=header.pk, line_id=line.pk,
+                            accepted_quantity="2.000", rejected_quantity="1.000",
+                            rejection_reason="تالف")
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        params = {"date_from": "2026-02-10", "date_to": "2026-02-10",
+                  "branch_id": self.branch.pk}
+        inspection = self.client.get("/api/reports/returns/detailed/", dict(params, mode="inspection"))
+        self.assertEqual(inspection.status_code, 200, inspection.data)
+        row = next(row for row in inspection.data["rows"] if row[0] == header.return_no)
+        self.assertEqual(row[11], "تالف")
+        consumption = self.client.get("/api/reports/returns/detailed/", dict(params, mode="consumption"))
+        self.assertEqual(consumption.status_code, 200, consumption.data)
+        row = next(row for row in consumption.data["rows"] if row[0] == header.return_no)
+        self.assertEqual(row[11:13], ["4.00", "36.00"])
+        empty = self.client.get("/api/reports/returns/detailed/", dict(params, branch_id=self.other_branch.pk))
+        self.assertFalse(any(row[0] == header.return_no for row in empty.data["rows"]))
+        invalid = self.client.get("/api/reports/returns/detailed/", dict(params, mode="unknown"))
+        self.assertEqual(invalid.status_code, 400)
+
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
             "return_type": "sales",
