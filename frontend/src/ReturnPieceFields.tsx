@@ -3,12 +3,12 @@ export type PieceItem = { id: number; name: string; consumption_date_basis?: str
 export type PieceSupplier = { id: number; name: string };
 export const emptyPiece = (): PieceInput => ({ piece_code: "", production_date: "", supplier_id: "" });
 
-export default function ReturnPieceFields({ item, quantity, pieces, onChange, suppliers }: {
-  item?: PieceItem; quantity: string; pieces?: PieceInput[]; onChange: (pieces: PieceInput[] | undefined) => void; suppliers: PieceSupplier[];
+export default function ReturnPieceFields({ item, quantity, requestDate, pieces, onChange, suppliers }: {
+  item?: PieceItem; quantity: string; requestDate: string; pieces?: PieceInput[]; onChange: (pieces: PieceInput[] | undefined) => void; suppliers: PieceSupplier[];
 }) {
   const count = Number(quantity);
-  const now = new Date();
-  const prefix = `${String(now.getFullYear()).slice(-2)}-${String(now.getMonth()+1).padStart(2,"0")}-`;
+  const [year, month] = requestDate.split("-");
+  const prefix = `${year?.slice(-2) || ""}-${month || ""}-`;
   const valid = Number.isInteger(count) && count > 0 && count <= 100;
   const required = item?.consumption_date_basis === "production";
   const enabled = required || pieces !== undefined;
