@@ -52,10 +52,12 @@ try{
     assert.equal(await auth.evaluate(()=>localStorage.getItem("aht-rms-ui-theme")),ids[i]);
     const colors=await auth.locator(".panel").first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,fg:getComputedStyle(el).color}));
     assert.notEqual(colors.bg,colors.fg);
+    await auth.getByRole("button",{name:/طلبات المرتجعات/}).click();
     const primary=await auth.locator(".primary").first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,fg:getComputedStyle(el).color}));
-    const lum=v=>{const a=v.match(/\\d+/g).slice(0,3).map(x=>Number(x)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+    const lum=v=>{const a=v.match(/\d+/g).slice(0,3).map(x=>Number(x)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
     const ratio=(Math.max(lum(primary.bg),lum(primary.fg))+.05)/(Math.min(lum(primary.bg),lum(primary.fg))+.05);
     assert.ok(ratio>=4.5,"Primary button contrast for "+ids[i]+": "+ratio);
+    await auth.getByRole("button",{name:/الإعدادات/}).click();
   }
   await auth.reload();
   await auth.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
