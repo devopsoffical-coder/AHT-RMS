@@ -15,6 +15,9 @@ else:
     APP_PORT = os.getenv("APP_PORT", "8080")
     CSRF_TRUSTED_ORIGINS = [f"http://{host}:{APP_PORT}" for host in ALLOWED_HOSTS]
 
+ENV_ALLOWED_HOSTS = tuple(ALLOWED_HOSTS)
+ENV_CSRF_TRUSTED_ORIGINS = tuple(CSRF_TRUSTED_ORIGINS)
+
 if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
     raise RuntimeError("DJANGO_ALLOWED_HOSTS must list explicit hostnames/IP addresses; wildcard hosts are not allowed.")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "")
@@ -33,6 +36,7 @@ INSTALLED_APPS = [
     "core.apps.CoreConfig",
 ]
 MIDDLEWARE = [
+    "core.network_middleware.NetworkConfigurationMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "core.middleware.MaintenanceModeMiddleware",
     "corsheaders.middleware.CorsMiddleware",
