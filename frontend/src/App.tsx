@@ -162,6 +162,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [stockSearch, setStockSearch] = useState("");
   const [stockBranchId, setStockBranchId] = useState("");
   const [reportBranchId, setReportBranchId] = useState("");
+  const [reportType, setReportType] = useState("");
+  const [reportStatus, setReportStatus] = useState("");
   const [reportFrom, setReportFrom] = useState(monthStartDate());
   const [reportTo, setReportTo] = useState(localDate());
   const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null);
@@ -205,10 +207,12 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const loadReports = useCallback(async () => {
     const query = new URLSearchParams({ date_from: reportFrom, date_to: reportTo });
     if (reportBranchId) query.set("branch_id", reportBranchId);
+    if (reportType) query.set("return_type", reportType);
+    if (reportStatus) query.set("status", reportStatus);
     const data = await api<{ summary: ReportSummary; rows: ReportRow[] }>(`/api/reports/returns/?${query.toString()}`);
     setReportSummary(data.summary);
     setReportRows(data.rows);
-  }, [reportFrom, reportTo, reportBranchId]);
+  }, [reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -663,6 +667,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
             <div className="form-grid"><label>من تاريخ<input type="date" value={reportFrom} onChange={e => setReportFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={reportTo} onChange={e => setReportTo(e.target.value)}/></label><label>الفرع<select value={reportBranchId} onChange={e => setReportBranchId(e.target.value)}><option value="">كل الفروع</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label></div>
+            <div className="form-grid"><label>نوع المرتجع<select value={reportType} onChange={e => setReportType(e.target.value)}><option value="">كل الأنواع</option><option value="sales">مرتجعات العملاء</option><option value="purchase">مرتجعات الموردين</option></select></label><label>حالة المرتجع<select value={reportStatus} onChange={e => setReportStatus(e.target.value)}><option value="">كل الحالات</option>{["received","inspecting","calculated","approved","posted","rejected","cancelled"].map(status => <option key={status} value={status}>{labels[status] || status}</option>)}</select></label></div>
             <button className="primary" disabled={busy || reportFrom > reportTo} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."))}>عرض التقرير</button>
             {reportSummary && <div className="stats">
               <article><span>عدد المرتجعات</span><strong>{reportSummary.total_returns}</strong><small>داخل الفترة المحددة</small></article>
