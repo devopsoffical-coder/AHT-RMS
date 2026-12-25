@@ -596,10 +596,13 @@ class ConsumptionPolicyAPIView(APIView):
 
 def _prepare_return_pieces(raw, item_id, quantity, request_date):
     pieces = raw.get("pieces")
-    if pieces is None: return []
+    item = Item.objects.get(pk=item_id)
+    if pieces is None:
+        if item.consumption_date_basis == "production":
+            raise ValueError(f"تسجيل القطع وتواريخ الإنتاج مطلوب للصنف {item.name}.")
+        return []
     if not isinstance(pieces, list) or quantity != quantity.to_integral_value() or len(pieces) != int(quantity):
         raise ValueError("يجب إدخال سجل مستقل لكل قطعة، بعدد يساوي الكمية الصحيحة.")
-    item = Item.objects.get(pk=item_id)
     allowed_suppliers = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
     result, codes = [], set()
     import re
