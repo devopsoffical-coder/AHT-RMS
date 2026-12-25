@@ -59,11 +59,14 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [theme, setTheme] = useState(readTheme);
   const [tab, setTab] = useState("dashboard");
   const hasPermission = (code: string) => isSuperuser || permissions.includes(`core.${code}`);
+  const canCreateReturn = ["add_returnheader", "view_branch", "view_warehouse", "view_customer", "view_supplier",
+    "view_item", "view_salesinvoice", "view_purchaseinvoice", "view_returnline"].every(hasPermission);
   const visibleTabs = useMemo(() => {
     const tabs = new Set<string>(["settings"]);
     if (hasPermission("view_returnheader")) {
-      tabs.add("dashboard"); tabs.add("returns"); tabs.add("inspection"); tabs.add("reports");
+      tabs.add("dashboard"); tabs.add("returns"); tabs.add("reports");
     }
+    if (hasPermission("view_returnheader") && hasPermission("change_returnheader")) tabs.add("inspection");
     if (hasPermission("view_returnheader") && hasPermission("change_returnheader") &&
         hasPermission("view_financialaccount") && hasPermission("view_item") &&
         hasPermission("view_warehouse") && hasPermission("view_stockmovement")) tabs.add("return-settlements");
@@ -72,7 +75,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (hasPermission("view_customerbalancetransaction") && hasPermission("change_customerbalancetransaction") &&
         hasPermission("view_customer") && hasPermission("view_financialaccount")) tabs.add("credit");
     if (hasPermission("view_supplierbalancetransaction") && hasPermission("change_supplierbalancetransaction") &&
-        hasPermission("view_supplier") && hasPermission("view_financialaccount")) tabs.add("supplier-credit");
+        hasPermission("view_supplier") && hasPermission("view_financialaccount") &&
+        hasPermission("view_item") && hasPermission("view_warehouse")) tabs.add("supplier-credit");
     if (["view_customerbalancetransaction", "view_supplierbalancetransaction"].every(hasPermission)) tabs.add("party-balances");
     if (["view_customerbalancetransaction", "view_supplierbalancetransaction", "change_customerbalancetransaction", "change_supplierbalancetransaction",
          "view_customer", "view_supplier", "view_financialaccount"].every(hasPermission)) tabs.add("settlements");
@@ -497,24 +501,24 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <h3>الأصناف والفحص</h3>
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
               {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small></td><td>{line.requested_quantity}{line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}</td>
-                <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
+                <td><input disabled={!hasPermission("change_returnheader") || !["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
-                <td><input type="number" min="0" step="0.01" disabled={selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
+                <td><input type="number" min="0" step="0.01" disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
                 <td><input disabled={selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
-                <td>{["received", "inspecting"].includes(selected.status) ? <button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}</td>
+                <td>{["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader") ? <button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}</td>
               </tr>)}
             </tbody></table></div>
-            {selected.status === "inspecting" && <button className="primary" disabled={busy} onClick={() => { const manual: Record<string, { amount: string; reason: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); void action("calculate", { manual_inputs: manual }); }}>احتساب الاستهلاك والمستحقات</button>}
-            {selected.status === "calculated" && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
-            {selected.status === "approved" && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
+            {selected.status === "inspecting" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => { const manual: Record<string, { amount: string; reason: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); void action("calculate", { manual_inputs: manual }); }}>احتساب الاستهلاك والمستحقات</button>}
+            {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
+            {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
             {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: قيمة المقبول {money(x.calculation.accepted_gross)} · الاستهلاك {money(x.calculation.consumption_amount)} · الصافي {money(x.calculation.customer_due)} · مدة الاستخدام {x.calculation.elapsed_months} شهر · {x.calculation.consumption_type === "manual" ? "استهلاك يدوي" : x.calculation.consumption_type === "fixed" ? "مبلغ ثابت للوحدة" : "نسبة مئوية"} · قيمة السياسة {x.calculation.consumption_rate_or_unit} {x.calculation.consumption_type === "percent" ? "%" : "جنيه"} {x.calculation.applied_tier ? `· الشريحة ${x.calculation.applied_tier}` : ""} · تاريخ الفاتورة {x.calculation.invoice_date_snapshot} · تاريخ الحساب {x.calculation.calculation_date}{x.calculation.manual_reason ? ` · السبب: ${x.calculation.manual_reason}` : ""}</small>)}</div> : null}
             {selected.return_type === "sales" && selected.status === "posted" && <button className="primary" onClick={() => { setSelected(null); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
           </section>
         ) : tab === "returns" ? (
           <section className="panel">
-            <div className="panel-head"><div><span className="eyebrow">RETURNS REGISTER</span><h2>سجل طلبات المرتجعات</h2><p>استلام الطلب ثم فحص الكميات وحساب المستحقات واعتمادها وترحيلها.</p></div><button className="primary" onClick={() => { setNewOpen(v => !v); setError(""); }}>＋ استلام طلب مرتجع</button></div>
+            <div className="panel-head"><div><span className="eyebrow">RETURNS REGISTER</span><h2>سجل طلبات المرتجعات</h2><p>استلام الطلب ثم فحص الكميات وحساب المستحقات واعتمادها وترحيلها.</p></div>{canCreateReturn && <button className="primary" onClick={() => { setNewOpen(v => !v); setError(""); }}>＋ استلام طلب مرتجع</button>}</div>
             {newOpen && <div className="create-box">
               <h3>طلب مرتجع جديد</h3>
               <div className="form-grid">
