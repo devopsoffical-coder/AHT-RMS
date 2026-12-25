@@ -333,8 +333,8 @@ function DashboardApp() {
   };
 
   const submitSupplierCombined = async () => {
-    if (!creditSupplierId || (!creditAmount.trim() && !supplierGoodsItemId)) {
-      setError("اختر المورد وأدخل مبلغًا نقديًا أو بضاعة بديلة."); return;
+    if (!creditSupplierId || !creditReference.trim() || (!creditAmount.trim() && !supplierGoodsItemId)) {
+      setError("اختر المورد وأدخل مرجع التسوية ومبلغًا نقديًا أو بضاعة بديلة."); return;
     }
     if (supplierGoodsItemId && (!supplierGoodsWarehouseId || !supplierGoodsQuantity.trim() || !supplierGoodsUnitCost.trim())) {
       setError("أكمل المخزن والكمية وتكلفة البضاعة البديلة."); return;
@@ -356,7 +356,7 @@ function DashboardApp() {
         { method: "POST", body: JSON.stringify({
           operation: "receive_settlement", cash_amount: creditAmount || "0",
           payment_method: Number(creditAmount || 0) > 0 ? paymentMethod : "",
-          document_reference: creditReference.trim() || `SUP-SET-${newIdempotencyToken().slice(0, 24)}`,
+          document_reference: creditReference.trim(),
           goods_lines, idempotency_key: key,
         }) }
       );
