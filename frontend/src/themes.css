@@ -44,3 +44,13 @@ main[style*="place-items: center"] button[type="submit"]{background:var(--accent
 .theme-option strong,.theme-option small{display:block}
 .theme-option small{color:var(--muted);margin-top:5px}
 .theme-option:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.ai-assistant-root{color:var(--text)}
+.ai-assistant-launcher,.ai-assistant-form button{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
+.ai-assistant-panel,.ai-assistant-header,.ai-assistant-form,.ai-assistant-footer{background:var(--surface);border-color:var(--border);color:var(--text)}
+.ai-assistant-status,.ai-assistant-header small,.ai-assistant-footer{color:var(--muted);border-color:var(--border)}
+.ai-assistant-welcome,.ai-message-assistant{background:var(--surface2);border-color:var(--border);color:var(--text)}
+.ai-assistant-welcome strong,.ai-assistant-welcome p,.ai-assistant-welcome small{color:var(--text)}
+.ai-message-user{background:var(--soft);border-color:var(--accent);color:var(--text)}
+.ai-assistant-form textarea{background:var(--surface2);border-color:var(--border);color:var(--text)}
+.ai-assistant-header button{border-color:var(--border);color:var(--text)}
