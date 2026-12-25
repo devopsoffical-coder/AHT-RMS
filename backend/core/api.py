@@ -136,12 +136,15 @@ class LookupAPIView(APIView):
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "customer-return-stock":
             warehouse_id = request.query_params.get("warehouse_id")
+            supplier_id = request.query_params.get("supplier_id")
             if not warehouse_id:
                 return Response([])
             sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
             rows = []
             for source in sources:
-                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status="posted", return_header__return_type="purchase").aggregate(total=Sum("accepted_quantity"))["total"] or 0
+                if supplier_id and source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
+                    continue
+                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase").aggregate(total=Sum("requested_quantity"))["total"] or 0
                 remaining = source.accepted_quantity - used
                 if remaining > 0:
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
@@ -472,7 +475,7 @@ class InvoiceLookupAPIView(APIView):
             return Response([{
                 "id": inv.id, "invoice_no": inv.invoice_no, "invoice_date": inv.invoice_date.isoformat(),
                 "branch_id": inv.branch_id, "supplier_id": inv.supplier_id,
-                "party_name": inv.supplier.name,
+                "party_name": inv.supplier.name, "party_id": inv.supplier_id,
                 "lines": [{
                     "source_line_id": line.id, "item_id": line.item_id,
                     "item_code": line.item.code, "item_name": line.item.name, "item_model": line.item.model,
@@ -772,6 +775,8 @@ class ReturnListCreateAPIView(APIView):
                     return _error("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
                 if source_id:
                     source = ReturnLine.objects.get(pk=source_id)
+                    if source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=header_values["supplier_id"]).exists():
+                        return _error("المورد غير مرتبط بالصنف القادم من العميل.")
                     reserved = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__status__in=["received","inspecting","calculated","approved","posted"]).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
                     if prepared_line["quantity"] > source.accepted_quantity - reserved:
                         return _error("الكمية تتجاوز المتاح من مرتجع العميل.")
