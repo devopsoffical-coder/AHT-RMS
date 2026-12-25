@@ -96,7 +96,7 @@ def get_return_settlement(*, return_id: int):
         cursor.execute(
             """
             SELECT gl.id, gl.item_id, i.code, i.name, gl.warehouse_id, w.name,
-                   gl.quantity, gl.unit_sale_price, gl.line_total, gl.unit_cost
+                   gl.quantity, gl.unit_sale_price, gl.line_total, gl.unit_cost, i.model
             FROM return_settlement_goods_lines gl
             JOIN items i ON i.id = gl.item_id
             JOIN warehouses w ON w.id = gl.warehouse_id
@@ -108,7 +108,7 @@ def get_return_settlement(*, return_id: int):
             "id": x[0], "item_id": x[1], "item_code": x[2], "item_name": x[3],
             "warehouse_id": x[4], "warehouse_name": x[5],
             "quantity": str(x[6]), "unit_sale_price": str(x[7]),
-            "line_total": str(x[8]), "unit_cost": str(x[9]),
+            "line_total": str(x[8]), "unit_cost": str(x[9]), "item_model": x[10],
         } for x in cursor.fetchall()]
         cursor.execute(
             """
