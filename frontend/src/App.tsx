@@ -645,13 +645,13 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     <td><input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,quantity:e.target.value} : x))}/></td>
                     <td><input type="number" min="0" step="0.01" value={line.unit_price} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_price:e.target.value} : x))}/></td>
                     {returnType === "sales" && <td><input type="number" min="0" step="0.0001" value={line.unit_cost} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_cost:e.target.value} : x))}/></td>}
-                    <td><button className="small-primary" type="button" onClick={() => setManualLines(rows => rows.length > 1 ? rows.filter((_,i) => i !== index) : rows)}>حذف</button></td>
+                    <td><button className="small-primary" type="button" onClick={() => setManualLines(rows => rows.filter(x=>(x.invoiceGroup ?? 0)===group).length > 1 ? rows.filter((_,i) => i !== index) : rows.map((x,i)=>i===index?{...x,item_id:"",quantity:"1",unit_price:"0",unit_cost:""}:x))}>حذف</button></td>
                   </tr>)}
 
                   </tbody></table></div>
                   <button type="button" className="secondary" onClick={()=>setManualLines(rows=>[...rows,{rowId:nextManualRowId.current++,invoiceGroup:group,external_invoice_no:first.external_invoice_no,original_invoice_date:first.original_invoice_date,item_id:"",quantity:"1",unit_price:"0",unit_cost:""}])}>＋ إضافة صنف لهذه الفاتورة</button>
                 </section>;})}
-                {sourceMode === "external" && <button type="button" className="secondary" onClick={()=>setManualLines(rows=>[...rows,{rowId:nextManualRowId.current++,invoiceGroup:nextManualRowId.current,item_id:"",quantity:"1",unit_price:"0",unit_cost:"",external_invoice_no:"",original_invoice_date:""}])}>＋ إضافة فاتورة أخرى</button>}
+                {sourceMode === "external" && <button type="button" className="secondary" onClick={()=>setManualLines(rows=>[...rows,{rowId:nextManualRowId.current++,invoiceGroup:nextManualRowId.current-1,item_id:"",quantity:"1",unit_price:"0",unit_cost:"",external_invoice_no:"",original_invoice_date:""}])}>＋ إضافة فاتورة أخرى</button>}
                 {manualLines.map((line,index)=>({...line,index})).filter(line=>line.item_id && Number(line.quantity)>0).map(line=><div key={line.rowId}><h4>{items.find(x=>x.id===Number(line.item_id))?.name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===Number(line.item_id))} quantity={line.quantity} pieces={pieceInputs["manual:"+line.rowId]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["manual:"+line.rowId]:pieces}))}/></div>)}
                 
                 <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>{sourceMode === "external" ? "حفظ واستلام المرتجع بفاتورة خارجية" : "حفظ واستلام المرتجع بدون فاتورة"}</button>
