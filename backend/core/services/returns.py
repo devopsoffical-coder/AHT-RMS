@@ -243,6 +243,11 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         raise ValidationError("يجب اعتماد المرتجع قبل الترحيل.")
     if not header.warehouse_id:
         raise ValidationError("يجب تحديد مخزن للمرتجع قبل الترحيل.")
+    # Purchase returns and supplier-credit settlements both lock the supplier before
+    # the warehouse. Keep this global order to avoid a supplier/warehouse deadlock.
+    if header.return_type == "purchase":
+        Supplier.objects.select_for_update().get(pk=header.supplier_id)
+
     # Serialize stock postings into the same warehouse before checking an outbound
     # purchase return, preventing concurrent returns from overselling available stock.
     Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
@@ -335,8 +340,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     else:
         movement_type = "purchase_return"
         direction = -1
-        # Serialize purchase-return credits with concurrent supplier settlements.
-        Supplier.objects.select_for_update().get(pk=header.supplier_id)
         supplier_credit = money(sum(
             (line.accepted_quantity * line.original_unit_price for line in lines), ZERO
         ))
