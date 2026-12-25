@@ -3,6 +3,7 @@ from .views import health
 from .ai_assistant import ai_chat
 from .maintenance_views import maintenance_backups, maintenance_download, maintenance_job, maintenance_start
 from .auth_views import csrf_cookie, current_user, login_view, logout_view, setup_status, initial_setup
+from .auth_management_views import user_collection, user_detail, role_collection
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
@@ -22,6 +23,9 @@ urlpatterns = [
     path("auth/me/", current_user, name="auth-me"),
     path("auth/login/", login_view, name="auth-login"),
     path("auth/logout/", logout_view, name="auth-logout"),
+    path("auth/users/", user_collection, name="auth-users"),
+    path("auth/users/<int:user_id>/", user_detail, name="auth-user-detail"),
+    path("auth/roles/", role_collection, name="auth-roles"),
     path("dashboard/", DashboardAPIView.as_view(), name="dashboard"),
     path("stock/", StockInquiryAPIView.as_view(), name="stock-inquiry"),
     path("stock/movements/", StockMovementsAPIView.as_view(), name="stock-movements"),
