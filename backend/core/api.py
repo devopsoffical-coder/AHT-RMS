@@ -884,13 +884,16 @@ class SupplierCreditAPIView(APIView):
                 )
                 return Response({"settlement_id": result.pk, "amount": str(result.amount)})
             if operation == "refund":
-                result = refund_supplier_credit(
-                    supplier_id=supplier_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
-                    refund_no=str(request.data.get("refund_no") or _next_document_number("supplier_refund")),
+                result = receive_supplier_credit_settlement(
+                    supplier_id=supplier_id,
+                    cash_amount=_decimal(request.data.get("amount"), "المبلغ"),
                     payment_method=str(request.data.get("payment_method", "")),
+                    financial_account_id=int(request.data.get("financial_account_id") or 0) or None,
+                    document_reference=str(request.data.get("document_reference") or request.data.get("refund_no") or _next_document_number("supplier_refund")),
+                    goods_lines=[],
                     idempotency_key=str(request.data.get("idempotency_key", "")),
                 )
-                return Response({"refund_id": result.pk, "refund_no": result.refund_no, "amount": str(result.amount)})
+                return Response({"refund_id": result["cash_refund_id"], "refund_no": result["document_reference"] + "-CASH", "amount": result["cash_amount"], "financial_account_id": result["financial_account_id"]})
             if operation == "receive_settlement":
                 result = receive_supplier_credit_settlement(
                     supplier_id=supplier_id,
