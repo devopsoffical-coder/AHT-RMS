@@ -1042,6 +1042,8 @@ class ReturnDetailAPIView(APIView):
                                             details={"line_id": line.pk, "previous_quantity": previous, "requested_quantity": str(quantity)})
                 return Response(_return_data(header))
             except (TypeError, ValueError, ValidationError, IntegrityError) as exc:
+                if isinstance(exc, IntegrityError):
+                    transaction.set_rollback(True)
                 return _error(getattr(exc, "message", str(exc)))
         if set(request.data.keys()) == {"line_id", "external_invoice_no"}:
             try:
