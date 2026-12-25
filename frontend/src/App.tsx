@@ -7,6 +7,8 @@ import FinancialAccounts from "./FinancialAccounts";
 import Maintenance from "./Maintenance";
 import AIAssistant from "./AIAssistant";
 import ReturnSettlements from "./ReturnSettlements";
+import { themes, readTheme, applyTheme } from "./themes";
+import "./themes.css";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -52,6 +54,7 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 function DashboardApp() {
+  const [theme, setTheme] = useState(readTheme);
   const [tab, setTab] = useState("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
@@ -503,6 +506,7 @@ function DashboardApp() {
         ) : tab === "settings" ? (
           <section className="panel settings-hub">
             <div className="panel-head"><div><span className="eyebrow">SYSTEM SETTINGS</span><h2>إعدادات النظام</h2><p>الوصول إلى البيانات والسياسات التي تتحكم في تشغيل نظام المرتجعات.</p></div></div>
+            <div className="theme-settings"><h3>ثيم الواجهة</h3><p className="muted">اختر ألوان الواجهة بالكامل. يتم حفظ اختيارك على هذا المتصفح.</p><div className="theme-picker">{themes.map(t => <button key={t.id} type="button" className="theme-option" aria-pressed={theme === t.id} onClick={() => { setTheme(t.id); applyTheme(t.id); }}><span className="theme-swatch" style={{background:t.color}}/><span><strong>{t.name}</strong><small>{t.description}</small></span></button>)}</div></div>
             <div className="settings-grid">
               <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>
               <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>
@@ -732,6 +736,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 }
 
 export default function App() {
+  useEffect(() => { applyTheme(readTheme()); }, []);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
