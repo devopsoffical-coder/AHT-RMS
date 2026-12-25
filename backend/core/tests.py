@@ -749,6 +749,12 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         self.assertEqual(receivable.status_code, 200)
         self.assertEqual(receivable.data[0]["balance_due"], "100.00")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT available_credit FROM v_customer_credit_balances WHERE customer_id = %s",
+                [self.customer.pk],
+            )
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
 
         with self.assertRaisesMessage(ValidationError, "رصيد العميل المتاح"):
             use_customer_credit(
