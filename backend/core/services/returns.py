@@ -604,12 +604,16 @@ def receive_supplier_credit_settlement(
     if cash == ZERO and payment_method:
         raise ValidationError("لا تحدد طريقة دفع عند عدم وجود مبلغ نقدي.")
 
+    if not isinstance(goods_lines, list):
+        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
     supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
     prepared = []
     total_goods = ZERO
     seen = set()
     warehouses = {}
-    for raw in goods_lines or []:
+    for raw in goods_lines:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
         try:
             item_id = int(raw.get("item_id"))
             warehouse_id = int(raw.get("warehouse_id"))
@@ -621,6 +625,8 @@ def receive_supplier_credit_settlement(
             raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
         quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
         unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if quantity <= 0 or unit_cost <= 0:
+            raise ValidationError("الكمية أو تكلفة الوحدة أقل من دقة التخزين المسموح بها.")
         if (item_id, warehouse_id) in seen:
             raise ValidationError("لا تكرر الصنف والمخزن في نفس التسوية.")
         seen.add((item_id, warehouse_id))
