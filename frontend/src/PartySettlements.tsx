@@ -18,8 +18,9 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style:"currency", currency:"EGP" }).format(Number(v || 0));
 
-export default function PartySettlements() {
-  const [kind,setKind] = useState<Kind>("customers");
+export default function PartySettlements({ allowedTypes = ["customers", "suppliers"] }: { allowedTypes?: Kind[] }) {
+  const [kind,setKind] = useState<Kind>(allowedTypes[0] || "customers");
+  useEffect(() => { if (!allowedTypes.includes(kind)) setKind(allowedTypes[0] || "customers"); }, [allowedTypes, kind]);
   const [customers,setCustomers] = useState<Party[]>([]);
   const [suppliers,setSuppliers] = useState<Party[]>([]);
   const [partyId,setPartyId] = useState("");
@@ -42,13 +43,13 @@ export default function PartySettlements() {
   const allocated = useMemo(() => Object.values(allocations).reduce((s,v)=>s+Number(v||0),0),[allocations]);
   const loadParties = async () => {
     const [c,s,a] = await Promise.all([
-      api<Party[]>("/api/master-data/customers/"),
-      api<Party[]>("/api/master-data/suppliers/"),
+      allowedTypes.includes("customers") ? api<Party[]>("/api/master-data/customers/") : Promise.resolve([]),
+      allowedTypes.includes("suppliers") ? api<Party[]>("/api/master-data/suppliers/") : Promise.resolve([]),
       api<FinancialAccount[]>("/api/financial-accounts/"),
     ]);
     setCustomers(c); setSuppliers(s); setAccounts(a); const preferred = a.find(x=>x.account_type==="cash") || a[0]; if(preferred)setAccountId(String(preferred.id));
   };
-  useEffect(() => { void loadParties().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل العملاء والموردين.")); }, []);
+  useEffect(() => { void loadParties().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل العملاء والموردين.")); }, [allowedTypes]);
   useEffect(() => {
     api<SettlementRow[]>(`/api/party-settlements/?type=${kind}`).then(setHistory).catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل السندات السابقة."));
     setPartyId(""); setInvoices([]); setAllocations({}); setSuccess(""); setError("");
@@ -104,10 +105,10 @@ export default function PartySettlements() {
   };
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">RECEIPTS & PAYMENTS</span><h2>سندات القبض والصرف</h2><p>قبض من العملاء أو دفع للموردين، مع توزيع المبلغ على فاتورة واحدة أو عدة فواتير أو تسجيله كدفعة مقدمة.</p></div></div>
-    <div className="quick-actions">
+    {allowedTypes.length > 1 && <div className="quick-actions">
       <button className={kind==="customers"?"chosen":""} onClick={()=>{setKind("customers");setPaymentMethod("cash");const a=accounts.find(x=>x.account_type==="cash");if(a)setAccountId(String(a.id));}}>سند قبض من عميل</button>
       <button className={kind==="suppliers"?"chosen":""} onClick={()=>{setKind("suppliers");setPaymentMethod("bank_transfer");const a=accounts.find(x=>x.account_type==="bank");if(a)setAccountId(String(a.id));}}>سند دفع لمورد</button>
-    </div>
+    </div>}
     {error && <div className="alert">{error}</div>}
     {success && <div className="notice">{success}</div>}
     <div className="form-grid">
