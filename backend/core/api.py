@@ -714,12 +714,12 @@ class ReturnListCreateAPIView(APIView):
                     header_values.update(supplier_id=invoice.supplier_id, original_purchase_invoice=invoice)
             else:
                 no_invoice_reason = str(data.get("no_invoice_reason", "")).strip()
-                original_date = date.fromisoformat(str(data.get("original_invoice_date", "")))
+                original_date = date.fromisoformat(str(data.get("original_invoice_date") or (data.get("lines") or [{}])[0].get("original_invoice_date") or ""))
                 if not no_invoice_reason:
                     return _error("اكتب سبب عدم وجود الفاتورة.")
                 header_values.update({
                     "original_invoice_date": original_date,
-                    "external_invoice_no": str(data.get("external_invoice_no", "")).strip() or None,
+                    "external_invoice_no": str(data.get("external_invoice_no") or (data.get("lines") or [{}])[0].get("external_invoice_no") or "").strip() or None,
                     "no_invoice_reason": no_invoice_reason,
                 })
                 party_id = data.get("customer_id") if kind == "sales" else data.get("supplier_id")
@@ -764,9 +764,16 @@ class ReturnListCreateAPIView(APIView):
                     })
                 else:
                     item_id = int(raw.get("item_id") or 0)
-                    if item_id <= 0 or item_id in seen:
-                        return _error("الصنف غير صحيح أو مكرر.")
-                    seen.add(item_id)
+                    if item_id <= 0:
+                        return _error("الصنف غير صحيح.")
+                    line_date = date.fromisoformat(str(raw.get("original_invoice_date") or original_date))
+                    line_invoice_no = str(raw.get("external_invoice_no") or data.get("external_invoice_no") or "").strip()
+                    if len(line_invoice_no) > 60:
+                        return _error("رقم الفاتورة لا يتجاوز 60 حرفًا.")
+                    line_key = (line_invoice_no, line_date, item_id)
+                    if line_key in seen:
+                        return _error("الصنف مكرر داخل نفس الفاتورة.")
+                    seen.add(line_key)
                     item = get_object_or_404(Item, pk=item_id, is_active=True)
                     price = _decimal(raw.get("unit_price"), "سعر الوحدة")
                     cost_raw = raw.get("unit_cost")
@@ -777,6 +784,7 @@ class ReturnListCreateAPIView(APIView):
                         return _error(f"أدخل تكلفة المخزون للصنف {item.name} قبل استلام مرتجع المبيعات.")
                     prepared.append({
                         "item_id": item.pk, "source_line_id": None,
+                        "external_invoice_no": line_invoice_no or None, "original_invoice_date": line_date,
                         "quantity": qty, "price": price, "cost": cost,
                     })
 
@@ -807,6 +815,7 @@ class ReturnListCreateAPIView(APIView):
                 created_line = ReturnLine.objects.create(
                     return_header=header, item_id=line["item_id"],
                     original_invoice_line_id=line["source_line_id"],
+                    external_invoice_no=line.get("external_invoice_no"), original_invoice_date=line.get("original_invoice_date"),
                     source_customer_return_line_id=line["customer_source_id"],
                     requested_quantity=line["quantity"],
                     original_unit_price=line["price"],
