@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 type UserRow = { id: number; username: string; first_name: string; last_name: string; email: string; is_active: boolean; is_superuser: boolean; role_id: number | null; role_name: string; last_login: string | null };
 type PermissionRow = { id: number; app_label: string; model: string; codename: string; name: string };
@@ -109,7 +109,7 @@ export default function UserManagement() {
           <div style={{ gridColumn: "1 / -1" }}><button className="primary" disabled={busy || userForm.password.length < 14}>إنشاء المستخدم</button></div>
         </form>
         <div className="table-wrap"><table><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>الدور</th><th>الحالة</th><th>آخر دخول</th><th>إجراءات</th></tr></thead>
-          <tbody>{users.map(user => <tr key={user.id}>
+          <tbody>{users.map(user => <Fragment key={user.id}><tr key={user.id}>
             <td>{user.username}{user.is_superuser && <small>مدير النظام الرئيسي</small>}</td>
             <td>{user.first_name} {user.last_name}</td><td>{user.role_name}</td>
             <td><span className="status">{user.is_active ? "نشط" : "معطل"}</span></td>
@@ -135,7 +135,7 @@ export default function UserManagement() {
               }}>حفظ التعديلات</button></div>
             </div>
           </td></tr>}
-          </>)}
+          </Fragment>)}
           {!users.length && <tr><td colSpan={6} className="empty">لا يوجد مستخدمون.</td></tr>}</tbody>
         </table></div>
       </> : <>
