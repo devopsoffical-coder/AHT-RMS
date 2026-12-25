@@ -16,8 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule, ItemConsumptionTier,
-    ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule, ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, ReturnPieceDetail, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
 )
@@ -196,6 +195,8 @@ class MasterDataAPIView(APIView):
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
 
     def _item_details(self, data, values):
+        if "category_id" in values and values["category_id"] in (None, ""):
+            values["category_id"] = None
         if "item_type" in values:
             if not isinstance(values["item_type"], str) or len(values["item_type"].strip()) > 100:
                 raise ValueError("النوع يجب أن يكون نصًا لا يتجاوز 100 حرف.")
@@ -296,6 +297,7 @@ class MasterDataAPIView(APIView):
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
             return Response(self._serialize(kind, obj), status=201)
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", "تعذر حفظ البيانات. تأكد من عدم تكرار الكود أو الاسم وصحة العلاقات."))
 
     @transaction.atomic
@@ -324,6 +326,7 @@ class MasterDataAPIView(APIView):
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
             return Response(self._serialize(kind, obj))
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", "تعذر تعديل البيانات. راجع القيم المدخلة."))
 
     @transaction.atomic
