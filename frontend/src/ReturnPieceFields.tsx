@@ -19,7 +19,7 @@ export default function ReturnPieceFields({ item, quantity, pieces, onChange, su
     {enabled && valid && <>
       {Array.from({length: count}, (_,i) => pieces?.[i] || emptyPiece()).map((piece,i) => <div className="form-grid" key={i}>
         <strong>القطعة {i+1}</strong>
-        <label>كود القطعة<input value={piece.piece_code} placeholder="تلقائي: سنة-شهر-تسلسل" onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,piece_code:e.target.value};onChange(next);}}/></label>
+        <label>كود القطعة<input value={piece.piece_code} placeholder="تلقائي أو يدوي: 26-01-000001" maxLength={12} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,piece_code:e.target.value};onChange(next);}}/></label>
         <label>تاريخ الإنتاج<input type="date" required={required} value={piece.production_date} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,production_date:e.target.value};onChange(next);}}/></label>
         {options.length > 0 && <label>المورد<select value={piece.supplier_id} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,supplier_id:e.target.value};onChange(next);}}><option value="">اختر المورد</option>{options.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
       </div>)}
