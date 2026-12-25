@@ -100,7 +100,7 @@ function DashboardApp() {
   const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string}[]>([]);
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
   useEffect(() => { setSelectedSources({}); if (returnType === "purchase" && warehouseId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}`).then(setCustomerSources).catch(() => setCustomerSources([])); } else setCustomerSources([]); }, [returnType, warehouseId]);
-  const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>setSelectedSources(p=>({...p,[itemId]:e.target.value}))}><option value="">مرتجع مورد عادي</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity}</option>)}</select> : null;
+  const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>setSelectedSources(p=>({...p,[itemId]:e.target.value}))}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
