@@ -710,10 +710,20 @@ def receive_supplier_credit_settlement(
             payment_method=payment_method,
             idempotency_key=f"{idempotency_key}:cash",
         )
+        cash_transaction_key = f"supplier-credit-cash:{idempotency_key}"
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT account_id, amount, direction, transaction_type, reference_no FROM financial_account_transactions WHERE idempotency_key = %s", [cash_transaction_key])
+            prior_cash = cursor.fetchone()
+            if prior_cash:
+                if (prior_cash[0] != int(financial_account_id) or prior_cash[1] != cash or prior_cash[2] != 1 or prior_cash[3] != "adjustment" or prior_cash[4] != f"{document_reference}-CASH"):
+                    raise ValidationError("مفتاح التسوية النقدية مستخدم في حركة خزينة أو بنك مختلفة.")
+            else:
+                cursor.execute("INSERT INTO financial_account_transactions (account_id, settlement_id, transaction_type, direction, amount, reference_no, idempotency_key) VALUES (%s, NULL, %s, %s, %s, %s, %s)", [financial_account_id, "adjustment", 1, cash, f"{document_reference}-CASH", cash_transaction_key])
     _audit("supplier", supplier.pk, "credit_settlement_received", {
         "document_reference": document_reference,
         "goods_amount": str(total_goods), "cash_amount": str(cash),
         "total_amount": str(total), "goods_lines": len(prepared),
+        "financial_account_id": financial_account_id if cash > ZERO else None,
         "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
         "cash_refund_id": cash_refund.pk if cash_refund else None,
     })
@@ -721,6 +731,7 @@ def receive_supplier_credit_settlement(
         "supplier_id": supplier.pk, "document_reference": document_reference,
         "goods_amount": str(total_goods), "cash_amount": str(cash),
         "total_amount": str(total),
+        "financial_account_id": financial_account_id if cash > ZERO else None,
         "remaining_credit": str(supplier_available_credit(supplier_id=supplier.pk)),
         "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
         "cash_refund_id": cash_refund.pk if cash_refund else None,
