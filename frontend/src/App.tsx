@@ -21,6 +21,7 @@ type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id
 type Branch = { id: number; code: string; name: string };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
+type CustomerCreditMovement = { id: number; created_at: string | null; transaction_type: string; description: string; amount: string; direction: number; signed_amount: string; balance_after: string; reference_no: string | null; notes: string | null; return_no: string | null; document_reference: string | null; refund_no: string | null; payment_method: string | null };
 type Supplier = { id: number; code: string; name: string; phone: string | null };
 type Item = { id: number; code: string; name: string; model?: string; unit_id: number };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
@@ -73,6 +74,8 @@ function DashboardApp() {
   const [supplierActionKey, setSupplierActionKey] = useState<string | null>(null);
   const [supplierCreditBalance, setSupplierCreditBalance] = useState<string | null>(null);
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
+  const [creditOpeningBalance, setCreditOpeningBalance] = useState<string | null>(null);
+  const [creditTransactions, setCreditTransactions] = useState<CustomerCreditMovement[]>([]);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditReference, setCreditReference] = useState("");
   const [supplierGoodsItemId, setSupplierGoodsItemId] = useState("");
@@ -277,12 +280,14 @@ function DashboardApp() {
   };
 
   const loadCustomerCredit = async (id: string) => {
-    setCreditCustomerId(id); setCreditBalance(null);
+    setCreditCustomerId(id); setCreditBalance(null); setCreditOpeningBalance(null); setCreditTransactions([]);
     if (!id) return;
     try {
-      const result = await api<{ available_credit: string }>(`/api/customers/${id}/credit/`);
+      const result = await api<{ available_credit: string; opening_balance: string; transactions: CustomerCreditMovement[] }>(`/api/customers/${id}/credit/`);
       setCreditBalance(result.available_credit);
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل رصيد العميل."); }
+      setCreditOpeningBalance(result.opening_balance);
+      setCreditTransactions(result.transactions || []);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل كشف حساب العميل."); }
   };
 
   const submitCredit = async (operation: "use" | "refund") => {
@@ -296,8 +301,11 @@ function DashboardApp() {
       : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
     try {
       const actionResult = await api<{ refund_no?: string }>(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
-      const result = await api<{ available_credit: string }>(`/api/customers/${creditCustomerId}/credit/`);
-      setCreditBalance(result.available_credit); setCreditAmount(""); setCustomerActionKey(null);
+      const result = await api<{ available_credit: string; opening_balance: string; transactions: CustomerCreditMovement[] }>(`/api/customers/${creditCustomerId}/credit/`);
+      setCreditBalance(result.available_credit);
+      setCreditOpeningBalance(result.opening_balance);
+      setCreditTransactions(result.transactions || []);
+      setCreditAmount(""); setCustomerActionKey(null);
       setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : `تم تسجيل الاسترداد النقدي. رقم الإيصال: ${actionResult.refund_no || "—"}`);
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية الرصيد."); }
@@ -598,6 +606,27 @@ function DashboardApp() {
               <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
+            {creditBalance !== null && <div className="credit-ledger">
+              <div className="detail-grid">
+                <div><small>الرصيد الافتتاحي</small><b>{money(creditOpeningBalance || "0")}</b></div>
+                <div><small>الرصيد الحالي المتاح</small><b>{money(creditBalance)}</b></div>
+              </div>
+              <h3>كشف حساب العميل</h3>
+              <div className="table-wrap"><table>
+                <thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>المرجع</th><th>مدين</th><th>دائن</th><th>الرصيد بعد الحركة</th></tr></thead>
+                <tbody>
+                  {creditTransactions.map(row => <tr key={row.id}>
+                    <td>{row.created_at ? new Date(row.created_at).toLocaleString("ar-EG") : "—"}</td>
+                    <td>{row.description}{row.return_no ? ` · ${row.return_no}` : ""}{row.notes ? <small className="field-hint">{row.notes}</small> : null}</td>
+                    <td>{row.refund_no || row.document_reference || row.reference_no || "—"}</td>
+                    <td>{row.direction < 0 ? money(row.amount) : "—"}</td>
+                    <td>{row.direction > 0 ? money(row.amount) : "—"}</td>
+                    <td><b>{money(row.balance_after)}</b></td>
+                  </tr>)}
+                  {creditTransactions.length === 0 && <tr><td colSpan={6} className="empty">لا توجد حركات على حساب هذا العميل بخلاف الرصيد الافتتاحي.</td></tr>}
+                </tbody>
+              </table></div>
+            </div>}
             {notice && <div className="notice">{notice}</div>}
             <div className="quick-actions"><button disabled={busy || !creditCustomerId} onClick={() => void submitCredit("use")}>استخدام الرصيد في شراء</button><button disabled={busy || !creditCustomerId} onClick={() => void submitCredit("refund")}>استرداد نقدي جزئي</button></div>
           </section>

@@ -15,7 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemConsumptionRule,
     ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
@@ -839,8 +839,57 @@ class CustomerCreditAPIView(APIView):
 
     def get(self, request, customer_id):
         customer = get_object_or_404(Customer, pk=customer_id)
-        return Response({"customer_id": customer.pk, "customer": customer.name,
-                         "available_credit": str(customer_available_credit(customer_id=customer.pk))})
+        transactions = list(
+            CustomerBalanceTransaction.objects.filter(customer_id=customer.pk)
+            .select_related("return_header")
+            .order_by("created_at", "pk")
+        )
+        transaction_ids = [row.pk for row in transactions]
+        usages = {
+            row.balance_transaction_id: row
+            for row in CustomerCreditUsage.objects.filter(balance_transaction_id__in=transaction_ids)
+        }
+        refunds = {
+            row.balance_transaction_id: row
+            for row in CustomerRefund.objects.filter(balance_transaction_id__in=transaction_ids)
+        }
+        labels = {
+            "return_credit": "إضافة رصيد من مرتجع مبيعات",
+            "purchase_use": "استخدام الرصيد في شراء",
+            "cash_refund": "استرداد نقدي للعميل",
+            "adjustment": "تسوية يدوية",
+            "reversal": "عكس حركة",
+        }
+        running_balance = Decimal(customer.opening_balance)
+        movement_rows = []
+        for row in transactions:
+            signed_amount = Decimal(row.amount) * row.direction
+            running_balance += signed_amount
+            usage = usages.get(row.pk)
+            refund = refunds.get(row.pk)
+            movement_rows.append({
+                "id": row.pk,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "transaction_type": row.transaction_type,
+                "description": labels.get(row.transaction_type, row.transaction_type),
+                "amount": str(row.amount),
+                "direction": row.direction,
+                "signed_amount": str(signed_amount),
+                "balance_after": str(running_balance),
+                "reference_no": row.reference_no,
+                "notes": row.notes,
+                "return_no": row.return_header.return_no if row.return_header_id else None,
+                "document_reference": usage.document_reference if usage else None,
+                "refund_no": refund.refund_no if refund else None,
+                "payment_method": refund.payment_method if refund else None,
+            })
+        return Response({
+            "customer_id": customer.pk,
+            "customer": customer.name,
+            "opening_balance": str(customer.opening_balance),
+            "available_credit": str(customer_available_credit(customer_id=customer.pk)),
+            "transactions": movement_rows,
+        })
 
     def post(self, request, customer_id):
         try:

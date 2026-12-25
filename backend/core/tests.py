@@ -721,6 +721,18 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         balance = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
+        self.assertEqual(balance.data["opening_balance"], "100.00")
+        self.assertEqual(len(balance.data["transactions"]), 2)
+        first_movement, second_movement = balance.data["transactions"]
+        self.assertEqual(first_movement["transaction_type"], "purchase_use")
+        self.assertEqual(first_movement["signed_amount"], "-30.00")
+        self.assertEqual(first_movement["balance_after"], "70.00")
+        self.assertEqual(first_movement["document_reference"], "POS-INV-01")
+        self.assertEqual(second_movement["transaction_type"], "cash_refund")
+        self.assertEqual(second_movement["signed_amount"], "-20.00")
+        self.assertEqual(second_movement["balance_after"], "50.00")
+        self.assertEqual(second_movement["refund_no"], f"API-RF-{self.token}")
+        self.assertEqual(second_movement["payment_method"], "cash")
 
     def test_dashboard_includes_supplier_credit_total(self):
         supplier = Supplier.objects.create(code=f"DASH-S-{self.token}", name="Dashboard Supplier")
