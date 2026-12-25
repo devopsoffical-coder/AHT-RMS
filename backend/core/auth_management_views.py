@@ -96,39 +96,40 @@ def user_detail(request, user_id):
     data = _payload(request)
     if data is None:
         return JsonResponse({"error": "صيغة البيانات غير صحيحة."}, status=400)
-    if "first_name" in data:
-        first_name = str(data["first_name"]).strip()
-        if not first_name:
-            return JsonResponse({"error": "الاسم الكامل مطلوب."}, status=400)
-        user.first_name = first_name
-    if "last_name" in data:
-        user.last_name = str(data["last_name"]).strip()
-    if "email" in data:
-        user.email = str(data["email"]).strip()
-    if "is_active" in data:
-        if not isinstance(data["is_active"], bool):
-            return JsonResponse({"error": "حالة المستخدم غير صحيحة."}, status=400)
-        user.is_active = data["is_active"]
-    if "password" in data:
-        password = data["password"]
-        if not isinstance(password, str) or not password:
-            return JsonResponse({"error": "كلمة المرور غير صحيحة."}, status=400)
-        try:
-            validate_password(password, user=user)
-        except ValidationError as exc:
-            return JsonResponse({"error": " ".join(exc.messages)}, status=400)
-        user.set_password(password)
-    user.save()
-    if "role_id" in data:
-        try:
-            role_id = data["role_id"]
-            if role_id in (None, ""):
-                user.groups.clear()
-            else:
-                group = Group.objects.get(pk=int(role_id))
-                user.groups.set([group])
-        except (Group.DoesNotExist, ValueError, TypeError):
-            return JsonResponse({"error": "الدور المحدد غير صحيح."}, status=400)
+    try:
+        with transaction.atomic():
+            if "first_name" in data:
+                first_name = str(data["first_name"]).strip()
+                if not first_name:
+                    return JsonResponse({"error": "الاسم الكامل مطلوب."}, status=400)
+                user.first_name = first_name
+            if "last_name" in data:
+                user.last_name = str(data["last_name"]).strip()
+            if "email" in data:
+                user.email = str(data["email"]).strip()
+            if "is_active" in data:
+                if not isinstance(data["is_active"], bool):
+                    return JsonResponse({"error": "حالة المستخدم غير صحيحة."}, status=400)
+                user.is_active = data["is_active"]
+            if "password" in data:
+                password = data["password"]
+                if not isinstance(password, str) or not password:
+                    return JsonResponse({"error": "كلمة المرور غير صحيحة."}, status=400)
+                validate_password(password, user=user)
+                user.set_password(password)
+            target_group = None
+            if "role_id" in data and data["role_id"] not in (None, ""):
+                target_group = Group.objects.get(pk=int(data["role_id"]))
+            user.save()
+            if "role_id" in data:
+                if target_group is None:
+                    user.groups.clear()
+                else:
+                    user.groups.set([target_group])
+    except ValidationError as exc:
+        return JsonResponse({"error": " ".join(exc.messages)}, status=400)
+    except (Group.DoesNotExist, ValueError, TypeError):
+        return JsonResponse({"error": "الدور المحدد غير صحيح."}, status=400)
     return JsonResponse({"updated": True})
 
 
@@ -153,7 +154,7 @@ def role_collection(request):
     if not name:
         return JsonResponse({"error": "اسم الدور مطلوب."}, status=400)
     permission_ids = data.get("permission_ids", [])
-    if not isinstance(permission_ids, list):
+    if not isinstance(permission_ids, list) or any(not isinstance(value, int) or isinstance(value, bool) for value in permission_ids):
         return JsonResponse({"error": "قائمة الصلاحيات غير صحيحة."}, status=400)
     valid_permissions = Permission.objects.filter(pk__in=permission_ids, content_type__app_label="core")
     if valid_permissions.count() != len(set(permission_ids)):
