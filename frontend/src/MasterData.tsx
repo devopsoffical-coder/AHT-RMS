@@ -15,7 +15,7 @@ const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", m
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"item_type",label:"النوع"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الشركات المرتبطة",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الشركات المرتبطة",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
   customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"مديونية افتتاحية (مستحق على العميل)",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],
