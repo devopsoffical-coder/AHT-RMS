@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemConsumptionRule,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule,
     ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
@@ -160,7 +160,7 @@ class MasterDataAPIView(APIView):
         "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
         "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
         "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
-        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
+        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot", "warranty_months", "consumption_date_basis"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
         "units": (Unit, ("code", "name"), ("name",)),
     }
@@ -179,10 +179,35 @@ class MasterDataAPIView(APIView):
         if kind in ("customers", "suppliers"):
             return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
         if kind == "items":
-            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot, "warranty_months": obj.warranty_months, "consumption_date_basis": obj.consumption_date_basis, "supplier_ids": list(obj.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))}
         if kind == "categories":
             return {"id": obj.pk, "name": obj.name}
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
+
+    def _item_details(self, data, values):
+        if "warranty_months" in values:
+            raw = values["warranty_months"]
+            if raw in (None, ""): values["warranty_months"] = None
+            else:
+                if isinstance(raw, bool) or not str(raw).isdigit() or not 1 <= int(raw) <= 36:
+                    raise ValueError("مدة الضمان يجب أن تكون من 1 إلى 36 شهرًا.")
+                values["warranty_months"] = int(raw)
+        if "consumption_date_basis" in values and values["consumption_date_basis"] not in ("invoice", "production"):
+            raise ValueError("أساس حساب الاستهلاك غير صحيح.")
+        if "supplier_ids" not in data: return None
+        ids = data["supplier_ids"]
+        if not isinstance(ids, list) or any(isinstance(x, bool) or not str(x).isdigit() for x in ids):
+            raise ValueError("قائمة الموردين غير صحيحة.")
+        ids = list(dict.fromkeys(int(x) for x in ids))
+        if Supplier.objects.filter(pk__in=ids, is_active=True).count() != len(ids):
+            raise ValueError("أحد الموردين غير موجود أو غير نشط.")
+        return ids
+
+    def _save_item_suppliers(self, item, ids):
+        if ids is None: return
+        item.supplier_links.exclude(supplier_id__in=ids).update(is_active=False, is_preferred=False)
+        for supplier_id in ids:
+            ItemSupplierLink.objects.update_or_create(item=item, supplier_id=supplier_id, defaults={"is_active": True})
 
     def get(self, request, kind):
         try:
@@ -214,6 +239,7 @@ class MasterDataAPIView(APIView):
             if missing:
                 return _error("الحقول المطلوبة: " + ", ".join(missing))
             values = {field: data[field] for field in fields if field in data}
+            supplier_ids = self._item_details(data, values) if kind == "items" else None
             code_field = "code" if "code" in fields else None
             if code_field and not str(values.get(code_field, "")).strip():
                 values[code_field] = _next_document_number(kind)
@@ -231,6 +257,7 @@ class MasterDataAPIView(APIView):
                 if values["opening_balance"] < 0:
                     return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
             obj = model.objects.create(**values)
+            if kind == "items": self._save_item_suppliers(obj, supplier_ids)
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
             return Response(self._serialize(kind, obj), status=201)
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
@@ -242,8 +269,9 @@ class MasterDataAPIView(APIView):
             model, fields, required = self._config(kind)
             obj = get_object_or_404(model.objects.select_for_update(), pk=object_id)
             values = {field: request.data[field] for field in fields if field in request.data}
-            if not values:
+            if not values and not (kind == "items" and "supplier_ids" in request.data):
                 return _error("لا توجد تغييرات لحفظها.")
+            supplier_ids = self._item_details(request.data, values) if kind == "items" else None
             if kind == "warehouses" and "branch_id" in values:
                 get_object_or_404(Branch, pk=values["branch_id"], is_active=True)
             if kind == "items":
@@ -254,7 +282,8 @@ class MasterDataAPIView(APIView):
                 if values["opening_balance"] < 0: return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
             for field, value in values.items():
                 setattr(obj, field, value)
-            obj.save(update_fields=list(values.keys()))
+            if values: obj.save(update_fields=list(values.keys()))
+            if kind == "items": self._save_item_suppliers(obj, supplier_ids)
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
             return Response(self._serialize(kind, obj))
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
