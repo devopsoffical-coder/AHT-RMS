@@ -394,6 +394,20 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     void editReturn({ action: "remove_invoice", external_invoice_no: invoiceNo, original_invoice_date: invoiceDate });
   };
 
+  const editExternalReturnInvoice = (invoiceNo: string, invoiceDate: string) => {
+    const nextNo = window.prompt("رقم الفاتورة الخارجية الجديد:", invoiceNo);
+    if (nextNo === null || !nextNo.trim()) return;
+    const nextDate = window.prompt("تاريخ الفاتورة الجديد (YYYY-MM-DD):", invoiceDate);
+    if (nextDate === null || !nextDate.trim()) return;
+    void editReturn({
+      action: "update_external_invoice",
+      old_external_invoice_no: invoiceNo,
+      old_original_invoice_date: invoiceDate,
+      external_invoice_no: nextNo.trim(),
+      original_invoice_date: nextDate.trim(),
+    });
+  };
+
   const selectPolicyItem = (id: string) => {
     setPolicyItemId(id);
     const active = policies.find(p => p.item_id === Number(id) && p.is_active);
@@ -614,7 +628,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                   ))}
                   {Array.from(new Map(selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no && line.original_invoice_date).map(line => [String(line.external_invoice_no) + "|" + String(line.original_invoice_date), { no: String(line.external_invoice_no), date: String(line.original_invoice_date) }])).values()).map(group => {
                     const groupCount = selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no === group.no && line.original_invoice_date === group.date).length;
-                    return <button key={group.no + "|" + group.date} className="secondary" disabled={busy || groupCount === selected.lines.length} onClick={() => removeExternalReturnInvoice(group.no, group.date)}>حذف الفاتورة الخارجية {group.no}</button>;
+                    return <span key={group.no + "|" + group.date}>
+                      <button className="secondary" disabled={busy} onClick={() => editExternalReturnInvoice(group.no, group.date)}>تعديل الفاتورة {group.no}</button>
+                      <button className="secondary" disabled={busy || groupCount === selected.lines.length} onClick={() => removeExternalReturnInvoice(group.no, group.date)}>حذف الفاتورة {group.no}</button>
+                    </span>;
                   })}
                 </div>
               </div>
