@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, transaction
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -97,11 +97,13 @@ def network_configuration(request):
             config = _read_network_configuration()
             config["effective_allowed_hosts"] = list(settings.ALLOWED_HOSTS)
             config["effective_trusted_origins"] = list(settings.CSRF_TRUSTED_ORIGINS)
-            config["app_port"] = settings.APP_PORT if hasattr(settings, "APP_PORT") else __import__("os").getenv("APP_PORT", "8080")
+            config["app_port"] = settings.APP_PORT
             config["app_port_editable"] = False
             config["port_note"] = "منفذ النشر الحالي يديره Docker Compose على جهاز الخادم؛ تغييره يحتاج إعادة إنشاء خدمة الواجهة."
             return Response(config)
 
+        if not isinstance(request.data, dict):
+            raise ValueError("بيانات إعدادات الشبكة غير صحيحة.")
         hosts = _normalize_host_list(request.data.get("allowed_hosts", []), "العناوين المسموح بها")
         trusted_origins = request.data.get("trusted_origins", [])
         if not isinstance(trusted_origins, list) or len(trusted_origins) > 50:
@@ -123,30 +125,31 @@ def network_configuration(request):
         if public_base_url:
             public_base_url = _normalize_origin(public_base_url, effective_hosts)
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO network_configurations
-                  (id, allowed_hosts, trusted_origins, public_base_url, updated_by_id, updated_at)
-                VALUES (1, %s::jsonb, %s::jsonb, %s, %s, NOW())
-                ON CONFLICT (id) DO UPDATE SET
-                  allowed_hosts = EXCLUDED.allowed_hosts,
-                  trusted_origins = EXCLUDED.trusted_origins,
-                  public_base_url = EXCLUDED.public_base_url,
-                  updated_by_id = EXCLUDED.updated_by_id,
-                  updated_at = NOW()
-                """,
-                [json.dumps(hosts), json.dumps(normalized_origins), public_base_url, request.user.pk],
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO network_configurations
+                      (id, allowed_hosts, trusted_origins, public_base_url, updated_by_id, updated_at)
+                    VALUES (1, %s::jsonb, %s::jsonb, %s, %s, NOW())
+                    ON CONFLICT (id) DO UPDATE SET
+                      allowed_hosts = EXCLUDED.allowed_hosts,
+                      trusted_origins = EXCLUDED.trusted_origins,
+                      public_base_url = EXCLUDED.public_base_url,
+                      updated_by_id = EXCLUDED.updated_by_id,
+                      updated_at = NOW()
+                    """,
+                    [json.dumps(hosts), json.dumps(normalized_origins), public_base_url, request.user.pk],
+                )
+            AuditLog.objects.create(
+                entity_type="network_configuration", entity_id=1, action="updated",
+                details={
+                    "allowed_hosts": hosts,
+                    "trusted_origins": normalized_origins,
+                    "public_base_url": public_base_url,
+                    "updated_by_id": request.user.pk,
+                },
             )
-        AuditLog.objects.create(
-            entity_type="network_configuration", entity_id=1, action="updated",
-            details={
-                "allowed_hosts": hosts,
-                "trusted_origins": normalized_origins,
-                "public_base_url": public_base_url,
-                "updated_by_id": request.user.pk,
-            },
-        )
         NetworkConfigurationMiddleware.invalidate_cache()
         return Response(_read_network_configuration())
     except ValueError as exc:
