@@ -114,7 +114,13 @@ class Command(BaseCommand):
                     with connection.cursor() as cursor:
                         cursor.execute("""
                             SELECT tablename FROM pg_tables
-                            WHERE schemaname = 'public' AND tablename <> 'django_migrations'
+                            WHERE schemaname = 'public'
+                              AND tablename NOT IN (
+                                'django_migrations',
+                                'django_content_type',
+                                'auth_permission',
+                                'network_configurations'
+                              )
                             ORDER BY tablename
                         """)
                         tables = [row[0] for row in cursor.fetchall()]
