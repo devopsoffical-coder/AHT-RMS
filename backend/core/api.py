@@ -987,7 +987,7 @@ class ReturnDetailAPIView(APIView):
                     code = str(request.data.get("piece_code") or "").strip()
                     if not code:
                         code = _next_piece_code(header.request_date)
-                    if not re.fullmatch(r"\\d{2}-\\d{2}-\\d{6}", code) or code[:5] != header.request_date.strftime("%y-%m"):
+                    if not re.fullmatch(r"\d{2}-\d{2}-\d{6}", code) or code[:5] != header.request_date.strftime("%y-%m"):
                         raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNNNN لنفس شهر الطلب.")
                     if ReturnPieceDetail.objects.filter(piece_code=code).exclude(pk=piece.pk).exists():
                         raise ValueError("كود القطعة مستخدم بالفعل.")
