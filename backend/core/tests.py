@@ -214,7 +214,31 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         second_line.refresh_from_db()
         self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
 
+    def test_sales_return_without_effective_consumption_policy_cannot_calculate(self):
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        with self.assertRaisesMessage(ValidationError, "لا توجد سياسة استهلاك سارية"):
+            calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        header.refresh_from_db()
+        self.assertEqual(header.status, "inspecting")
+        self.assertFalse(ReturnCalculation.objects.filter(return_line=line).exists())
+
     def test_sales_return_with_missing_historical_cost_cannot_post(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
         self.invoice_line.original_unit_cost = None
         self.invoice_line.save(update_fields=["original_unit_cost"])
         header = self.create_return(warehouse=self.warehouse)
@@ -459,6 +483,12 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             post_return(return_id=header.pk, idempotency_key=f"source-required-{self.token}")
 
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
         customer = self.customer
         supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
         customer_return = ReturnHeader.objects.create(
@@ -691,6 +721,12 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
 
     def test_stock_and_returns_report_endpoints(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
         StockMovement.objects.create(
             warehouse=self.warehouse, item=self.item,
             movement_type="purchase_receipt", quantity="5.000",
