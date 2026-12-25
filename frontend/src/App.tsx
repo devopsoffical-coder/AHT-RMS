@@ -624,7 +624,7 @@ function DashboardApp() {
             </div>
             <div className="quick-actions"><button className="primary" disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCombined()}>تسجيل استلام البضاعة والنقدية معًا</button></div>
             <div className="field-hint">قيمة البضاعة تُحسب من الكمية × تكلفة الوحدة المتفق عليها، وتُضاف للمخزون في مخزن الاستلام. لا يمكن أن يتجاوز إجمالي البضاعة والنقد رصيد المورد المتاح.</div>
-            <div className="quick-actions"><button disabled={busy || !creditSupplierId || !creditAmount.trim()} onClick={() => void submitSupplierCredit("use")}>تسوية مع فاتورة/مستحق</button><button disabled={busy || !creditSupplierId || !creditAmount.trim()} onClick={() => void submitSupplierCredit("refund")}>استرداد نقدي جزئي</button></div>
+            <div className="quick-actions"><button disabled={busy || !creditSupplierId || !creditAmount.trim()} onClick={() => void submitSupplierCredit("use")}>تسوية مع فاتورة/مستحق</button></div>
           </section>
         ) : (
           <>
