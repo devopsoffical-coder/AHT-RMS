@@ -5,6 +5,7 @@ from uuid import uuid4
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.test import TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, Item, ItemConsumptionRule,
@@ -618,6 +619,48 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         with self.assertRaises(ValidationError):
             post_return(return_id=second.pk, idempotency_key=f"source-second-{self.token}")
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("30.00"))
+
+    def test_purchase_return_locks_supplier_before_warehouse(self):
+        supplier = Supplier.objects.create(
+            code=f"LOCK-S-{self.token}", name="Lock Order Supplier",
+        )
+        purchase = PurchaseInvoice.objects.create(
+            invoice_no=f"LOCK-PI-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 1, 10), status="posted", total_amount="20.00",
+        )
+        source_line = PurchaseInvoiceLine.objects.create(
+            invoice=purchase, item=self.item, quantity="1.000", unit_cost="20.00",
+        )
+        StockMovement.objects.create(
+            warehouse=self.warehouse, item=self.item, movement_type="purchase_receipt",
+            quantity="1.000", direction=1, unit_cost="20.0000",
+            reference_no=f"LOCK-RCV-{self.token}", idempotency_key=f"lock-stock-{self.token}",
+        )
+        header = ReturnHeader.objects.create(
+            return_no=f"LOCK-PR-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            original_purchase_invoice=purchase, request_date=date(2026, 2, 10),
+            original_invoice_date=purchase.invoice_date,
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line=source_line,
+            requested_quantity="1.000", original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+
+        with CaptureQueriesContext(connection) as captured:
+            post_return(return_id=header.pk, idempotency_key=f"lock-post-{self.token}")
+
+        sql = [query["sql"].lower() for query in captured]
+        supplier_lock = next(i for i, query in enumerate(sql) if 'from "suppliers"' in query and "for update" in query)
+        warehouse_lock = next(i for i, query in enumerate(sql) if 'from "warehouses"' in query and "for update" in query)
+        self.assertLess(supplier_lock, warehouse_lock)
 
     def test_purchase_return_reduces_stock_and_preserves_original_cost(self):
         supplier = Supplier.objects.create(code=f"S-{self.token}", name="Test Supplier")
