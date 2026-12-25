@@ -892,6 +892,24 @@ class ReturnDetailAPIView(APIView):
         header = get_object_or_404(ReturnHeader.objects.select_for_update(), pk=return_id)
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
+        if set(request.data.keys()) == {"line_id", "original_invoice_date"}:
+            try:
+                line = ReturnLine.objects.select_for_update().get(pk=int(request.data["line_id"]), return_header=header)
+                if line.original_invoice_line_id:
+                    return _error("تاريخ الفاتورة المسجلة يتبع الفاتورة الأصلية ولا يعدل من المرتجع.")
+                raw = request.data["original_invoice_date"]
+                invoice_date = date.fromisoformat(str(raw))
+                if invoice_date > header.request_date:
+                    return _error("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ المرتجع.")
+            except (TypeError, ValueError, ReturnLine.DoesNotExist):
+                return _error("بيانات الصنف أو تاريخ الفاتورة غير صحيحة.")
+            previous = line.original_invoice_date
+            line.original_invoice_date = invoice_date
+            line.save(update_fields=["original_invoice_date"])
+            AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="updated",
+                                    details={"line_id": line.pk, "previous_invoice_date": str(previous),
+                                             "invoice_date": str(invoice_date)})
+            return Response(_return_data(header))
         if not request.data or set(request.data.keys()) != {"notes"}:
             return _error("يسمح هذا التعديل بتغيير الملاحظات فقط.")
         value = request.data["notes"]
