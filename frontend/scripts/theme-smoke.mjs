@@ -26,7 +26,6 @@ try{
   await page.evaluate(()=>localStorage.setItem("aht-rms-ui-theme","sand"));
   await page.reload();
   await page.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
-  await page.getByRole("button",{name:"تسجيل الدخول"}).click().catch(()=>{});
   // Simulate a successful authenticated session in a separate page.
   await page.close();
   const auth=await browser.newPage({viewport:{width:1280,height:900}});
