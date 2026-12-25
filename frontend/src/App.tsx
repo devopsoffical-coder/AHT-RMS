@@ -74,6 +74,10 @@ function DashboardApp() {
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditReference, setCreditReference] = useState("");
+  const [supplierGoodsItemId, setSupplierGoodsItemId] = useState("");
+  const [supplierGoodsWarehouseId, setSupplierGoodsWarehouseId] = useState("");
+  const [supplierGoodsQuantity, setSupplierGoodsQuantity] = useState("");
+  const [supplierGoodsUnitCost, setSupplierGoodsUnitCost] = useState("");
 
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [notice, setNotice] = useState("");
@@ -328,6 +332,43 @@ function DashboardApp() {
     finally { setBusy(false); }
   };
 
+  const submitSupplierCombined = async () => {
+    if (!creditSupplierId || (!creditAmount.trim() && !supplierGoodsItemId)) {
+      setError("اختر المورد وأدخل مبلغًا نقديًا أو بضاعة بديلة."); return;
+    }
+    if (supplierGoodsItemId && (!supplierGoodsWarehouseId || !supplierGoodsQuantity.trim() || !supplierGoodsUnitCost.trim())) {
+      setError("أكمل المخزن والكمية وتكلفة البضاعة البديلة."); return;
+    }
+    if (Number(creditAmount || 0) > 0 && !["cash", "bank"].includes(paymentMethod)) {
+      setError("اختر نقدي أو تحويل بنكي لاستلام المبلغ النقدي."); return;
+    }
+    setBusy(true); setError(""); setNotice("");
+    const scope = `supplier:combined:${creditSupplierId}`;
+    const key = supplierActionKey?.startsWith(`${scope}:`) ? supplierActionKey : `${scope}:${newIdempotencyToken()}`;
+    setSupplierActionKey(key);
+    const goods_lines = supplierGoodsItemId ? [{
+      item_id: Number(supplierGoodsItemId), warehouse_id: Number(supplierGoodsWarehouseId),
+      quantity: supplierGoodsQuantity, unit_cost: supplierGoodsUnitCost,
+    }] : [];
+    try {
+      const result = await api<{ goods_amount: string; cash_amount: string; remaining_credit: string }>(
+        `/api/suppliers/${creditSupplierId}/credit/`,
+        { method: "POST", body: JSON.stringify({
+          operation: "receive_settlement", cash_amount: creditAmount || "0",
+          payment_method: Number(creditAmount || 0) > 0 ? paymentMethod : "",
+          document_reference: creditReference.trim() || `SUP-SET-${newIdempotencyToken().slice(0, 24)}`,
+          goods_lines, idempotency_key: key,
+        }) }
+      );
+      setSupplierCreditBalance(result.remaining_credit);
+      setCreditAmount(""); setSupplierGoodsItemId(""); setSupplierGoodsWarehouseId("");
+      setSupplierGoodsQuantity(""); setSupplierGoodsUnitCost(""); setSupplierActionKey(null);
+      setNotice(`تم استلام بضاعة بقيمة ${money(result.goods_amount)} ونقدية بقيمة ${money(result.cash_amount)}. الرصيد المتبقي: ${money(result.remaining_credit)}`);
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ التسوية المجمعة."); }
+    finally { setBusy(false); }
+  };
+
   const inspectLine = async (line: ReturnLine) => {
     const value = inspection[line.id];
     if (!value) return;
@@ -560,7 +601,17 @@ function DashboardApp() {
             </div>
             {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
             {notice && <div className="notice">{notice}</div>}
-            <div className="quick-actions"><button disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCredit("use")}>تسوية مع فاتورة/مستحق</button><button disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCredit("refund")}>استرداد نقدي جزئي</button></div>
+            <h3>استلام بضاعة بديلة ونقدية من المورد</h3>
+            <div className="form-grid">
+              <label>الصنف البديل (اختياري)<select value={supplierGoodsItemId} onChange={e => setSupplierGoodsItemId(e.target.value)}><option value="">بدون بضاعة</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}</select></label>
+              <label>مخزن الاستلام<select value={supplierGoodsWarehouseId} onChange={e => setSupplierGoodsWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
+              <label>كمية البضاعة البديلة<input type="number" min="0.001" step="0.001" value={supplierGoodsQuantity} onChange={e => setSupplierGoodsQuantity(e.target.value)} placeholder="0.000"/></label>
+              <label>تكلفة الوحدة المتفق عليها<input type="number" min="0.0001" step="0.0001" value={supplierGoodsUnitCost} onChange={e => setSupplierGoodsUnitCost(e.target.value)} placeholder="0.0000"/></label>
+              <label>المبلغ النقدي المستلم<input type="number" min="0" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
+            </div>
+            <div className="quick-actions"><button className="primary" disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCombined()}>تسجيل استلام البضاعة والنقدية معًا</button></div>
+            <div className="field-hint">قيمة البضاعة تُحسب من الكمية × تكلفة الوحدة المتفق عليها، وتُضاف للمخزون في مخزن الاستلام. لا يمكن أن يتجاوز إجمالي البضاعة والنقد رصيد المورد المتاح.</div>
+            <div className="quick-actions"><button disabled={busy || !creditSupplierId || !creditAmount.trim()} onClick={() => void submitSupplierCredit("use")}>تسوية مع فاتورة/مستحق</button><button disabled={busy || !creditSupplierId || !creditAmount.trim()} onClick={() => void submitSupplierCredit("refund")}>استرداد نقدي جزئي</button></div>
           </section>
         ) : (
           <>
