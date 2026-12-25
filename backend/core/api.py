@@ -153,7 +153,7 @@ class LookupAPIView(APIView):
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
             return Response(rows)
         elif kind == "items":
-            return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "unit_id": item.unit_id, "consumption_date_basis": item.consumption_date_basis, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
+            return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "item_type": item.item_type, "unit_id": item.unit_id, "warranty_months": item.warranty_months, "consumption_date_basis": item.consumption_date_basis, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
@@ -701,6 +701,10 @@ class ReturnListCreateAPIView(APIView):
             return_no = _next_document_number("sales_return" if kind == "sales" else "purchase_return")
         try:
             request_date = date.fromisoformat(str(data.get("request_date", date.today().isoformat())))
+            if request_date > timezone.localdate():
+                raise ValueError("تاريخ طلب المرتجع لا يمكن أن يكون في المستقبل.")
+            if invoice and any(selected.invoice_date > request_date for selected in invoices.values()):
+                raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ طلب المرتجع.")
             branch_id = int(data.get("branch_id") or (invoice.branch_id if invoice else 0))
             if not branch_id:
                 return _error("اختر الفرع.")
@@ -778,6 +782,8 @@ class ReturnListCreateAPIView(APIView):
                     if item_id <= 0:
                         return _error("الصنف غير صحيح.")
                     line_date = date.fromisoformat(str(raw.get("original_invoice_date") or original_date))
+                    if line_date > request_date:
+                        raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ طلب المرتجع.")
                     line_invoice_no = str(raw.get("external_invoice_no") or data.get("external_invoice_no") or "").strip()
                     if len(line_invoice_no) > 60:
                         return _error("رقم الفاتورة لا يتجاوز 60 حرفًا.")
