@@ -35,7 +35,7 @@ class NetworkSettingsApiTests(APITestCase):
                 """
                 UPDATE network_configurations
                 SET allowed_hosts = '[]'::jsonb, trusted_origins = '[]'::jsonb,
-                    public_base_url = '', updated_by_id = NULL, updated_at = NOW(), lan_address = ''
+                    public_base_url = '', updated_by_id = NULL, updated_at = NOW(), lan_address = '', lan_adapter_id = '', lan_adapters = '[]'::jsonb
                 WHERE id = 1
                 """
             )
