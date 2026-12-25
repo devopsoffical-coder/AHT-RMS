@@ -603,10 +603,10 @@ function DashboardApp() {
             {notice && <div className="notice">{notice}</div>}
             <h3>استلام بضاعة بديلة ونقدية من المورد</h3>
             <div className="form-grid">
-              <label>الصنف البديل (اختياري)<select value={supplierGoodsItemId} onChange={e => setSupplierGoodsItemId(e.target.value)}><option value="">بدون بضاعة</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}</select></label>
-              <label>مخزن الاستلام<select value={supplierGoodsWarehouseId} onChange={e => setSupplierGoodsWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
-              <label>كمية البضاعة البديلة<input type="number" min="0.001" step="0.001" value={supplierGoodsQuantity} onChange={e => setSupplierGoodsQuantity(e.target.value)} placeholder="0.000"/></label>
-              <label>تكلفة الوحدة المتفق عليها<input type="number" min="0.0001" step="0.0001" value={supplierGoodsUnitCost} onChange={e => setSupplierGoodsUnitCost(e.target.value)} placeholder="0.0000"/></label>
+              <label>الصنف البديل (اختياري)<select value={supplierGoodsItemId} onChange={e => { setSupplierGoodsItemId(e.target.value); setSupplierActionKey(null); }}><option value="">بدون بضاعة</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}</select></label>
+              <label>مخزن الاستلام<select value={supplierGoodsWarehouseId} onChange={e => { setSupplierGoodsWarehouseId(e.target.value); setSupplierActionKey(null); }}><option value="">اختر المخزن</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
+              <label>كمية البضاعة البديلة<input type="number" min="0.001" step="0.001" value={supplierGoodsQuantity} onChange={e => { setSupplierGoodsQuantity(e.target.value); setSupplierActionKey(null); }} placeholder="0.000"/></label>
+              <label>تكلفة الوحدة المتفق عليها<input type="number" min="0.0001" step="0.0001" value={supplierGoodsUnitCost} onChange={e => { setSupplierGoodsUnitCost(e.target.value); setSupplierActionKey(null); }} placeholder="0.0000"/></label>
               <label>المبلغ النقدي المستلم<input type="number" min="0" step="0.01" value={creditAmount} onChange={e => setCreditAmount(e.target.value)} placeholder="0.00"/></label>
             </div>
             <div className="quick-actions"><button className="primary" disabled={busy || !creditSupplierId} onClick={() => void submitSupplierCombined()}>تسجيل استلام البضاعة والنقدية معًا</button></div>
