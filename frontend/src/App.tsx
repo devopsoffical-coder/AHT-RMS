@@ -37,11 +37,11 @@ const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "c
 function exportReturnsReport(rows: ReportRow[]) {
   const headers = ["رقم المرتجع","النوع","العميل / المورد","الفرع","التاريخ","الحالة","الكمية المقبولة","الكمية المرفوضة","مستحق العميل","استهلاك المرتجعات","مستحق المورد"];
   const escapeCell = (value: string) => {
-    const safe = /^[=+@\\-]/.test(value) ? "'" + value : value;
+    const safe = ["=", "+", "@", "-", "\\t", "\\r"].some(prefix => value.startsWith(prefix)) ? "'" + value : value;
     return '"' + safe.replace(/"/g, '""') + '"';
   };
   const lines = rows.map(row => [row.return_no, row.return_type === "sales" ? "مبيعات" : "مشتريات", row.party_name, row.branch_name, row.request_date, labels[row.status] || row.status, row.accepted_quantity, row.rejected_quantity, row.customer_due, row.consumption_total, row.supplier_credit_total].map(value => escapeCell(String(value))).join(","));
-  const blob = new Blob(["\\uFEFF", [headers.map(escapeCell).join(","), ...lines].join("\\r\\n")], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\uFEFF", [headers.map(escapeCell).join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
