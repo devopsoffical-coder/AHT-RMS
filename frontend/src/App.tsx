@@ -160,7 +160,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
-  const [pieceInputs, setPieceInputs] = useState<Record<string, PieceInput[]>>({});
+  const [pieceInputs, setPieceInputs] = useState<Record<string, PieceInput[] | undefined>>({});
   const [returnType, setReturnType] = useState<"sales" | "purchase">("sales");
   const [sourceMode, setSourceMode] = useState<"invoice" | "external" | "none">("invoice");
   const [manualPartyId, setManualPartyId] = useState("");
