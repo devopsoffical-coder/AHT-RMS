@@ -174,6 +174,23 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
             [1, 2, 3, 4, 5, 6],
         )
+        first_tier = rule.tiers.get(month_number=1)
+        first_tier.value = Decimal("12.5000")
+        first_tier.save(update_fields=["value"])
+        update = APIRequestFactory().patch(
+            f"/api/master-data/items/{self.item.pk}/",
+            {"warranty_months": 8}, format="json",
+        )
+        force_authenticate(update, user=user)
+        updated = MasterDataAPIView.as_view()(update, kind="items", object_id=self.item.pk)
+        self.assertEqual(updated.status_code, 200, updated.data)
+        rule.refresh_from_db()
+        self.assertEqual(ItemConsumptionRule.objects.filter(item=self.item, is_active=True).count(), 1)
+        self.assertEqual(
+            list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
+            list(range(1, 9)),
+        )
+        self.assertEqual(rule.tiers.get(month_number=1).value, Decimal("12.5000"))
 
     def test_item_master_data_saves_optional_category_and_company_links(self):
         from django.contrib.auth import get_user_model
@@ -1559,7 +1576,10 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             item=self.item, effective_from=date(2025, 1, 1), is_active=True,
         )
         ItemConsumptionTier.objects.bulk_create([
-            ItemConsumptionTier(rule=rule, month_number=month, value_type="percent", value="10.0000")
+            ItemConsumptionTier(
+                rule=rule, month_number=month, value_type="percent",
+                value="20.0000" if month == 2 else "10.0000",
+            )
             for month in range(1, 13)
         ])
         header = ReturnHeader.objects.create(
