@@ -776,6 +776,37 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         invalid = self.client.get("/api/reports/returns/detailed/", dict(params, mode="unknown"))
         self.assertEqual(invalid.status_code, 400)
 
+    def test_supplier_origin_report_traces_customer_and_settlement_report_shows_open_due(self):
+        rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10.0000")
+        source_header = self.create_return(warehouse=self.warehouse)
+        source = ReturnLine.objects.create(
+            return_header=source_header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00", original_unit_cost="7.5000")
+        inspect_return_line(return_id=source_header.pk, line_id=source.pk, accepted_quantity="2", rejected_quantity="0")
+        calculate_return(return_id=source_header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=source_header.pk)
+        post_return(return_id=source_header.pk, idempotency_key=f"report-post-{self.token}")
+        supplier = Supplier.objects.create(code=f"RPT-{self.token}", name="Report supplier")
+        purchase = ReturnHeader.objects.create(
+            return_no=f"PR-RPT-{self.token}", return_type="purchase", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
+            original_invoice_date=date(2026, 1, 10), no_invoice_reason="بضاعة مرتجعة من العميل")
+        ReturnLine.objects.create(return_header=purchase, item=self.item,
+                                  source_customer_return_line=source, requested_quantity="1",
+                                  original_unit_price="20")
+        params = {"date_from": "2026-02-10", "date_to": "2026-02-10", "branch_id": self.branch.pk}
+        origin = self.client.get("/api/reports/returns/detailed/", dict(params, mode="supplier-origin"))
+        self.assertEqual(origin.status_code, 200, origin.data)
+        row = next(row for row in origin.data["rows"] if row[0] == purchase.return_no)
+        self.assertEqual(row[15:18], [source_header.return_no, self.customer.name, "2026-02-10"])
+        settlement = self.client.get("/api/reports/returns/detailed/", dict(params, mode="settlement"))
+        self.assertEqual(settlement.status_code, 200, settlement.data)
+        row = next(row for row in settlement.data["rows"] if row[0] == source_header.return_no)
+        self.assertEqual(row[4], "36.00")
+        self.assertEqual(row[6:8], ["0", "0"])
+        self.assertEqual(row[8:], ["36.00", "لم تتم التسوية"])
+
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
             "return_type": "sales",
