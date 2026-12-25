@@ -32,7 +32,7 @@ type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
 type ReturnLine = { pieces?: { id: number; piece_code: string; production_date: string | null; supplier_id: number | null; supplier_name: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_name: string; item_model?: string; item_code: string; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; lines: ReturnLine[] };
-type ManualReturnLine = { item_id: string; quantity: string; unit_price: string; unit_cost: string; external_invoice_no?: string; original_invoice_date?: string };
+type ManualReturnLine = { rowId: number; item_id: string; quantity: string; unit_price: string; unit_cost: string; external_invoice_no?: string; original_invoice_date?: string };
 
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
 const money = (v: string | number) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP", maximumFractionDigits: 2 }).format(Number(v || 0));
@@ -168,7 +168,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [manualInvoiceDate, setManualInvoiceDate] = useState(localDate());
   const [manualInvoiceNo, setManualInvoiceNo] = useState("");
   const [manualReason, setManualReason] = useState("");
-  const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
+  const nextManualRowId = useRef(1);
+  const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ rowId: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
@@ -311,7 +312,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         setError(sourceMode === "external" ? "أكمل العميل/المورد والفرع وتاريخ الفاتورة ورقم الفاتورة الخارجية." : "أكمل العميل/المورد والفرع وتاريخ الفاتورة وسبب عدم وجودها."); return;
       }
       const lines = manualLines.map((x,index) => ({...x,index})).filter(x => x.item_id && Number(x.quantity) > 0).map(x => ({
-        manual_index: x.index, external_invoice_no: sourceMode === "external" ? x.external_invoice_no : undefined, original_invoice_date: sourceMode === "external" ? x.original_invoice_date : manualInvoiceDate,
+        manual_index: x.rowId, external_invoice_no: sourceMode === "external" ? x.external_invoice_no : undefined, original_invoice_date: sourceMode === "external" ? x.original_invoice_date : manualInvoiceDate,
         item_id: Number(x.item_id), requested_quantity: x.quantity,
         unit_price: x.unit_price, unit_cost: x.unit_cost || null, source_customer_return_line_id: selectedSources[Number(x.item_id)] || null
       }));
@@ -345,7 +346,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify(payload) });
       setNewOpen(false); setInvoice(null); setInvoices([]); setWarehouseId(""); setPieceInputs({});
       setManualPartyId(""); setManualReason(""); setManualInvoiceNo("");
-      setManualLines([{ item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
+      setManualLines([{ rowId: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
       await refresh(); await openReturn(created.id);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنشاء طلب المرتجع."); }
     finally { setBusy(false); }
@@ -632,7 +633,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 </div>
                 {sourceMode === "none" && <div className="form-grid"><label>تاريخ الفاتورة الأصلي — أساس حساب الاستهلاك<input type="date" required value={manualInvoiceDate} onChange={e => setManualInvoiceDate(e.target.value)}/></label></div>}<h4>الأصناف والكميات والأسعار</h4>
                 <div className="table-wrap"><table><thead><tr>{sourceMode === "external" && <><th>رقم الفاتورة</th><th>تاريخ الفاتورة</th></>}<th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th>تكلفة الوحدة</th>}<th></th></tr></thead><tbody>
-                  {manualLines.map((line, index) => <tr key={index}>{sourceMode === "external" && <><td><input required value={line.external_invoice_no || ""} onChange={e => setManualLines(rows=>rows.map((x,i)=>i===index?{...x,external_invoice_no:e.target.value}:x))}/></td><td><input type="date" required value={line.original_invoice_date || ""} onChange={e=>setManualLines(rows=>rows.map((x,i)=>i===index?{...x,original_invoice_date:e.target.value}:x))}/></td></>}
+                  {manualLines.map((line, index) => <tr key={line.rowId}>{sourceMode === "external" && <><td><input required value={line.external_invoice_no || ""} onChange={e => setManualLines(rows=>rows.map((x,i)=>i===index?{...x,external_invoice_no:e.target.value}:x))}/></td><td><input type="date" required value={line.original_invoice_date || ""} onChange={e=>setManualLines(rows=>rows.map((x,i)=>i===index?{...x,original_invoice_date:e.target.value}:x))}/></td></>}
                     <td><select value={line.item_id} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:e.target.value} : x))}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code}</option>)}</select>{line.item_id && sourceSelect(Number(line.item_id))}</td>
                     <td><input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,quantity:e.target.value} : x))}/></td>
                     <td><input type="number" min="0" step="0.01" value={line.unit_price} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_price:e.target.value} : x))}/></td>
@@ -640,8 +641,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     <td><button className="small-primary" type="button" onClick={() => setManualLines(rows => rows.length > 1 ? rows.filter((_,i) => i !== index) : rows)}>حذف</button></td>
                   </tr>)}
                 </tbody></table></div>
-                {manualLines.map((line,index)=>({...line,index})).filter(line=>line.item_id && Number(line.quantity)>0).map(line=><div key={line.index}><h4>{items.find(x=>x.id===Number(line.item_id))?.name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===Number(line.item_id))} quantity={line.quantity} pieces={pieceInputs["manual:"+line.index]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["manual:"+line.index]:pieces}))}/></div>)}
-                <button className="secondary" type="button" onClick={() => setManualLines(rows => [...rows,{item_id:"",quantity:"1",unit_price:"0",unit_cost:""}])}>＋ إضافة صنف</button>
+                {manualLines.map((line,index)=>({...line,index})).filter(line=>line.item_id && Number(line.quantity)>0).map(line=><div key={line.rowId}><h4>{items.find(x=>x.id===Number(line.item_id))?.name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===Number(line.item_id))} quantity={line.quantity} pieces={pieceInputs["manual:"+line.rowId]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["manual:"+line.rowId]:pieces}))}/></div>)}
+                <button className="secondary" type="button" onClick={() => setManualLines(rows => [...rows,{rowId:nextManualRowId.current++,item_id:"",quantity:"1",unit_price:"0",unit_cost:""}])}>＋ إضافة صنف</button>
                 <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>{sourceMode === "external" ? "حفظ واستلام المرتجع بفاتورة خارجية" : "حفظ واستلام المرتجع بدون فاتورة"}</button>
               </>}
             </div>}
