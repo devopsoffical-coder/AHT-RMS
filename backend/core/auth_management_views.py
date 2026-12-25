@@ -9,6 +9,8 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_http_methods
 
+from .models import AuditLog
+
 
 def _admin_required(request):
     return request.user.is_authenticated and request.user.is_superuser
@@ -69,9 +71,15 @@ def user_collection(request):
             validate_password(password, user=user)
             user.set_password(password)
             user.save()
+            group = None
             if role_id:
                 group = Group.objects.get(pk=int(role_id))
                 user.groups.add(group)
+            AuditLog.objects.create(
+                entity_type="user", entity_id=user.pk, action="created",
+                details={"username": user.username, "role_id": group.pk if group else None,
+                         "actor_id": request.user.pk},
+            )
     except Group.DoesNotExist:
         return JsonResponse({"error": "الدور المحدد غير موجود."}, status=400)
     except (ValueError, TypeError):
@@ -126,6 +134,11 @@ def user_detail(request, user_id):
                     user.groups.clear()
                 else:
                     user.groups.set([target_group])
+            AuditLog.objects.create(
+                entity_type="user", entity_id=user.pk, action="updated",
+                details={"username": user.username, "changed_fields": sorted(data.keys()),
+                         "actor_id": request.user.pk},
+            )
     except ValidationError as exc:
         return JsonResponse({"error": " ".join(exc.messages)}, status=400)
     except (Group.DoesNotExist, ValueError, TypeError):
@@ -174,4 +187,9 @@ def role_collection(request):
             return JsonResponse({"error": "اسم الدور مستخدم بالفعل."}, status=409)
         group = Group.objects.create(name=name)
     group.permissions.set(valid_permissions)
+    AuditLog.objects.create(
+        entity_type="role", entity_id=group.pk, action="updated" if group_id else "created",
+        details={"name": group.name, "permission_ids": sorted(valid_permissions.values_list("id", flat=True)),
+                 "actor_id": request.user.pk},
+    )
     return JsonResponse({"id": group.pk, "name": group.name}, status=200 if group_id else 201)
