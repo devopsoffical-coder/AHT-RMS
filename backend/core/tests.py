@@ -391,8 +391,15 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             direction=1, reference_no=f"COMBO-OPEN-{self.token}",
             idempotency_key=f"combo-open-{self.token}",
         )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
+                [f"COMBO-FA-{self.token}", "Combined Settlement Cash"],
+            )
+            cash_account_id = cursor.fetchone()[0]
         payload = {
             "supplier_id": supplier.pk,
+            "financial_account_id": cash_account_id,
             "cash_amount": Decimal("20.00"),
             "payment_method": "cash",
             "document_reference": f"COMBO-{self.token}",
@@ -415,6 +422,13 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.direction, 1)
         self.assertEqual(movement.quantity, Decimal("2.000"))
         self.assertEqual(movement.unit_cost, Decimal("15.0000"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT account_id, transaction_type, direction, amount FROM financial_account_transactions WHERE idempotency_key = %s",
+                [f"supplier-credit-cash:{payload['idempotency_key']}"],
+            )
+            cash_movement = cursor.fetchone()
+        self.assertEqual(cash_movement, (cash_account_id, "adjustment", 1, Decimal("20.00")))
         with self.assertRaises(ValidationError):
             receive_supplier_credit_settlement(
                 **{**payload, "cash_amount": Decimal("21.00")}
