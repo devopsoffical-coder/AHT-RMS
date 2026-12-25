@@ -304,7 +304,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       if (!lines.length) { setError("حدد كمية مرتجع لصنف واحد على الأقل."); return; }
       payload = {
         return_type: returnType, invoice_id: selectedInvoices[0].id, invoice_ids: selectedInvoices.map(x=>x.id), request_date: localDate(),
-        branch_id: invoice.branch_id, warehouse_id: warehouseId, lines
+        branch_id: selectedInvoices[0].branch_id, warehouse_id: warehouseId, lines
       };
     } else {
       if (!manualPartyId || !manualBranchId || !manualInvoiceDate || (sourceMode === "none" && !manualReason.trim()) || (sourceMode === "external" && !manualInvoiceNo.trim())) {
