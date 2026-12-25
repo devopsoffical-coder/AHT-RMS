@@ -804,7 +804,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(settlement.status_code, 200, settlement.data)
         row = next(row for row in settlement.data["rows"] if row[0] == source_header.return_no)
         self.assertEqual(row[4], "36.00")
-        self.assertEqual(row[6:8], ["0", "0"])
+        self.assertEqual([Decimal(value) for value in row[6:8]], [Decimal("0"), Decimal("0")])
         self.assertEqual(row[8:], ["36.00", "لم تتم التسوية"])
 
     def test_authenticated_operator_can_create_and_read_a_return(self):
