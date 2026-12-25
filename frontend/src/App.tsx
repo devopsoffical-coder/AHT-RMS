@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import MasterData from "./MasterData";
+import DetailedReports from "./DetailedReports";
 import Invoices from "./Invoices";
 import PartyBalances from "./PartyBalances";
 import PartySettlements from "./PartySettlements";
@@ -710,6 +711,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               {reportCurrent && reportRows.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.party_name}</td><td>{row.branch_name}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td>{row.accepted_quantity}</td><td>{row.rejected_quantity}</td><td>{money(row.customer_due)}</td><td>{money(row.supplier_credit_total)}</td></tr>)}
               {reportCurrent && !reportRows.length && <tr><td colSpan={10} className="empty">لا توجد مرتجعات في الفترة المحددة.</td></tr>}
             </tbody></table></div>
+            <DetailedReports from={reportFrom} to={reportTo} branch={reportBranchId}/>
           </section>
         ) : tab === "credit" ? (
           <section className="panel">
