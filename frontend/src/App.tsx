@@ -324,7 +324,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         return_type: returnType, request_date: localDate(), branch_id: Number(manualBranchId),
         warehouse_id: warehouseId, customer_id: returnType === "sales" ? Number(manualPartyId) : undefined,
         supplier_id: returnType === "purchase" ? Number(manualPartyId) : undefined,
-        original_invoice_date: manualInvoiceDate, external_invoice_no: manualInvoiceNo,
+        original_invoice_date: sourceMode === "none" ? manualInvoiceDate : undefined,
+        external_invoice_no: sourceMode === "none" ? manualInvoiceNo : undefined,
         no_invoice_reason: sourceMode === "none" ? manualReason : "فاتورة خارجية غير مسجلة داخل النظام", lines
       };
     }
