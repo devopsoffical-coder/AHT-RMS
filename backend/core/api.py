@@ -77,13 +77,17 @@ def _return_data(header):
     lines = []
     for line in header.lines.select_related("item").all().order_by("id"):
         calc = getattr(line, "calculation", None)
+        source_invoice_line = None
+        if line.original_invoice_line_id:
+            source_model = SalesInvoiceLine if header.return_type == "sales" else PurchaseInvoiceLine
+            source_invoice_line = source_model.objects.select_related("invoice").filter(pk=line.original_invoice_line_id).first()
         lines.append({
             "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
             "item_name": line.item.name, "item_model": line.item.model, "source_line_id": line.original_invoice_line_id,
-            "external_invoice_no": line.external_invoice_no,
-            "original_invoice_date": line.original_invoice_date.isoformat() if line.original_invoice_date else None,
+            "external_invoice_no": line.external_invoice_no or (source_invoice_line.invoice.invoice_no if source_invoice_line else None),
+            "original_invoice_date": line.original_invoice_date.isoformat() if line.original_invoice_date else (source_invoice_line.invoice.invoice_date.isoformat() if source_invoice_line else None),
             "source_customer_return_line_id": line.source_customer_return_line_id,
-            "source_invoice_id": SalesInvoiceLine.objects.filter(pk=line.original_invoice_line_id).values_list("invoice_id", flat=True).first() if header.return_type == "sales" and line.original_invoice_line_id else None,
+            "source_invoice_id": source_invoice_line.invoice_id if source_invoice_line else None,
             "requested_quantity": str(line.requested_quantity),
             "accepted_quantity": str(line.accepted_quantity),
             "rejected_quantity": str(line.rejected_quantity),
