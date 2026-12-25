@@ -16,6 +16,7 @@ from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
+    receive_supplier_credit_settlement,
 )
 
 
@@ -59,6 +60,24 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         self.invoice_line = SalesInvoiceLine.objects.create(
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
+
+    def test_item_model_is_optional_persistent_and_searchable(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+
+        self.assertEqual(self.item.model, "")
+        self.item.model = "MODEL-X-" + self.token
+        self.item.save(update_fields=["model"])
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.model, "MODEL-X-" + self.token)
+
+        user = get_user_model().objects.create_user(username="model-" + self.token)
+        request = APIRequestFactory().get("/api/master-data/items/", {"search": self.item.model})
+        force_authenticate(request, user=user)
+        response = MasterDataAPIView.as_view()(request, kind="items")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any(row["id"] == self.item.pk and row["model"] == self.item.model for row in response.data))
 
     def create_return(self, **overrides):
         values = {
@@ -364,6 +383,118 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 refund_no=f"SUP-IDEM-RF-{self.token}", payment_method="cash",
                 idempotency_key=refund_key,
             )
+
+    def test_supplier_credit_can_be_settled_with_replacement_goods_and_cash(self):
+        supplier = Supplier.objects.create(code=f"COMBO-S-{self.token}", name="Combined Settlement Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no=f"COMBO-OPEN-{self.token}",
+            idempotency_key=f"combo-open-{self.token}",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
+                [f"COMBO-FA-{self.token}", "Combined Settlement Cash"],
+            )
+            cash_account_id = cursor.fetchone()[0]
+        payload = {
+            "supplier_id": supplier.pk,
+            "financial_account_id": cash_account_id,
+            "cash_amount": Decimal("20.00"),
+            "payment_method": "cash",
+            "document_reference": f"COMBO-{self.token}",
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "2.000", "unit_cost": "15.0000",
+            }],
+            "idempotency_key": f"combo-settle-{self.token}",
+        }
+        first = receive_supplier_credit_settlement(**payload)
+        retry = receive_supplier_credit_settlement(**payload)
+        self.assertEqual(first, retry)
+        self.assertEqual(Decimal(first["goods_amount"]), Decimal("30.00"))
+        self.assertEqual(Decimal(first["cash_amount"]), Decimal("20.00"))
+        self.assertEqual(Decimal(first["remaining_credit"]), Decimal("50.00"))
+        movement = StockMovement.objects.get(
+            idempotency_key=f"combo-settle-{self.token}:stock:1"
+        )
+        self.assertEqual(movement.movement_type, "purchase_receipt")
+        self.assertEqual(movement.direction, 1)
+        self.assertEqual(movement.quantity, Decimal("2.000"))
+        self.assertEqual(movement.unit_cost, Decimal("15.0000"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT account_id, transaction_type, direction, amount FROM financial_account_transactions WHERE idempotency_key = %s",
+                [f"supplier-credit-cash:{payload['idempotency_key']}"],
+            )
+            cash_movement = cursor.fetchone()
+        self.assertEqual(cash_movement, (cash_account_id, "adjustment", 1, Decimal("20.00")))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id = %s", [cash_account_id])
+            self.assertEqual(cursor.fetchone()[0], Decimal("20.00"))
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(
+                **{**payload, "cash_amount": Decimal("21.00")}
+            )
+
+    def test_supplier_return_requires_source_document(self):
+        supplier = Supplier.objects.create(code=f"SRC-REQ-{self.token}", name="Source Required Supplier")
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-SRC-REQ-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 1, 10),
+            no_invoice_reason="إعادة توريد بضاعة مرتجعة من عميل",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity="1.000",
+            original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        with self.assertRaisesMessage(ValidationError, "فاتورة مشتريات أصلية أو بمرتجع عميل مرحّل"):
+            post_return(return_id=header.pk, idempotency_key=f"source-required-{self.token}")
+
+    def test_supplier_return_cannot_reuse_customer_return_quantity(self):
+        customer = self.customer
+        supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
+        customer_return = ReturnHeader.objects.create(
+            return_no=f"SR-SOURCE-{self.token}", return_type="sales", customer=customer,
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
+        )
+        source = ReturnLine.objects.create(
+            return_header=customer_return, item=self.item, requested_quantity="2",
+            original_invoice_line_id=self.invoice_line.pk, original_unit_price="20", original_unit_cost="7.5000",
+        )
+        inspect_return_line(return_id=customer_return.pk, line_id=source.pk, accepted_quantity="2", rejected_quantity="0")
+        calculate_return(return_id=customer_return.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=customer_return.pk)
+        post_return(return_id=customer_return.pk, idempotency_key=f"customer-source-{self.token}")
+        def make_return(number, qty):
+            header = ReturnHeader.objects.create(
+                return_no=f"PR-SOURCE-{number}-{self.token}", return_type="purchase",
+                supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+                request_date=date(2026, 2, 10), original_invoice_date=date(2026, 1, 10),
+                no_invoice_reason="إرجاع بضاعة سبق استلامها من العميل وإعادة توريدها للمورد",
+            )
+            line = ReturnLine.objects.create(
+                return_header=header, item=self.item, requested_quantity=qty,
+                original_unit_price="20", source_customer_return_line=source,
+            )
+            inspect_return_line(return_id=header.pk, line_id=line.pk, accepted_quantity=qty, rejected_quantity="0")
+            calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+            approve_return(return_id=header.pk)
+            return header
+        first = make_return(1, "1.5")
+        post_return(return_id=first.pk, idempotency_key=f"source-first-{self.token}")
+        second = make_return(2, "1")
+        with self.assertRaises(ValidationError):
+            post_return(return_id=second.pk, idempotency_key=f"source-second-{self.token}")
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("30.00"))
 
     def test_purchase_return_reduces_stock_and_preserves_original_cost(self):
         supplier = Supplier.objects.create(code=f"S-{self.token}", name="Test Supplier")

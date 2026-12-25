@@ -25,6 +25,7 @@ from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
+    receive_supplier_credit_settlement,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
 
@@ -77,7 +78,8 @@ def _return_data(header):
         calc = getattr(line, "calculation", None)
         lines.append({
             "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
-            "item_name": line.item.name, "source_line_id": line.original_invoice_line_id,
+            "item_name": line.item.name, "item_model": line.item.model, "source_line_id": line.original_invoice_line_id,
+            "source_customer_return_line_id": line.source_customer_return_line_id,
             "requested_quantity": str(line.requested_quantity),
             "accepted_quantity": str(line.accepted_quantity),
             "rejected_quantity": str(line.rejected_quantity),
@@ -127,8 +129,20 @@ class LookupAPIView(APIView):
             rows = Customer.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "suppliers":
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
+        elif kind == "customer-return-stock":
+            warehouse_id = request.query_params.get("warehouse_id")
+            if not warehouse_id:
+                return Response([])
+            sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
+            rows = []
+            for source in sources:
+                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status="posted", return_header__return_type="purchase").aggregate(total=Sum("accepted_quantity"))["total"] or 0
+                remaining = source.accepted_quantity - used
+                if remaining > 0:
+                    rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
+            return Response(rows)
         elif kind == "items":
-            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "unit_id")
+            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "model", "unit_id")
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
@@ -142,7 +156,7 @@ class MasterDataAPIView(APIView):
         "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
         "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
         "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
-        "items": (Item, ("code", "barcode", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
+        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
         "units": (Unit, ("code", "name"), ("name",)),
     }
@@ -161,7 +175,7 @@ class MasterDataAPIView(APIView):
         if kind in ("customers", "suppliers"):
             return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
         if kind == "items":
-            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
         if kind == "categories":
             return {"id": obj.pk, "name": obj.name}
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
@@ -176,7 +190,7 @@ class MasterDataAPIView(APIView):
                 rows = rows.filter(branch_id=request.query_params["branch_id"])
             if kind == "items" and request.query_params.get("search"):
                 term = request.query_params["search"].strip()
-                rows = rows.filter(models.Q(code__icontains=term) | models.Q(name__icontains=term) | models.Q(barcode__icontains=term))
+                rows = rows.filter(models.Q(code__icontains=term) | models.Q(name__icontains=term) | models.Q(barcode__icontains=term) | models.Q(model__icontains=term))
             if kind == "warehouses":
                 rows = rows.select_related("branch")
             if kind == "items":
@@ -205,6 +219,9 @@ class MasterDataAPIView(APIView):
                 get_object_or_404(Unit, pk=values["unit_id"])
                 if values.get("category_id"):
                     get_object_or_404(ItemCategory, pk=values["category_id"])
+            if kind == "items" and "model" in values:
+                values["model"] = str(values["model"] or "").strip()
+                if len(values["model"]) > 100: return _error("الطراز يجب ألا يتجاوز 100 حرف.")
             if "opening_balance" in values:
                 values["opening_balance"] = _decimal(values["opening_balance"], "الرصيد الافتتاحي")
                 if values["opening_balance"] < 0:
@@ -408,7 +425,7 @@ class InvoiceLookupAPIView(APIView):
                 "party_name": inv.customer.name,
                 "lines": [{
                     "source_line_id": line.id, "item_id": line.item_id,
-                    "item_code": line.item.code, "item_name": line.item.name,
+                    "item_code": line.item.code, "item_name": line.item.name, "item_model": line.item.model,
                     "quantity": str(line.quantity), "unit_price": str(line.unit_price),
                     "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
                     "available_quantity": str(_available_source_quantity(line.id, "sales")),
@@ -424,7 +441,7 @@ class InvoiceLookupAPIView(APIView):
                 "party_name": inv.supplier.name,
                 "lines": [{
                     "source_line_id": line.id, "item_id": line.item_id,
-                    "item_code": line.item.code, "item_name": line.item.name,
+                    "item_code": line.item.code, "item_name": line.item.name, "item_model": line.item.model,
                     "quantity": str(line.quantity), "unit_price": str(line.unit_cost),
                     "available_quantity": str(_available_source_quantity(line.id, "purchase")),
                 } for line in inv.lines.select_related("item").all()],
@@ -457,7 +474,7 @@ class ConsumptionPolicyAPIView(APIView):
         )
         return Response([{
             "id": rule.pk, "item_id": rule.item_id, "item_code": rule.item.code,
-            "item_name": rule.item.name, "effective_from": rule.effective_from.isoformat(),
+            "item_name": rule.item.name, "item_model": rule.item.model, "effective_from": rule.effective_from.isoformat(),
             "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
             "is_active": rule.is_active,
             "tiers": [{
@@ -530,7 +547,7 @@ class ConsumptionPolicyAPIView(APIView):
                 },
             )
             return Response({
-                "id": rule.pk, "item_id": item.pk, "item_name": item.name,
+                "id": rule.pk, "item_id": item.pk, "item_name": item.name, "item_model": item.model,
                 "effective_from": rule.effective_from.isoformat(),
                 "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
                 "is_active": rule.is_active,
@@ -621,6 +638,11 @@ class ReturnListCreateAPIView(APIView):
             seen = set()
             source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
             for raw in raw_lines:
+                customer_source_id = int(raw.get("source_customer_return_line_id") or 0)
+                if customer_source_id:
+                    if kind != "purchase":
+                        return _error("ربط مرتجع العميل متاح لمرتجع المشتريات فقط.")
+                    customer_source = get_object_or_404(ReturnLine, pk=customer_source_id, return_header__return_type="sales", return_header__status="posted")
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
                 if qty <= 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر.")
@@ -659,11 +681,19 @@ class ReturnListCreateAPIView(APIView):
                         "quantity": qty, "price": price, "cost": cost,
                     })
 
+            for prepared_line, raw_line in zip(prepared, raw_lines):
+                source_id = int(raw_line.get("source_customer_return_line_id") or 0)
+                if source_id and customer_source is None:
+                    return _error("مصدر مرتجع العميل غير صحيح.")
+                if source_id and not ReturnLine.objects.filter(pk=source_id, item_id=prepared_line["item_id"], return_header__warehouse_id=header_values["warehouse_id"]).exists():
+                    return _error("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
+                prepared_line["customer_source_id"] = source_id or None
             header = ReturnHeader.objects.create(**header_values)
             for line in prepared:
                 ReturnLine.objects.create(
                     return_header=header, item_id=line["item_id"],
                     original_invoice_line_id=line["source_line_id"],
+                    source_customer_return_line_id=line["customer_source_id"],
                     requested_quantity=line["quantity"],
                     original_unit_price=line["price"],
                     original_unit_cost=line["cost"],
@@ -854,14 +884,28 @@ class SupplierCreditAPIView(APIView):
                 )
                 return Response({"settlement_id": result.pk, "amount": str(result.amount)})
             if operation == "refund":
-                result = refund_supplier_credit(
-                    supplier_id=supplier_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
-                    refund_no=str(request.data.get("refund_no") or _next_document_number("supplier_refund")),
+                result = receive_supplier_credit_settlement(
+                    supplier_id=supplier_id,
+                    cash_amount=_decimal(request.data.get("amount"), "المبلغ"),
                     payment_method=str(request.data.get("payment_method", "")),
+                    financial_account_id=int(request.data.get("financial_account_id") or 0) or None,
+                    document_reference=str(request.data.get("document_reference") or request.data.get("refund_no") or _next_document_number("supplier_refund")),
+                    goods_lines=[],
                     idempotency_key=str(request.data.get("idempotency_key", "")),
                 )
-                return Response({"refund_id": result.pk, "refund_no": result.refund_no, "amount": str(result.amount)})
-            return _error("العملية يجب أن تكون use أو refund.")
+                return Response({"refund_id": result["cash_refund_id"], "refund_no": result["document_reference"] + "-CASH", "amount": result["cash_amount"], "financial_account_id": result["financial_account_id"]})
+            if operation == "receive_settlement":
+                result = receive_supplier_credit_settlement(
+                    supplier_id=supplier_id,
+                    cash_amount=_decimal(request.data.get("cash_amount", "0"), "المبلغ النقدي"),
+                    payment_method=str(request.data.get("payment_method", "")),
+                    financial_account_id=int(request.data.get("financial_account_id") or 0) or None,
+                    document_reference=str(request.data.get("document_reference", "")),
+                    goods_lines=request.data.get("goods_lines") or [],
+                    idempotency_key=str(request.data.get("idempotency_key", "")),
+                )
+                return Response(result)
+            return _error("العملية يجب أن تكون use أو refund أو receive_settlement.")
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
@@ -913,10 +957,11 @@ class StockInquiryAPIView(APIView):
                 cursor.execute(
                     "SELECT sb.branch_id, b.name AS branch_name, "
                     "sb.warehouse_id, w.name AS warehouse_name, sb.item_id, "
-                    "sb.item_code, sb.item_name, sb.on_hand_quantity "
+                    "sb.item_code, sb.item_name, sb.on_hand_quantity, i.model "
                     "FROM v_stock_balances sb "
                     "JOIN branches b ON b.id = sb.branch_id "
-                    "JOIN warehouses w ON w.id = sb.warehouse_id"
+                    "JOIN warehouses w ON w.id = sb.warehouse_id "
+                    "JOIN items i ON i.id = sb.item_id"
                     + where_sql +
                     " ORDER BY b.name, w.name, sb.item_name LIMIT 2000",
                     params,
@@ -926,7 +971,7 @@ class StockInquiryAPIView(APIView):
                 "branch_id": row[0], "branch_name": row[1],
                 "warehouse_id": row[2], "warehouse_name": row[3],
                 "item_id": row[4], "item_code": row[5], "item_name": row[6],
-                "on_hand_quantity": str(row[7]),
+                "on_hand_quantity": str(row[7]), "item_model": row[8],
             } for row in rows])
         except ValidationError as exc:
             return _error(getattr(exc, "message", str(exc)))
@@ -966,7 +1011,7 @@ class StockMovementsAPIView(APIView):
                     "SELECT sm.id, sm.created_at, sm.movement_type, sm.quantity, "
                     "sm.direction, sm.unit_cost, sm.reference_no, "
                     "i.code, i.name, w.name, (sm.quantity * sm.direction)::numeric(14,3), "
-                    "(sm.quantity * sm.unit_cost)::numeric(14,2) "
+                    "(sm.quantity * sm.unit_cost)::numeric(14,2), i.model "
                     "FROM stock_movements sm "
                     "JOIN items i ON i.id = sm.item_id "
                     "JOIN warehouses w ON w.id = sm.warehouse_id "
@@ -982,7 +1027,7 @@ class StockMovementsAPIView(APIView):
                 "direction": row[4], "unit_cost": str(row[5]),
                 "reference_no": row[6], "item_code": row[7], "item_name": row[8],
                 "warehouse_name": row[9], "signed_quantity": str(row[10]),
-                "movement_value": str(row[11]),
+                "movement_value": str(row[11]), "item_model": row[12],
             } for row in rows])
         except ValidationError as exc:
             return _error(getattr(exc, "message", str(exc)))

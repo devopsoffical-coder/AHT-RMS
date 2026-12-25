@@ -6,12 +6,13 @@ from typing import Mapping
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from ..models import (
     AuditLog,
     Customer,
+    Item,
     CustomerBalanceTransaction,
     CustomerCreditUsage,
     CustomerRefund,
@@ -254,6 +255,30 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         raise ValidationError("لا يمكن ترحيل مرتجع بدون أصناف.")
 
     if header.return_type == "purchase":
+        source_ids = sorted({line.source_customer_return_line_id for line in lines if line.source_customer_return_line_id and line.accepted_quantity > 0})
+        sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
+        requested_sources = {}
+        for line in lines:
+            if line.accepted_quantity <= 0:
+                continue
+            if not line.source_customer_return_line_id:
+                if line.original_invoice_line_id:
+                    continue
+                raise ValidationError(
+                    "لا يمكن ترحيل مرتجع المورد لصنف غير مرتبط بفاتورة مشتريات أصلية أو بمرتجع عميل مرحّل."
+                )
+            source = sources[line.source_customer_return_line_id]
+            source_header = ReturnHeader.objects.get(pk=source.return_header_id)
+            if source_header.return_type != "sales" or source_header.status != "posted":
+                raise ValidationError("مصدر البضاعة يجب أن يكون مرتجع مبيعات مرحّل.")
+            if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
+                raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
+            requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
+        for source_id, requested_qty in requested_sources.items():
+            source = sources[source_id]
+            used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
+            if requested_qty > source.accepted_quantity - used:
+                raise ValidationError(f"الكمية المتبقية من مرتجع العميل للصنف {source.item.name} غير كافية.")
         requested_by_item: dict[int, Decimal] = {}
         for line in lines:
             requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + line.accepted_quantity
@@ -559,3 +584,155 @@ def refund_supplier_credit(
         "balance_transaction_id": movement.pk,
     })
     return refund
+
+
+@transaction.atomic
+def receive_supplier_credit_settlement(
+    *, supplier_id: int, cash_amount: Decimal, payment_method: str,
+    financial_account_id: int | None, document_reference: str,
+    goods_lines: list[dict], idempotency_key: str,
+):
+    """Receive replacement goods and/or cash against an existing supplier credit."""
+    if not idempotency_key or len(idempotency_key) > 70:
+        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
+    if not document_reference.strip() or len(document_reference.strip()) > 45:
+        raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
+    cash = money(Decimal(cash_amount))
+    if cash < ZERO:
+        raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
+    if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
+        raise ValidationError("طريقة استلام النقد غير صحيحة.")
+    if cash > ZERO and not financial_account_id:
+        raise ValidationError("اختر حساب الخزينة أو البنك الذي استلم النقدية.")
+    if cash == ZERO and (payment_method or financial_account_id):
+        raise ValidationError("لا تحدد حسابًا أو طريقة دفع عند عدم وجود مبلغ نقدي.")
+
+    if not isinstance(goods_lines, list):
+        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
+    supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
+    if cash > ZERO:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT account_type, currency_code FROM financial_accounts WHERE id = %s AND is_active = TRUE FOR UPDATE", [financial_account_id])
+            cash_account = cursor.fetchone()
+        if not cash_account:
+            raise ValidationError("حساب استلام النقدية غير موجود أو متوقف.")
+        if cash_account[1] != "EGP":
+            raise ValidationError("حساب استلام النقدية يجب أن تكون عملته EGP.")
+        if (payment_method == "cash" and cash_account[0] != "cash") or (payment_method in ("bank", "bank_transfer", "cheque") and cash_account[0] != "bank"):
+            raise ValidationError("طريقة الاستلام لا تتوافق مع نوع حساب الخزينة أو البنك.")
+    prepared = []
+    total_goods = ZERO
+    seen = set()
+    warehouses = {}
+    for raw in goods_lines:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
+        try:
+            item_id = int(raw.get("item_id"))
+            warehouse_id = int(raw.get("warehouse_id"))
+            quantity = Decimal(str(raw.get("quantity")))
+            unit_cost = Decimal(str(raw.get("unit_cost")))
+        except (TypeError, ValueError, InvalidOperation):
+            raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
+        if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
+            raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
+        quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if quantity <= 0 or unit_cost <= 0:
+            raise ValidationError("الكمية أو تكلفة الوحدة أقل من دقة التخزين المسموح بها.")
+        if (item_id, warehouse_id) in seen:
+            raise ValidationError("لا تكرر الصنف والمخزن في نفس التسوية.")
+        seen.add((item_id, warehouse_id))
+        try:
+            item = Item.objects.get(pk=item_id, is_active=True)
+        except Item.DoesNotExist:
+            raise ValidationError("الصنف البديل غير موجود أو غير نشط.")
+        if warehouse_id not in warehouses:
+            try:
+                warehouses[warehouse_id] = Warehouse.objects.select_for_update().get(pk=warehouse_id, is_active=True)
+            except Warehouse.DoesNotExist:
+                raise ValidationError("مخزن استلام البضاعة غير موجود أو غير نشط.")
+        warehouse = warehouses[warehouse_id]
+        line_amount = money(quantity * unit_cost)
+        total_goods = money(total_goods + line_amount)
+        prepared.append((item, warehouse, quantity, unit_cost, line_amount))
+
+    if cash == ZERO and total_goods == ZERO:
+        raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
+    total = money(cash + total_goods)
+    already_applied = ZERO
+    for suffix in (":goods", ":cash"):
+        prior = SupplierBalanceTransaction.objects.filter(
+            supplier=supplier, idempotency_key=f"{idempotency_key}{suffix}"
+        ).first()
+        if prior:
+            expected_type = "settlement_use" if suffix == ":goods" else "cash_refund"
+            if prior.transaction_type != expected_type or prior.direction != -1:
+                raise ValidationError("مفتاح منع التكرار مستخدم في حركة مورد مختلفة.")
+            already_applied += prior.amount
+    if total > money(supplier_available_credit(supplier_id=supplier.pk) + already_applied):
+        raise ValidationError("إجمالي البضاعة والنقد أكبر من رصيد المورد المتاح.")
+
+    prior_stock_count = StockMovement.objects.filter(
+        idempotency_key__startswith=f"{idempotency_key}:stock:"
+    ).count()
+    if prior_stock_count not in (0, len(prepared)):
+        raise ValidationError("مفتاح منع التكرار مرتبط بعدد مختلف من حركات استلام البضاعة.")
+
+    goods_settlement = None
+    if total_goods > ZERO:
+        goods_settlement = use_supplier_credit(
+            supplier_id=supplier.pk, amount=total_goods,
+            document_reference=f"{document_reference}-GOODS",
+            idempotency_key=f"{idempotency_key}:goods",
+        )
+        for index, (item, warehouse, quantity, unit_cost, line_amount) in enumerate(prepared, 1):
+            movement_key = f"{idempotency_key}:stock:{index}"
+            existing = StockMovement.objects.filter(idempotency_key=movement_key).first()
+            if existing:
+                if (existing.item_id != item.pk or existing.warehouse_id != warehouse.pk
+                    or existing.quantity != quantity or existing.unit_cost != unit_cost
+                    or existing.direction != 1 or existing.movement_type != "purchase_receipt"):
+                    raise ValidationError("مفتاح منع التكرار مستخدم مع حركة مخزون مختلفة.")
+            else:
+                StockMovement.objects.create(
+                    warehouse=warehouse, item=item, movement_type="purchase_receipt",
+                    quantity=quantity, direction=1, unit_cost=unit_cost,
+                    reference_no=f"{document_reference}-G{index}",
+                    idempotency_key=movement_key,
+                )
+
+    cash_refund = None
+    if cash > ZERO:
+        cash_refund = refund_supplier_credit(
+            supplier_id=supplier.pk, amount=cash,
+            refund_no=f"{document_reference}-CASH",
+            payment_method=payment_method,
+            idempotency_key=f"{idempotency_key}:cash",
+        )
+        cash_transaction_key = f"supplier-credit-cash:{idempotency_key}"
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT account_id, amount, direction, transaction_type, reference_no FROM financial_account_transactions WHERE idempotency_key = %s", [cash_transaction_key])
+            prior_cash = cursor.fetchone()
+            if prior_cash:
+                if (prior_cash[0] != int(financial_account_id) or prior_cash[1] != cash or prior_cash[2] != 1 or prior_cash[3] != "adjustment" or prior_cash[4] != f"{document_reference}-CASH"):
+                    raise ValidationError("مفتاح التسوية النقدية مستخدم في حركة خزينة أو بنك مختلفة.")
+            else:
+                cursor.execute("INSERT INTO financial_account_transactions (account_id, settlement_id, transaction_type, direction, amount, reference_no, idempotency_key) VALUES (%s, NULL, %s, %s, %s, %s, %s)", [financial_account_id, "adjustment", 1, cash, f"{document_reference}-CASH", cash_transaction_key])
+    _audit("supplier", supplier.pk, "credit_settlement_received", {
+        "document_reference": document_reference,
+        "goods_amount": str(total_goods), "cash_amount": str(cash),
+        "total_amount": str(total), "goods_lines": len(prepared),
+        "financial_account_id": financial_account_id if cash > ZERO else None,
+        "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
+        "cash_refund_id": cash_refund.pk if cash_refund else None,
+    })
+    return {
+        "supplier_id": supplier.pk, "document_reference": document_reference,
+        "goods_amount": str(total_goods), "cash_amount": str(cash),
+        "total_amount": str(total),
+        "financial_account_id": financial_account_id if cash > ZERO else None,
+        "remaining_credit": str(supplier_available_credit(supplier_id=supplier.pk)),
+        "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
+        "cash_refund_id": cash_refund.pk if cash_refund else None,
+    }

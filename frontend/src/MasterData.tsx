@@ -8,14 +8,14 @@ const sections: { id: Kind; label: string }[] = [
   { id: "warehouses", label: "المخازن" }, { id: "categories", label: "تصنيفات الأصناف" },
   { id: "units", label: "الوحدات" },
 ];
-const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", name: "", category_id: "", unit_id: "", track_lot: false }
+const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", model: "", name: "", category_id: "", unit_id: "", track_lot: false }
   : kind === "customers" ? { code: "", name: "", phone: "", address: "", opening_balance: "0" }
   : kind === "suppliers" ? { code: "", name: "", phone: "", address: "" }
   : kind === "branches" ? { code: "", name: "" }
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
   customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"الرصيد الافتتاحي",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],

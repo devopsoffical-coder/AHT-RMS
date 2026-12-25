@@ -99,6 +99,7 @@ class Unit(models.Model):
 class Item(TimeStampedModel):
     code = models.CharField(max_length=50, unique=True)
     barcode = models.CharField(max_length=80, blank=True, null=True)
+    model = models.CharField(max_length=100, blank=True, default="")
     name = models.CharField(max_length=200)
     category = models.ForeignKey(ItemCategory, on_delete=models.PROTECT, db_column="category_id", blank=True, null=True)
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT, db_column="unit_id")
@@ -239,6 +240,7 @@ class ReturnLine(models.Model):
     return_header = models.ForeignKey(ReturnHeader, on_delete=models.PROTECT, db_column="return_id", related_name="lines")
     item = models.ForeignKey(Item, on_delete=models.PROTECT, db_column="item_id")
     original_invoice_line_id = models.BigIntegerField(blank=True, null=True)
+    source_customer_return_line = models.ForeignKey("self", on_delete=models.PROTECT, db_column="source_customer_return_line_id", blank=True, null=True, related_name="supplier_return_lines")
     requested_quantity = models.DecimalField(max_digits=14, decimal_places=3)
     accepted_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     rejected_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)

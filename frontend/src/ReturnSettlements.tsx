@@ -6,14 +6,14 @@ type ReturnRow = {
   settlement_no: string | null; cash_amount: string; goods_amount: string; remaining_credit: string;
 };
 type Account = { id: number; code: string; name: string; account_type: "cash" | "bank"; currency_code: string; balance: string; is_active: boolean };
-type Item = { id: number; code: string; name: string };
+type Item = { id: number; code: string; name: string; model?: string };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type StockRow = { warehouse_id: number; item_id: number; on_hand_quantity: string };
 type GoodsLine = { item_id: string; warehouse_id: string; quantity: string; unit_sale_price: string };
 type Settlement = {
   id: number; voucher_no: string; entitlement_amount: string; cash_amount: string;
   goods_amount: string; remaining_credit: string; status: string;
-  goods_lines: Array<{ id: number; item_id: number; item_code: string; item_name: string; warehouse_id: number; warehouse_name: string; quantity: string; unit_sale_price: string; line_total: string; unit_cost: string }>;
+  goods_lines: Array<{ id: number; item_id: number; item_code: string; item_name: string; item_model: string; warehouse_id: number; warehouse_name: string; quantity: string; unit_sale_price: string; line_total: string; unit_cost: string }>;
   cash_movements: Array<{ id: number; account_id: number; account_code: string; account_name: string; amount: string; reference_no: string }>;
 };
 type Detail = {
@@ -206,7 +206,7 @@ export default function ReturnSettlements() {
               {detail.settlement.goods_lines.length > 0 && <div className="table-wrap"><table>
                 <thead><tr><th>الصنف</th><th>المخزن</th><th>الكمية</th><th>سعر البيع المعتمد</th><th>القيمة</th></tr></thead>
                 <tbody>{detail.settlement.goods_lines.map(line => <tr key={line.id}>
-                  <td>{line.item_code} - {line.item_name}</td><td>{line.warehouse_name}</td><td>{line.quantity}</td>
+                  <td>{line.item_code} - {line.item_name}{line.item_model ? ` · ${line.item_model}` : ""}</td><td>{line.warehouse_name}</td><td>{line.quantity}</td>
                   <td>{money(line.unit_sale_price)}</td><td>{money(line.line_total)}</td>
                 </tr>)}</tbody>
               </table></div>}
@@ -229,7 +229,7 @@ export default function ReturnSettlements() {
               {goodsLines.map((line, index) => (
                 <div className="form-grid" key={index}>
                   <label>الصنف<select value={line.item_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, item_id: e.target.value } : x))}>
-                    <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}</option>)}
+                    <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}
                   </select></label>
                   <label>المخزن<select value={line.warehouse_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, warehouse_id: e.target.value } : x))}>
                     <option value="">اختر المخزن</option>{warehouses.filter(warehouse => warehouse.branch_id === detail.branch_id).map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} - {warehouse.name}</option>)}
