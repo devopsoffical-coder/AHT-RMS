@@ -46,6 +46,21 @@ $actualHash = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash
 if ($actualHash -cne [string]$manifest.database_dump_sha256) { throw "Database dump SHA-256 does not match its backup manifest. Restore refused." }
 $actualMediaCount = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -Force -ErrorAction SilentlyContinue).Count
 if ($actualMediaCount -ne [int]$manifest.media_file_count) { throw "Media file count does not match its backup manifest. Restore refused." }
+$legacyMedia = [int]$manifest.media_integrity_version -ne 1
+if (-not $legacyMedia) {
+  $expected = @{}
+  foreach ($entry in @($manifest.media_files)) { if ($null -ne $entry) { $expected[[string]$entry.path] = $entry } }
+  if ($expected.Count -ne $actualMediaCount) { throw "Media inventory count mismatch. Restore refused." }
+  $mediaRoot = $mediaPath.TrimEnd('\\', '/')
+  foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force)) {
+    $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\\', '/').Replace('\\', '/')
+    if (-not $expected.ContainsKey($relative)) { throw "Unexpected media file: $relative. Restore refused." }
+    $entry = $expected[$relative]
+    if ($file.Length -ne [long]$entry.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne [string]$entry.sha256) { throw "Media SHA-256 or size mismatch: $relative. Restore refused." }
+  }
+} else {
+  Write-Warning "Legacy backup: media integrity can only be checked by file count, not by content hash."
+}
 
 $running = @(docker compose ps --services --status running)
 if ($LASTEXITCODE -ne 0 -or $running -notcontains "db") { throw "Start the AHT RMS database before restoring." }
@@ -60,8 +75,9 @@ if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the dump archive. Cu
 
 Write-Host "Backup preflight passed: database=$db; SHA-256=$actualHash; media files=$actualMediaCount"
 Write-Warning "RESTORE IS DESTRUCTIVE: the current database will be replaced and the media volume will be cleared."
-$confirmation = Read-Host "Type RESTORE to continue"
-if ($confirmation -cne "RESTORE") {
+$requiredConfirmation = if ($legacyMedia) { "RESTORE LEGACY" } else { "RESTORE" }
+$confirmation = Read-Host "Type $requiredConfirmation to continue"
+if ($confirmation -cne $requiredConfirmation) {
   docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
   throw "Restore cancelled. Current application data was not changed."
 }
