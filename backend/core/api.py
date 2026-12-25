@@ -920,6 +920,11 @@ class ReturnDetailAPIView(APIView):
                     raise ValueError("رقم الفاتورة الخارجية مطلوب ولا يتجاوز 60 حرفًا.")
                 if new_date > header.request_date:
                     raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ المرتجع.")
+                if ReturnLine.objects.filter(
+                    return_header=header, original_invoice_line_id__isnull=True,
+                    external_invoice_no=new_no, original_invoice_date=new_date,
+                ).exclude(external_invoice_no=old_no, original_invoice_date=old_date).exists():
+                    raise ValueError("توجد بالفعل مجموعة فاتورة بهذا الرقم والتاريخ داخل أمر المرتجع.")
                 group = ReturnLine.objects.select_for_update().filter(
                     return_header=header, original_invoice_line_id__isnull=True,
                     external_invoice_no=old_no, original_invoice_date=old_date,
