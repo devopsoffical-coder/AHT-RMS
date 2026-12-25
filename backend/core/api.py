@@ -80,6 +80,8 @@ def _return_data(header):
         lines.append({
             "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
             "item_name": line.item.name, "item_model": line.item.model, "source_line_id": line.original_invoice_line_id,
+            "external_invoice_no": line.external_invoice_no,
+            "original_invoice_date": line.original_invoice_date.isoformat() if line.original_invoice_date else None,
             "source_customer_return_line_id": line.source_customer_return_line_id,
             "source_invoice_id": SalesInvoiceLine.objects.filter(pk=line.original_invoice_line_id).values_list("invoice_id", flat=True).first() if header.return_type == "sales" and line.original_invoice_line_id else None,
             "requested_quantity": str(line.requested_quantity),
