@@ -18,6 +18,24 @@ async function request<T>(url: string, method = "GET", body?: unknown): Promise<
   return data as T;
 }
 
+const moduleLabels: Record<string, string> = {
+  branch: "الفروع", warehouse: "المخازن", customer: "العملاء", supplier: "الموردون",
+  itemcategory: "تصنيفات الأصناف", unit: "الوحدات", item: "الأصناف",
+  itemconsumptionrule: "سياسات الاستهلاك", itemconsumptiontier: "شرائح الاستهلاك",
+  salesinvoice: "فواتير المبيعات", salesinvoiceline: "تفاصيل فواتير المبيعات",
+  purchaseinvoice: "فواتير المشتريات", purchaseinvoiceline: "تفاصيل فواتير المشتريات",
+  returnheader: "المرتجعات", returnline: "تفاصيل المرتجعات", returncalculation: "حسابات المرتجعات",
+  customerbalancetransaction: "حركات أرصدة العملاء", customercreditusage: "استخدام أرصدة العملاء",
+  customerrefund: "استرداد أرصدة العملاء", supplierbalancetransaction: "حركات أرصدة الموردين",
+  suppliercreditsettlement: "تسويات أرصدة الموردين", supplierrefund: "استرداد أرصدة الموردين",
+  stockmovement: "حركات المخزون", auditlog: "سجل التدقيق", financialaccount: "الخزائن والبنوك",
+};
+const actionLabels: Record<string, string> = { view: "عرض", add: "إضافة", change: "تعديل", delete: "حذف" };
+function permissionLabel(permission: PermissionRow) {
+  const action = permission.codename.split("_", 1)[0];
+  return `${actionLabels[action] || permission.name} ${moduleLabels[permission.model] || permission.model}`;
+}
+
 export default function UserManagement() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
@@ -148,10 +166,10 @@ export default function UserManagement() {
           <h3>الصلاحيات</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 12 }}>
             {Object.entries(groupedPermissions).map(([model, rows]) => <div key={model} className="settings-card">
-              <strong>{model}</strong>
+              <strong>{moduleLabels[model] || model}</strong>
               {rows.map(permission => <label key={permission.id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
                 <input type="checkbox" checked={roleForm.permission_ids.includes(permission.id)} onChange={e => setRoleForm(p => ({ ...p, permission_ids: e.target.checked ? [...p.permission_ids, permission.id] : p.permission_ids.filter(id => id !== permission.id) }))} />
-                <span>{permission.name}</span>
+                <span>{permissionLabel(permission)}</span>
               </label>)}
             </div>)}
           </div>
