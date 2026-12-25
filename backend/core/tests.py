@@ -384,9 +384,8 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             )
 
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
-        customer = Customer.objects.create(code=f"CS-{self.token}", name="Source customer")
+        customer = self.customer
         supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
-        ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
         customer_return = ReturnHeader.objects.create(
             return_no=f"SR-SOURCE-{self.token}", return_type="sales", customer=customer,
             original_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
@@ -394,7 +393,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         source = ReturnLine.objects.create(
             return_header=customer_return, item=self.item, requested_quantity="2",
-            original_invoice_line_id=self.invoice_line.pk, original_unit_price="30",
+            original_invoice_line_id=self.invoice_line.pk, original_unit_price="20", original_unit_cost="7.5000",
         )
         inspect_return_line(return_id=customer_return.pk, line_id=source.pk, accepted_quantity="2", rejected_quantity="0")
         calculate_return(return_id=customer_return.pk, calculation_date=date(2026, 2, 10))
