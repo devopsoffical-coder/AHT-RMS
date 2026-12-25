@@ -66,18 +66,18 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         from .api import _next_piece_code
         first = _next_piece_code(date(2098, 7, 1))
         second = _next_piece_code(date(2098, 7, 1))
-        self.assertRegex(first, r"^98-07-\\d{6}$")
+        self.assertRegex(first, r"^98-07-\d{6}$")
         self.assertEqual(int(second[-6:]), int(first[-6:]) + 1)
 
     def test_manual_piece_code_validation(self):
         from .api import _prepare_return_pieces
         pieces = _prepare_return_pieces(
-            [{"piece_code": "98-07-000150"}], self.item.pk, Decimal("1"), date(2098, 7, 1)
+            {"pieces": [{"piece_code": "98-07-000150"}]}, self.item.pk, Decimal("1"), date(2098, 7, 1)
         )
         self.assertEqual(pieces[0]["piece_code"], "98-07-000150")
         with self.assertRaises(ValueError):
             _prepare_return_pieces(
-                [{"piece_code": "98-07-150"}], self.item.pk, Decimal("1"), date(2098, 7, 1)
+                {"pieces": [{"piece_code": "98-07-150"}]}, self.item.pk, Decimal("1"), date(2098, 7, 1)
             )
 
     def test_item_model_is_optional_persistent_and_searchable(self):
@@ -852,6 +852,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             "lines": [{
                 "source_line_id": self.invoice_line.pk,
                 "requested_quantity": "2.000",
+                "pieces": [{}, {}],
             }],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
@@ -871,13 +872,13 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                    "return_no":f"PIECE-SR-{self.token}", "request_date":"2026-02-10",
                    "warehouse_id":self.warehouse.pk,
                    "lines":[{"source_line_id":self.invoice_line.pk,"requested_quantity":"2",
-                             "pieces":[{"piece_code":"26-02-9876","production_date":"2026-01-01","supplier_id":supplier.pk},
+                             "pieces":[{"piece_code":"26-02-009876","production_date":"2026-01-01","supplier_id":supplier.pk},
                                        {"piece_code":"","production_date":"2026-01-02","supplier_id":supplier.pk}]}]}
         response = self.client.post("/api/returns/", payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         pieces = response.data["lines"][0]["pieces"]
         self.assertEqual(len(pieces), 2)
-        self.assertEqual(pieces[0]["piece_code"], "26-02-9876")
+        self.assertEqual(pieces[0]["piece_code"], "26-02-009876")
         self.assertEqual(pieces[0]["supplier_id"], supplier.pk)
         self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)
