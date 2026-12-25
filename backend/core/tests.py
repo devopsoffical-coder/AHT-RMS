@@ -806,6 +806,23 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(row[4], "36.00")
         self.assertEqual([Decimal(value) for value in row[6:8]], [Decimal("0"), Decimal("0")])
         self.assertEqual(row[8:], ["36.00", "لم تتم التسوية"])
+        from .services.return_settlements import create_return_settlement
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance, is_active) "
+                "VALUES (%s, %s, 'cash', 'EGP', 100, true) RETURNING id",
+                [f"RPT-CASH-{self.token}", "Report cash"])
+            account_id = cursor.fetchone()[0]
+        create_return_settlement(
+            return_id=source_header.pk, cash_amount=Decimal("10"), financial_account_id=account_id,
+            goods_lines=[{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                          "quantity": "1", "unit_sale_price": "10"}],
+            idempotency_key=f"report-settle-{self.token}")
+        settled = self.client.get("/api/reports/returns/detailed/", dict(params, mode="settlement"))
+        self.assertEqual(settled.status_code, 200, settled.data)
+        row = next(row for row in settled.data["rows"] if row[0] == source_header.return_no)
+        self.assertEqual([Decimal(value) for value in row[6:9]], [Decimal("10"), Decimal("10"), Decimal("16")])
+        self.assertEqual(row[9], "تمت التسوية")
 
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
