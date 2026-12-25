@@ -666,7 +666,7 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
             supplier_id = int(supplier_id)
             if supplier_id not in allowed_suppliers: raise ValueError("المورد غير مرتبط بالصنف.")
         elif len(allowed_suppliers) == 1: supplier_id = next(iter(allowed_suppliers))
-        elif allowed_suppliers: raise ValueError("اختر المورد لكل قطعة.")
+        elif allowed_suppliers: raise ValueError("اختر الشركة المرتبطة لكل قطعة.")
         result.append({"piece_code": code, "production_date": production_date, "supplier_id": supplier_id})
     if codes - {""} and ReturnPieceDetail.objects.filter(piece_code__in=codes - {""}).exists():
         raise ValueError("أحد أكواد القطع مستخدم بالفعل.")
