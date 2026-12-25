@@ -314,7 +314,9 @@ class MasterDataAPIView(APIView):
             for field, value in values.items():
                 setattr(obj, field, value)
             if values: obj.save(update_fields=list(values.keys()))
-            if kind == "items": self._save_item_suppliers(obj, supplier_ids)
+            if kind == "items":
+                self._save_item_suppliers(obj, supplier_ids)
+                self._ensure_item_consumption_rule(obj)
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
             return Response(self._serialize(kind, obj))
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
