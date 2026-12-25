@@ -917,6 +917,33 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)
 
+    def test_external_invoice_metadata_round_trips_per_line(self):
+        other = Item.objects.create(
+            code=f"EXT-{self.token}", name="External invoice item",
+            unit=self.item.unit,
+        )
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "customer_id": self.customer.pk,
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "return_no": f"EXT-SR-{self.token}", "request_date": "2026-02-10",
+            "no_invoice_reason": "External invoices",
+            "lines": [
+                {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "20",
+                 "unit_cost": "7", "external_invoice_no": "EXT-001",
+                 "original_invoice_date": "2026-01-10"},
+                {"item_id": other.pk, "requested_quantity": "1", "unit_price": "30",
+                 "unit_cost": "9", "external_invoice_no": "EXT-002",
+                 "original_invoice_date": "2026-01-20"},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        detail = self.client.get(f"/api/returns/{response.data['id']}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(
+            [(line["external_invoice_no"], line["original_invoice_date"]) for line in detail.data["lines"]],
+            [("EXT-001", "2026-01-10"), ("EXT-002", "2026-01-20")],
+        )
+
     def test_piece_inspection_and_production_date_consumption(self):
         from .models import ReturnPieceDetail
         from .services.returns import inspect_return_pieces
