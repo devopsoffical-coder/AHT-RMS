@@ -435,7 +435,7 @@ function DashboardApp() {
                 <h4>الأصناف والكميات والأسعار</h4>
                 <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th>تكلفة الوحدة</th>}<th></th></tr></thead><tbody>
                   {manualLines.map((line, index) => <tr key={index}>
-                    <td><select value={line.item_id} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:e.target.value} : x))}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code}</option>)}</select></td>
+                    <td><select value={line.item_id} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:e.target.value} : x))}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code}</option>)}</select>{line.item_id && sourceSelect(Number(line.item_id))}</td>
                     <td><input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,quantity:e.target.value} : x))}/></td>
                     <td><input type="number" min="0" step="0.01" value={line.unit_price} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_price:e.target.value} : x))}/></td>
                     {returnType === "sales" && <td><input type="number" min="0" step="0.0001" value={line.unit_cost} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_cost:e.target.value} : x))}/></td>}

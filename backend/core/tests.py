@@ -383,6 +383,44 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 idempotency_key=refund_key,
             )
 
+    def test_supplier_return_cannot_reuse_customer_return_quantity(self):
+        customer = Customer.objects.create(code=f"CS-{self.token}", name="Source customer")
+        supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
+        customer_return = ReturnHeader.objects.create(
+            return_no=f"SR-SOURCE-{self.token}", return_type="sales", customer=customer,
+            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
+            status="posted",
+        )
+        source = ReturnLine.objects.create(
+            return_header=customer_return, item=self.item, requested_quantity="2",
+            accepted_quantity="2", original_unit_price="30",
+        )
+        StockMovement.objects.create(
+            warehouse=self.warehouse, item=self.item, return_header=customer_return,
+            movement_type="sales_return", quantity="2", direction=1, unit_cost="10",
+            reference_no=customer_return.return_no,
+        )
+        def make_return(number, qty):
+            header = ReturnHeader.objects.create(
+                return_no=f"PR-SOURCE-{number}-{self.token}", return_type="purchase",
+                supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+                request_date=date(2026, 2, 10),
+            )
+            line = ReturnLine.objects.create(
+                return_header=header, item=self.item, requested_quantity=qty,
+                original_unit_price="20", source_customer_return_line=source,
+            )
+            inspect_return_line(return_id=header.pk, line_id=line.pk, accepted_quantity=qty, rejected_quantity="0")
+            calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+            approve_return(return_id=header.pk)
+            return header
+        first = make_return(1, "1.5")
+        post_return(return_id=first.pk, idempotency_key=f"source-first-{self.token}")
+        second = make_return(2, "1")
+        with self.assertRaises(ValidationError):
+            post_return(return_id=second.pk, idempotency_key=f"source-second-{self.token}")
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("30.00"))
+
     def test_purchase_return_reduces_stock_and_preserves_original_cost(self):
         supplier = Supplier.objects.create(code=f"S-{self.token}", name="Test Supplier")
         purchase = PurchaseInvoice.objects.create(
