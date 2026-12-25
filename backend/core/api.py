@@ -906,6 +906,7 @@ class CustomerCreditAPIView(APIView):
                     customer_id=customer_id, amount=_decimal(request.data.get("amount"), "المبلغ"),
                     refund_no=str(request.data.get("refund_no") or _next_document_number("customer_refund")),
                     payment_method=str(request.data.get("payment_method", "")),
+                    financial_account_id=int(request.data.get("financial_account_id") or 0) or None,
                     idempotency_key=str(request.data.get("idempotency_key", "")),
                 )
                 return Response({"refund_id": result.pk, "refund_no": result.refund_no, "amount": str(result.amount)})
