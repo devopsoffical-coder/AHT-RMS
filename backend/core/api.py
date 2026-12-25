@@ -990,13 +990,19 @@ class ReturnDetailAPIView(APIView):
                         if next_invoice_line:
                             header.original_invoice_date = next_invoice_line.invoice.invoice_date
                             header.external_invoice_no = next_invoice_line.invoice.invoice_no
-                        header.save(update_fields=["original_sales_invoice", "original_invoice_date", "external_invoice_no"])
+                        else:
+                            remaining = header.lines.order_by("id").first()
+                            header.original_invoice_date = (remaining.original_invoice_date if remaining and remaining.original_invoice_date else header.request_date)
+                            header.external_invoice_no = remaining.external_invoice_no if remaining else None
+                            header.no_invoice_reason = header.no_invoice_reason or "تمت إزالة الفاتورة الأصلية من أمر المرتجع."
+                        header.save(update_fields=["original_sales_invoice", "original_invoice_date", "external_invoice_no", "no_invoice_reason"])
                     elif invoice and header.return_type == "purchase" and header.original_purchase_invoice_id == invoice.pk:
                         header.original_purchase_invoice = None
                         remaining = header.lines.order_by("id").first()
-                        header.original_invoice_date = remaining.original_invoice_date if remaining else None
+                        header.original_invoice_date = (remaining.original_invoice_date if remaining and remaining.original_invoice_date else header.request_date)
                         header.external_invoice_no = remaining.external_invoice_no if remaining else None
-                        header.save(update_fields=["original_purchase_invoice", "original_invoice_date", "external_invoice_no"])
+                        header.no_invoice_reason = header.no_invoice_reason or "تمت إزالة الفاتورة الأصلية من أمر المرتجع."
+                        header.save(update_fields=["original_purchase_invoice", "original_invoice_date", "external_invoice_no", "no_invoice_reason"])
                     AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="invoice_removed",
                                             details={"invoice_id": invoice.pk if invoice else None, "invoice_no": invoice_no,
                                                      "original_invoice_date": str(invoice_date), "line_ids": removed_ids})
