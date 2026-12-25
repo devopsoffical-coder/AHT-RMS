@@ -36,7 +36,7 @@ try{
     const p=new URL(route.request().url()).pathname;
     let data=[];
     if(p.endsWith("/setup-status/"))data={setup_required:false};
-    else if(p.endsWith("/me/"))data={username:"test"};
+    else if(p.endsWith("/me/"))data={authenticated:true,user:{username:"test",is_superuser:true,permissions:[]}};
     else if(p.endsWith("/dashboard/"))data={received_returns:0,inspecting_returns:0,pending_customer_due:"0",customer_credit_total:"0",supplier_credit_total:"0"};
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
   });
