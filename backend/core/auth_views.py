@@ -111,6 +111,9 @@ def current_user(request):
             "username": user.get_username(),
             "first_name": user.first_name,
             "last_name": user.last_name,
+            "is_superuser": user.is_superuser,
+            "groups": list(user.groups.values_list("name", flat=True)),
+            "permissions": sorted(user.get_all_permissions()),
         },
     })
 
