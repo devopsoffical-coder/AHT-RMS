@@ -609,7 +609,7 @@ function DashboardApp() {
               <label>المورد<select value={creditSupplierId} onChange={e => void loadSupplierCredit(e.target.value)}><option value="">اختر المورد</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}</select></label>
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع التسوية<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }} placeholder="رقم فاتورة أو مستند المورد"/></label>
-              <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setSupplierActionKey(null); setCustomerActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
+              <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setSupplierFinancialAccountId(""); setSupplierActionKey(null); setCustomerActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
             </div>
             {supplierCreditBalance !== null && <div className="credit-balance"><small>الرصيد المستحق من المورد</small><strong>{money(supplierCreditBalance)}</strong></div>}
             {notice && <div className="notice">{notice}</div>}
