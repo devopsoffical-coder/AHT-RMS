@@ -12,6 +12,7 @@ from django.utils import timezone
 from ..models import (
     AuditLog,
     Customer,
+    Item,
     CustomerBalanceTransaction,
     CustomerCreditUsage,
     CustomerRefund,
@@ -634,7 +635,17 @@ def receive_supplier_credit_settlement(
     if cash == ZERO and total_goods == ZERO:
         raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
     total = money(cash + total_goods)
-    if total > supplier_available_credit(supplier_id=supplier.pk):
+    already_applied = ZERO
+    for suffix in (":goods", ":cash"):
+        prior = SupplierBalanceTransaction.objects.filter(
+            supplier=supplier, idempotency_key=f"{idempotency_key}{suffix}"
+        ).first()
+        if prior:
+            expected_type = "settlement_use" if suffix == ":goods" else "cash_refund"
+            if prior.transaction_type != expected_type or prior.direction != -1:
+                raise ValidationError("مفتاح منع التكرار مستخدم في حركة مورد مختلفة.")
+            already_applied += prior.amount
+    if total > money(supplier_available_credit(supplier_id=supplier.pk) + already_applied):
         raise ValidationError("إجمالي البضاعة والنقد أكبر من رصيد المورد المتاح.")
 
     goods_settlement = None
