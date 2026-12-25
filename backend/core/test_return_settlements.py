@@ -96,12 +96,38 @@ class ReturnSettlementServiceTests(TransactionTestCase):
             Decimal("0"),
         )
         self.assertEqual(balance, Decimal("20.00"))
+        customer_movements = list(
+            CustomerBalanceTransaction.objects.filter(customer=self.customer).order_by("pk")
+        )
+        self.assertEqual(
+            [(row.transaction_type, row.amount, row.direction) for row in customer_movements],
+            [
+                ("return_credit", Decimal("60.00"), 1),
+                ("cash_refund", Decimal("20.00"), -1),
+                ("purchase_use", Decimal("20.00"), -1),
+            ],
+        )
+        self.assertTrue(all(row.return_header_id == self.header.pk for row in customer_movements))
+        stock_movements = list(StockMovement.objects.filter(return_header=self.header).order_by("pk"))
+        self.assertEqual(len(stock_movements), 2)
+        replacement_issue = stock_movements[-1]
+        self.assertEqual(replacement_issue.movement_type, "sales_issue")
+        self.assertEqual(replacement_issue.direction, -1)
+        self.assertEqual(replacement_issue.quantity, Decimal("2.000"))
+        self.assertEqual(replacement_issue.reference_no, f"{result['voucher_no']}-GOODS-001")
+        self.assertEqual(result["cash_movements"][0]["amount"], "20.00")
+        self.assertEqual(result["cash_movements"][0]["account_id"], self.account_id)
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT balance FROM v_financial_account_balances WHERE account_id = %s",
                 [self.account_id],
             )
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("80.00"))
+            cursor.execute(
+                "SELECT COUNT(*) FROM return_settlement_cash_movements WHERE settlement_id = %s",
+                [result["id"]],
+            )
+            self.assertEqual(cursor.fetchone()[0], 1)
 
     def test_settlement_is_idempotent_for_same_key(self):
         payload = {
