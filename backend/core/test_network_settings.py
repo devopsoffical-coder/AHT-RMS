@@ -27,6 +27,20 @@ class NetworkSettingsApiTests(APITestCase):
         self.admin_client.force_authenticate(user=self.admin)
         self.operator_client = APIClient()
         self.operator_client.force_authenticate(user=self.operator)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE network_configurations
+                SET allowed_hosts = '[]'::jsonb, trusted_origins = '[]'::jsonb,
+                    public_base_url = '', updated_by_id = NULL, updated_at = NOW()
+                WHERE id = 1
+                """
+            )
+        NetworkConfigurationMiddleware.invalidate_cache()
+
+    def tearDown(self):
+        NetworkConfigurationMiddleware.invalidate_cache()
+        super().tearDown()
 
     def test_superuser_can_save_network_hosts_and_apply_them_to_requests(self):
         payload = {
