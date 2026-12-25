@@ -237,6 +237,40 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         second_line.refresh_from_db()
         self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
 
+    def test_multi_invoice_calculation_uses_each_line_invoice_date(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        for month, rate in [(1, "10.0000"), (2, "20.0000")]:
+            ItemConsumptionTier.objects.create(
+                rule=rule, month_number=month, value_type="percent", value=rate,
+            )
+        second_invoice = SalesInvoice.objects.create(
+            invoice_no=f"SI-SECOND-{self.token}", customer=self.customer,
+            branch=self.branch, invoice_date=date(2026, 2, 10),
+            status="posted", total_amount="100.00",
+        )
+        second_source = SalesInvoiceLine.objects.create(
+            invoice=second_invoice, item=self.item, quantity="5.000",
+            unit_price="20.00", original_unit_cost="7.5000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        for source in (self.invoice_line, second_source):
+            line = ReturnLine.objects.create(
+                return_header=header, item=self.item,
+                original_invoice_line_id=source.pk, requested_quantity="1.000",
+                original_unit_price="20.00", original_unit_cost="7.5000",
+            )
+            inspect_return_line(
+                return_id=header.pk, line_id=line.pk,
+                accepted_quantity="1.000", rejected_quantity="0.000",
+            )
+        results = calculate_return(return_id=header.pk, calculation_date=date(2026, 3, 10))
+        self.assertEqual([x.invoice_date_snapshot for x in results],
+                         [date(2026, 1, 10), date(2026, 2, 10)])
+        self.assertEqual([x.consumption_amount for x in results],
+                         [Decimal("4.00"), Decimal("2.00")])
+
     def test_sales_return_without_effective_consumption_policy_cannot_calculate(self):
         header = self.create_return(warehouse=self.warehouse)
         line = ReturnLine.objects.create(
