@@ -388,7 +388,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
         customer_return = ReturnHeader.objects.create(
             return_no=f"SR-SOURCE-{self.token}", return_type="sales", customer=customer,
-            original_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
             request_date=date(2026, 2, 10),
         )
         source = ReturnLine.objects.create(
