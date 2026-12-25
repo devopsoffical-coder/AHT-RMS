@@ -420,7 +420,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 **{**payload, "cash_amount": Decimal("21.00")}
             )
 
-    def test_supplier_return_requires_a_posted_customer_return_source(self):
+    def test_supplier_return_requires_source_document(self):
         supplier = Supplier.objects.create(code=f"SRC-REQ-{self.token}", name="Source Required Supplier")
         header = ReturnHeader.objects.create(
             return_no=f"PR-SRC-REQ-{self.token}", return_type="purchase",
