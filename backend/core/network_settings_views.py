@@ -133,7 +133,7 @@ def network_configuration(request):
 
         adapter_id = request.data.get("lan_adapter_id", "")
         current = _read_network_configuration()
-        if not isinstance(adapter_id, str) or (adapter_id and adapter_id not in [a["id"] for a in current["lan_adapters"]]):
+        if not isinstance(adapter_id, str) or (adapter_id and adapter_id != current["lan_adapter_id"] and adapter_id not in [a["id"] for a in current["lan_adapters"]]):
             raise ValueError("كارت الشبكة المختار غير متاح في القائمة.")
         selected = next((a for a in current["lan_adapters"] if a["id"] == adapter_id), None)
         lan_address = selected["address"] if selected else (current["lan_adapters"][0]["address"] if current["lan_adapters"] else "")
