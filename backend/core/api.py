@@ -603,7 +603,7 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
     for piece in pieces:
         if not isinstance(piece, dict): raise ValueError("بيانات القطعة غير صحيحة.")
         code = str(piece.get("piece_code") or "").strip()
-        if code and (not re.fullmatch(r"\\d{2}-\\d{2}-\\d{4}", code) or code[:5] != request_date.strftime("%y-%m")):
+        if code and (not re.fullmatch(r"\d{2}-\d{2}-\d{4}", code) or code[:5] != request_date.strftime("%y-%m")):
             raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNN لنفس شهر الطلب.")
         if code and code in codes: raise ValueError("كود القطعة مكرر.")
         codes.add(code)
