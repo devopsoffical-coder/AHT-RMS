@@ -62,6 +62,24 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_piece_codes_increment_to_six_digits(self):
+        from .api import _next_piece_code
+        first = _next_piece_code(date(2098, 7, 1))
+        second = _next_piece_code(date(2098, 7, 1))
+        self.assertRegex(first, r"^98-07-\d{6}$")
+        self.assertEqual(int(second[-6:]), int(first[-6:]) + 1)
+
+    def test_manual_piece_code_validation(self):
+        from .api import _prepare_return_pieces
+        pieces = _prepare_return_pieces(
+            {"pieces": [{"piece_code": "98-07-000150"}]}, self.item.pk, Decimal("1"), date(2098, 7, 1)
+        )
+        self.assertEqual(pieces[0]["piece_code"], "98-07-000150")
+        with self.assertRaises(ValueError):
+            _prepare_return_pieces(
+                {"pieces": [{"piece_code": "98-07-150"}]}, self.item.pk, Decimal("1"), date(2098, 7, 1)
+            )
+
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
@@ -218,6 +236,40 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         second_line.refresh_from_db()
         self.assertEqual(second_line.requested_quantity, Decimal("3.000"))
+
+    def test_multi_invoice_calculation_uses_each_line_invoice_date(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        for month, rate in [(1, "10.0000"), (2, "20.0000")]:
+            ItemConsumptionTier.objects.create(
+                rule=rule, month_number=month, value_type="percent", value=rate,
+            )
+        second_invoice = SalesInvoice.objects.create(
+            invoice_no=f"SI-SECOND-{self.token}", customer=self.customer,
+            branch=self.branch, invoice_date=date(2026, 2, 10),
+            status="posted", total_amount="100.00",
+        )
+        second_source = SalesInvoiceLine.objects.create(
+            invoice=second_invoice, item=self.item, quantity="5.000",
+            unit_price="20.00", original_unit_cost="7.5000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        for source in (self.invoice_line, second_source):
+            line = ReturnLine.objects.create(
+                return_header=header, item=self.item,
+                original_invoice_line_id=source.pk, requested_quantity="1.000",
+                original_unit_price="20.00", original_unit_cost="7.5000",
+            )
+            inspect_return_line(
+                return_id=header.pk, line_id=line.pk,
+                accepted_quantity="1.000", rejected_quantity="0.000",
+            )
+        results = calculate_return(return_id=header.pk, calculation_date=date(2026, 3, 10))
+        self.assertEqual([x.invoice_date_snapshot for x in results],
+                         [date(2026, 1, 10), date(2026, 2, 10)])
+        self.assertEqual([x.consumption_amount for x in results],
+                         [Decimal("4.00"), Decimal("2.00")])
 
     def test_sales_return_without_effective_consumption_policy_cannot_calculate(self):
         header = self.create_return(warehouse=self.warehouse)
@@ -834,6 +886,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             "lines": [{
                 "source_line_id": self.invoice_line.pk,
                 "requested_quantity": "2.000",
+                "pieces": [{}, {}],
             }],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
@@ -853,13 +906,13 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                    "return_no":f"PIECE-SR-{self.token}", "request_date":"2026-02-10",
                    "warehouse_id":self.warehouse.pk,
                    "lines":[{"source_line_id":self.invoice_line.pk,"requested_quantity":"2",
-                             "pieces":[{"piece_code":"26-02-9876","production_date":"2026-01-01","supplier_id":supplier.pk},
+                             "pieces":[{"piece_code":"26-02-009876","production_date":"2026-01-01","supplier_id":supplier.pk},
                                        {"piece_code":"","production_date":"2026-01-02","supplier_id":supplier.pk}]}]}
         response = self.client.post("/api/returns/", payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         pieces = response.data["lines"][0]["pieces"]
         self.assertEqual(len(pieces), 2)
-        self.assertEqual(pieces[0]["piece_code"], "26-02-9876")
+        self.assertEqual(pieces[0]["piece_code"], "26-02-009876")
         self.assertEqual(pieces[0]["supplier_id"], supplier.pk)
         self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)

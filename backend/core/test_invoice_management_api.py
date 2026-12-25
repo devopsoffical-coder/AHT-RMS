@@ -420,6 +420,40 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(response.status_code, 400)
 
 
+    def test_sales_return_can_combine_two_invoices_for_same_customer(self):
+        from .models import SalesInvoice
+
+        sources = []
+        for index in (1, 2):
+            invoice = SalesInvoice.objects.create(
+                invoice_no=f"SI-MULTI-{uuid4().hex[:8]}",
+                customer=self.customer, branch=self.branch,
+                invoice_date=f"2026-12-0{index}", status="posted",
+                total_amount="20.00",
+            )
+            line = SalesInvoiceLine.objects.create(
+                invoice=invoice, item=self.item, quantity="1.000",
+                unit_price="20.00", original_unit_cost="6.2500",
+            )
+            sources.append((invoice, line))
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales",
+            "request_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "invoice_ids": [invoice.pk for invoice, _ in sources],
+            "lines": [{
+                "source_line_id": line.pk,
+                "requested_quantity": "1",
+                "pieces": [{}],
+            } for _, line in sources],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            {line["source_line_id"] for line in response.data["lines"]},
+            {line.pk for _, line in sources},
+        )
+
     def test_manual_sales_return_can_be_created_without_system_invoice(self):
         response = self.client.post("/api/returns/", {
             "return_type": "sales",
@@ -433,6 +467,7 @@ class InvoiceManagementApiTests(APITestCase):
             "lines": [{
                 "item_id": self.item.pk,
                 "requested_quantity": "2",
+                "pieces": [{}, {}],
                 "unit_price": "15.00",
                 "unit_cost": "6.2500",
             }],

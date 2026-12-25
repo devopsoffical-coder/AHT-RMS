@@ -171,6 +171,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
+  const selectedInvoices = invoices.filter(x => invoiceIds.includes(x.id));
   const [warehouseId, setWarehouseId] = useState("");
   const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string}[]>([]);
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
@@ -279,6 +281,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       const data = await api<Invoice[]>(`/api/invoices/?type=${returnType}`);
       setInvoices(data);
       setInvoice(null);
+      setInvoiceIds([]);
       setQuantities({});
     } catch (e) {
       setError(e instanceof Error ? e.message : "تعذر تحميل الفواتير السابقة.");
@@ -295,13 +298,13 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (!warehouseId) { setError("اختر المخزن قبل استلام طلب المرتجع."); return; }
     let payload: Record<string, unknown>;
     if (sourceMode === "invoice") {
-      if (!invoice) { setError("ابحث عن الفاتورة واخترها، أو غيّر مصدر المرتجع إلى بدون فاتورة."); return; }
-      const lines = invoice.lines.filter(x => Number(quantities[x.source_line_id] || 0) > 0)
+      if (!selectedInvoices.length) { setError("اختر فاتورة واحدة على الأقل."); return; }
+      const lines = selectedInvoices.flatMap(inv => inv.lines).filter(x => Number(quantities[x.source_line_id] || 0) > 0)
         .map(x => ({ source_line_id: x.source_line_id, requested_quantity: quantities[x.source_line_id], source_customer_return_line_id: selectedSources[x.item_id] || null }));
       if (!lines.length) { setError("حدد كمية مرتجع لصنف واحد على الأقل."); return; }
       payload = {
-        return_type: returnType, invoice_id: invoice.id, request_date: localDate(),
-        branch_id: invoice.branch_id, warehouse_id: warehouseId, lines
+        return_type: returnType, invoice_id: selectedInvoices[0].id, invoice_ids: selectedInvoices.map(x=>x.id), request_date: localDate(),
+        branch_id: selectedInvoices[0].branch_id, warehouse_id: warehouseId, lines
       };
     } else {
       if (!manualPartyId || !manualBranchId || !manualInvoiceDate || (sourceMode === "none" && !manualReason.trim()) || (sourceMode === "external" && !manualInvoiceNo.trim())) {
@@ -325,15 +328,16 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     }
     if (returnType === "purchase" && (payload.lines as {source_customer_return_line_id?: string | null}[]).some(line => !line.source_customer_return_line_id)) { setError("اختر مصدر مرتجع العميل لكل صنف؛ لا يمكن إرجاع بضاعة عامة للمورد."); return; }
     for (const line of (payload.lines as {item_id?: number; source_line_id?: number; requested_quantity: string; pieces?: PieceInput[]}[])) {
-      const itemId = line.item_id || invoice?.lines.find(x => x.source_line_id === line.source_line_id)?.item_id;
+      const itemId = line.item_id || selectedInvoices.flatMap(x=>x.lines).find(x => x.source_line_id === line.source_line_id)?.item_id;
       const item = items.find(x => x.id === itemId);
       const key = line.source_line_id ? "invoice:" + line.source_line_id : "manual:" + itemId;
       const pieces = pieceInputs[key];
+      if (!Number.isInteger(Number(line.requested_quantity))) { setError("الكمية يجب أن تكون عدد قطع صحيحًا."); return; }
       if (item?.consumption_date_basis === "production" && !pieces) { setError("أدخل تفاصيل القطع وتاريخ الإنتاج للصنف " + item.name); return; }
       if (pieces !== undefined) {
         if (!Number.isInteger(Number(line.requested_quantity)) || pieces.length !== Number(line.requested_quantity) || pieces.some(p => item?.consumption_date_basis === "production" && !p.production_date)) { setError("راجع عدد القطع وتواريخ الإنتاج للصنف " + item?.name); return; }
         line.pieces = pieces;
-      }
+      } else { line.pieces = Array.from({length:Number(line.requested_quantity)},()=>({piece_code:"",production_date:"",supplier_id:""})); }
     }
     setBusy(true); setError("");
     try {
@@ -592,17 +596,19 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {newOpen && <div className="create-box">
               <h3>طلب مرتجع جديد</h3>
               <div className="form-grid">
-                <label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoice(null); setInvoices([]); setManualPartyId(""); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
-                <label>مصدر المرتجع<select value={sourceMode} onChange={e => { setSourceMode(e.target.value as "invoice" | "external" | "none"); setInvoice(null); setInvoices([]); setError(""); }}><option value="invoice">اختيار فاتورة موجودة بالنظام</option><option value="external">إدخال فاتورة خارجية يدويًا</option><option value="none">بدون فاتورة نهائيًا</option></select></label>
+                <label>نوع المرتجع<select value={returnType} onChange={e => { setReturnType(e.target.value as "sales" | "purchase"); setInvoiceIds([]); setInvoice(null); setInvoices([]); setManualPartyId(""); }}><option value="sales">مرتجع مبيعات</option><option value="purchase">مرتجع مشتريات</option></select></label>
+                <label>مصدر المرتجع<select value={sourceMode} onChange={e => { setSourceMode(e.target.value as "invoice" | "external" | "none"); setInvoiceIds([]); setInvoice(null); setInvoices([]); setError(""); }}><option value="invoice">اختيار فاتورة موجودة بالنظام</option><option value="external">إدخال فاتورة خارجية يدويًا</option><option value="none">بدون فاتورة نهائيًا</option></select></label>
                 <div className="field-hint">رقم المرتجع سيتم إنشاؤه تلقائيًا عند الحفظ.</div>
                 <label>المخزن<select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">اختر المخزن</option>{warehouses.filter(w => sourceMode !== "invoice" ? !manualBranchId || w.branch_id === Number(manualBranchId) : !invoice || w.branch_id === invoice.branch_id).map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>
               </div>
               {sourceMode === "invoice" ? <>
                 <label>اختيار فاتورة سابقة من النظام
-                  <select value={invoice?.id ?? ""} disabled={busy} onChange={e => {
+                  <select value="" disabled={busy} onChange={e => {
                     const selectedInvoice = invoices.find(inv => inv.id === Number(e.target.value)) || null;
-                    setInvoice(selectedInvoice); setPieceInputs({});
-                    setQuantities({});
+                    if (!selectedInvoice) return;
+                    const next = returnType === "sales" ? (invoiceIds.includes(selectedInvoice.id) ? invoiceIds : [...invoiceIds,selectedInvoice.id]) : [selectedInvoice.id];
+                    if (selectedInvoices.length && (selectedInvoices[0].party_id !== selectedInvoice.party_id || selectedInvoices[0].branch_id !== selectedInvoice.branch_id)) { setError("اختر فواتير لنفس العميل والفرع فقط."); return; }
+                    setInvoiceIds(next); setInvoice(selectedInvoice);
                     if (selectedInvoice) {
                       const matchingWarehouse = warehouses.find(w => w.branch_id === selectedInvoice.branch_id);
                       setWarehouseId(matchingWarehouse ? String(matchingWarehouse.id) : "");
@@ -613,7 +619,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                   </select>
                 </label>
                 <div className="field-hint">{busy ? "جارٍ تحميل الفواتير السابقة..." : invoices.length ? `تم تحميل ${invoices.length} فاتورة مرحلة. اختر الفاتورة لعرض أصنافها.` : "لا توجد فواتير مرحلة من هذا النوع حتى الآن."}</div>
-                {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{sourceSelect(line.item_id)}</td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div>{invoice.lines.filter(line => Number(quantities[line.source_line_id] || 0) > 0).map(line => <div key={line.source_line_id}><h4>{line.item_name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===line.item_id)} quantity={quantities[line.source_line_id]} pieces={pieceInputs["invoice:"+line.source_line_id]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["invoice:"+line.source_line_id]:pieces}))}/></div>)}<button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+                {selectedInvoices.map(inv => <div key={inv.id}><h4>أصناف الفاتورة {inv.invoice_no} <button type="button" onClick={()=>{setInvoiceIds(ids=>ids.filter(id=>id!==inv.id));setQuantities(q=>{const next={...q};inv.lines.forEach(l=>delete next[l.source_line_id]);return next;});}}>إزالة الفاتورة</button></h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{inv.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{sourceSelect(line.item_id)}</td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="1" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div>{inv.lines.filter(line => Number(quantities[line.source_line_id] || 0) > 0).map(line => <div key={line.source_line_id}><h4>{line.item_name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===line.item_id)} quantity={quantities[line.source_line_id]} pieces={pieceInputs["invoice:"+line.source_line_id]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["invoice:"+line.source_line_id]:pieces}))}/></div>)}</div>)}{selectedInvoices.length > 0 && <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button>}
               </> : <>
                 <div className="form-grid">
                   <label>{returnType === "sales" ? "العميل" : "المورد"}<select value={manualPartyId} onChange={e => setManualPartyId(e.target.value)}><option value="">اختر {returnType === "sales" ? "العميل" : "المورد"}</option>{(returnType === "sales" ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
