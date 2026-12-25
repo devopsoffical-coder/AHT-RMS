@@ -61,6 +61,7 @@ try{
   }
   await auth.reload();
   await auth.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
+  await auth.locator(".sidebar").getByRole("button",{name:/الإعدادات/}).click();
   await auth.setViewportSize({width:390,height:844});
   assert.ok(await auth.locator(".theme-picker").evaluate(el=>el.scrollWidth<=el.clientWidth));
   assert.deepEqual(errors,[]);
