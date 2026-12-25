@@ -386,7 +386,9 @@ def customer_available_credit(*, customer_id: int) -> Decimal:
     rows = CustomerBalanceTransaction.objects.filter(customer_id=customer_id).values_list("amount", "direction")
     for amount, direction in rows:
         signed_total += amount * direction
-    return money(customer.opening_balance + signed_total)
+    # The customer's opening_balance is an opening receivable (debit), not return credit.
+    # Only posted credit-ledger movements may be used or refunded.
+    return money(max(ZERO, signed_total))
 
 
 @transaction.atomic
