@@ -1459,6 +1459,17 @@ class PartySettlementsAPIView(APIView):
                     raise ValidationError("التحويل البنكي أو الشيك يتطلب اختيار حساب بنكي.")
                 if account_row[1] != "EGP":
                     raise ValidationError("حاليًا يجب أن تكون عملة حساب السند EGP؛ دعم التسويات متعددة العملات يحتاج أسعار صرف معتمدة.")
+                if party_type == "suppliers":
+                    # Supplier payments are cash outflows; serialize and validate against
+                    # the locked account's current balance before creating the voucher.
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT balance FROM v_financial_account_balances WHERE account_id = %s",
+                            [financial_account_id],
+                        )
+                        balance_row = cursor.fetchone()
+                    if not balance_row or Decimal(balance_row[0]) < amount:
+                        raise ValidationError("رصيد الخزينة أو البنك غير كافٍ لصرف سند المورد.")
 
                 invoice_table = "sales_invoices" if party_type == "customers" else "purchase_invoices"
                 invoice_party_column = party_column
@@ -1588,6 +1599,21 @@ class PartySettlementReverseAPIView(APIView):
                          f"REV-{voucher_no}", f"settlement-reversal:{settlement_id}"],
                     )
                     if financial_account_id:
+                        cursor.execute(
+                            "SELECT id FROM financial_accounts WHERE id = %s FOR UPDATE",
+                            [financial_account_id],
+                        )
+                        account_row = cursor.fetchone()
+                        if not account_row:
+                            raise ValidationError("الحساب المالي المرتبط بالسند غير موجود.")
+                        if party_type == "customer":
+                            cursor.execute(
+                                "SELECT balance FROM v_financial_account_balances WHERE account_id = %s",
+                                [financial_account_id],
+                            )
+                            balance_row = cursor.fetchone()
+                            if not balance_row or Decimal(balance_row[0]) < Decimal(amount):
+                                raise ValidationError("رصيد الخزينة أو البنك غير كافٍ لعكس سند القبض.")
                         cursor.execute(
                             """
                             INSERT INTO financial_account_transactions
