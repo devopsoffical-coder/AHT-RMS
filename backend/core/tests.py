@@ -843,6 +843,38 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(detail.data["lines"][0]["requested_quantity"], "2.000")
         self.assertEqual(detail.data["lines"][0]["original_unit_cost"], "7.5000")
 
+    def test_return_piece_details_are_saved_and_returned(self):
+        from .models import ItemSupplierLink, ReturnPieceDetail
+        supplier = Supplier.objects.create(code=f"PIECE-{self.token}", name="Piece supplier")
+        ItemSupplierLink.objects.create(item=self.item, supplier=supplier)
+        self.item.consumption_date_basis = "production"
+        self.item.save(update_fields=["consumption_date_basis"])
+        payload = {"return_type":"sales", "invoice_id":self.invoice.pk,
+                   "return_no":f"PIECE-SR-{self.token}", "request_date":"2026-02-10",
+                   "warehouse_id":self.warehouse.pk,
+                   "lines":[{"source_line_id":self.invoice_line.pk,"requested_quantity":"2",
+                             "pieces":[{"piece_code":"26-02-9876","production_date":"2026-01-01","supplier_id":supplier.pk},
+                                       {"piece_code":"","production_date":"2026-01-02","supplier_id":supplier.pk}]}]}
+        response = self.client.post("/api/returns/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        pieces = response.data["lines"][0]["pieces"]
+        self.assertEqual(len(pieces), 2)
+        self.assertEqual(pieces[0]["piece_code"], "26-02-9876")
+        self.assertEqual(pieces[0]["supplier_id"], supplier.pk)
+        self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)
+
+    def test_supplier_return_rejects_unlinked_stock(self):
+        supplier = Supplier.objects.create(code=f"UNLINK-{self.token}", name="Supplier")
+        response = self.client.post("/api/returns/", {
+            "return_type":"purchase", "supplier_id":supplier.pk, "branch_id":self.branch.pk,
+            "warehouse_id":self.warehouse.pk, "request_date":"2026-02-10",
+            "original_invoice_date":"2026-01-10", "no_invoice_reason":"test",
+            "lines":[{"item_id":self.item.pk,"requested_quantity":"1","unit_price":"20"}],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("مرتجع العميل", response.data["error"])
+
     def test_invalid_return_quantity_does_not_leave_a_header(self):
         return_no = f"API-BAD-{self.token}"
         response = self.client.post("/api/returns/", {
