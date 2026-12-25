@@ -16,7 +16,7 @@ const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", m
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
   items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
-  customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"الرصيد الافتتاحي",type:"number"}],
+  customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"مديونية افتتاحية (مستحق على العميل)",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],
   warehouses: [{key:"branch_id",label:"الفرع",type:"branch",required:true},{key:"name",label:"اسم المخزن",required:true}],

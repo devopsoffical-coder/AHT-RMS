@@ -13,7 +13,7 @@ from .models import (
     ReturnHeader, ReturnLine, StockMovement, Unit, Warehouse,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
-from .services.returns import approve_return, calculate_return, inspect_return_line, post_return
+from .services.returns import approve_return, calculate_return, inspect_return_line, post_return, use_customer_credit
 
 
 class ReturnSettlementServiceTests(TransactionTestCase):
@@ -142,6 +142,22 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         payload["cash_amount"] = Decimal("11")
         with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
             create_return_settlement(**payload)
+
+    def test_opening_receivable_cannot_fund_a_return_settlement(self):
+        self.customer.opening_balance = Decimal("100.00")
+        self.customer.save(update_fields=["opening_balance"])
+        use_customer_credit(
+            customer_id=self.customer.pk, amount=Decimal("55.00"),
+            document_reference=f"PRIOR-USE-{self.token}",
+            idempotency_key=f"prior-use-{self.token}",
+        )
+        with self.assertRaisesMessage(ValidationError, "رصيد العميل المتاح أقل"):
+            create_return_settlement(
+                return_id=self.header.pk, cash_amount=Decimal("10.00"),
+                financial_account_id=self.account_id, goods_lines=[],
+                idempotency_key=f"debt-not-credit-{self.token}",
+            )
+        self.assertIsNone(get_return_settlement(return_id=self.header.pk))
 
     def test_cash_and_goods_cannot_exceed_return_entitlement(self):
         with self.assertRaises(ValidationError):

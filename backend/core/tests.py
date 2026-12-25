@@ -734,9 +734,62 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
 
+    def test_customer_opening_receivable_is_not_available_return_credit(self):
+        self.customer.opening_balance = Decimal("100.00")
+        self.customer.save(update_fields=["opening_balance"])
+
+        credit = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
+        self.assertEqual(credit.status_code, 200)
+        self.assertEqual(credit.data["opening_balance"], "100.00")
+        self.assertEqual(credit.data["available_credit"], "0.00")
+        self.assertEqual(credit.data["transactions"], [])
+
+        receivable = self.client.get(
+            f"/api/party-balances/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(receivable.status_code, 200)
+        self.assertEqual(receivable.data[0]["balance_due"], "100.00")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT available_credit FROM v_customer_credit_balances WHERE customer_id = %s",
+                [self.customer.pk],
+            )
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
+
+        with self.assertRaisesMessage(ValidationError, "رصيد العميل المتاح"):
+            use_customer_credit(
+                customer_id=self.customer.pk, amount=Decimal("1.00"),
+                document_reference="NO-CREDIT", idempotency_key=f"no-credit-{self.token}",
+            )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_accounts
+                  (code, name, account_type, currency_code, opening_balance, is_active)
+                VALUES (%s, %s, 'cash', 'EGP', 100.00, TRUE)
+                RETURNING id
+                """,
+                [f"NO-CREDIT-CA-{self.token}", "No Credit Refund Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
+        refund = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
+            "operation": "refund", "amount": "1.00",
+            "refund_no": f"NO-CREDIT-RF-{self.token}", "payment_method": "cash",
+            "financial_account_id": account_id,
+            "idempotency_key": f"no-credit-refund-{self.token}",
+        }, format="json")
+        self.assertEqual(refund.status_code, 400, refund.data)
+        self.assertFalse(CustomerRefund.objects.filter(customer=self.customer).exists())
+
     def test_customer_credit_api_supports_partial_use_and_financially_recorded_refund(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no="API-CREDIT-OPEN",
+            idempotency_key=f"api-credit-open-{self.token}",
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -767,8 +820,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
         self.assertEqual(balance.data["opening_balance"], "100.00")
-        self.assertEqual(len(balance.data["transactions"]), 2)
-        first_movement, second_movement = balance.data["transactions"]
+        self.assertEqual(len(balance.data["transactions"]), 3)
+        opening_credit, first_movement, second_movement = balance.data["transactions"]
+        self.assertEqual(opening_credit["transaction_type"], "adjustment")
+        self.assertEqual(opening_credit["signed_amount"], "100.00")
+        self.assertEqual(opening_credit["balance_after"], "100.00")
         self.assertEqual(first_movement["transaction_type"], "purchase_use")
         self.assertEqual(first_movement["signed_amount"], "-30.00")
         self.assertEqual(first_movement["balance_after"], "70.00")
@@ -792,6 +848,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_customer_cash_refund_is_rejected_when_financial_account_balance_is_insufficient(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no="API-LOW-CREDIT-OPEN",
+            idempotency_key=f"api-low-credit-open-{self.token}",
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 """

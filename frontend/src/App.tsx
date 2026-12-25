@@ -680,7 +680,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
             {creditBalance !== null && <div className="credit-ledger">
               <div className="detail-grid">
-                <div><small>الرصيد الافتتاحي</small><b>{money(creditOpeningBalance || "0")}</b></div>
+                <div><small>المديونية الافتتاحية (منفصلة عن الرصيد الدائن)</small><b>{money(creditOpeningBalance || "0")}</b></div>
                 <div><small>الرصيد الحالي المتاح</small><b>{money(creditBalance)}</b></div>
               </div>
               <h3>كشف حساب العميل</h3>
@@ -695,7 +695,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     <td>{row.direction > 0 ? money(row.amount) : "—"}</td>
                     <td><b>{money(row.balance_after)}</b></td>
                   </tr>)}
-                  {creditTransactions.length === 0 && <tr><td colSpan={6} className="empty">لا توجد حركات على حساب هذا العميل بخلاف الرصيد الافتتاحي.</td></tr>}
+                  {creditTransactions.length === 0 && <tr><td colSpan={6} className="empty">لا توجد حركات رصيد دائن مسجلة لهذا العميل.</td></tr>}
                 </tbody>
               </table></div>
             </div>}

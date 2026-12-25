@@ -860,7 +860,8 @@ class CustomerCreditAPIView(APIView):
             "adjustment": "تسوية يدوية",
             "reversal": "عكس حركة",
         }
-        running_balance = Decimal(customer.opening_balance)
+        # Opening receivable balance is shown separately; the credit statement starts at zero.
+        running_balance = Decimal("0.00")
         movement_rows = []
         for row in transactions:
             signed_amount = Decimal(row.amount) * row.direction

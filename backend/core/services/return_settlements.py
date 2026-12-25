@@ -186,7 +186,9 @@ def create_return_settlement(
         raise ValidationError("نتائج حساب المرتجع غير مكتملة.")
     entitlement = _money(sum((Decimal(x.customer_due) for x in calculations), ZERO))
     credit_rows = CustomerBalanceTransaction.objects.filter(customer=customer).values_list("amount", "direction")
-    available_credit = _money(customer.opening_balance + sum((Decimal(amount) * direction for amount, direction in credit_rows), ZERO))
+    available_credit = _money(max(
+        ZERO, sum((Decimal(amount) * direction for amount, direction in credit_rows), ZERO)
+    ))
     if entitlement <= ZERO:
         raise ValidationError("لا يوجد مستحق مالي موجب لتسويته.")
 
