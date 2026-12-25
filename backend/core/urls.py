@@ -1,4 +1,5 @@
 from django.urls import path
+from .detailed_reports import DetailedReturnsReportAPIView
 from .views import health
 from .ai_assistant import ai_chat
 from .maintenance_views import maintenance_backups, maintenance_download, maintenance_job, maintenance_start
@@ -31,6 +32,7 @@ urlpatterns = [
     path("dashboard/", DashboardAPIView.as_view(), name="dashboard"),
     path("stock/", StockInquiryAPIView.as_view(), name="stock-inquiry"),
     path("stock/movements/", StockMovementsAPIView.as_view(), name="stock-movements"),
+    path("reports/returns/detailed/", DetailedReturnsReportAPIView.as_view(), name="detailed-returns-report"),
     path("reports/returns/", ReturnsReportAPIView.as_view(), name="returns-report"),
     path("lookups/", LookupAPIView.as_view(), name="lookups"),
     path("master-data/<str:kind>/", MasterDataAPIView.as_view(), name="master-data-list-create"),
