@@ -81,6 +81,7 @@ def _return_data(header):
             "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
             "item_name": line.item.name, "item_model": line.item.model, "source_line_id": line.original_invoice_line_id,
             "source_customer_return_line_id": line.source_customer_return_line_id,
+            "source_invoice_id": SalesInvoiceLine.objects.filter(pk=line.original_invoice_line_id).values_list("invoice_id", flat=True).first() if header.return_type == "sales" and line.original_invoice_line_id else None,
             "requested_quantity": str(line.requested_quantity),
             "accepted_quantity": str(line.accepted_quantity),
             "rejected_quantity": str(line.rejected_quantity),
@@ -609,8 +610,8 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
     for piece in pieces:
         if not isinstance(piece, dict): raise ValueError("بيانات القطعة غير صحيحة.")
         code = str(piece.get("piece_code") or "").strip()
-        if code and (not re.fullmatch(r"\d{2}-\d{2}-\d{4}", code) or code[:5] != request_date.strftime("%y-%m")):
-            raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNN لنفس شهر الطلب.")
+        if code and (not re.fullmatch(r"\d{2}-\d{2}-\d{6}", code) or code[:5] != request_date.strftime("%y-%m")):
+            raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNNNN لنفس شهر الطلب.")
         if code and code in codes: raise ValueError("كود القطعة مكرر.")
         codes.add(code)
         raw_date = piece.get("production_date")
@@ -636,10 +637,10 @@ def _next_piece_code(request_date):
         while True:
             cursor.execute("""INSERT INTO return_piece_code_sequences(period,last_number) VALUES (%s,1)
                 ON CONFLICT(period) DO UPDATE SET last_number=return_piece_code_sequences.last_number+1
-                WHERE return_piece_code_sequences.last_number < 9999 RETURNING last_number""", [period])
+                WHERE return_piece_code_sequences.last_number < 999999 RETURNING last_number""", [period])
             row = cursor.fetchone()
             if not row: raise ValueError("تم استنفاد أكواد القطع لهذا الشهر.")
-            code = f"{period}-{row[0]:04d}"
+            code = f"{period}-{row[0]:06d}"
             if not ReturnPieceDetail.objects.filter(piece_code=code).exists(): return code
 
 
@@ -673,6 +674,15 @@ class ReturnListCreateAPIView(APIView):
         if invoice_id:
             invoice_model = SalesInvoice if kind == "sales" else PurchaseInvoice
             invoice = get_object_or_404(invoice_model, pk=invoice_id, status="posted")
+        invoice_ids = data.get("invoice_ids") or ([invoice_id] if invoice_id else [])
+        if kind == "sales" and invoice_ids:
+            invoices = {x.pk: x for x in SalesInvoice.objects.filter(pk__in=invoice_ids, status="posted")}
+            if len(invoices) != len(set(invoice_ids)):
+                return _error("إحدى الفواتير غير موجودة أو غير معتمدة.")
+            first = next(iter(invoices.values()))
+            if any(x.customer_id != first.customer_id or x.branch_id != first.branch_id for x in invoices.values()):
+                return _error("يجب أن تكون جميع الفواتير لنفس العميل والفرع.")
+            invoice = first
         return_no = str(data.get("return_no", "")).strip()
         if not return_no:
             return_no = _next_document_number("sales_return" if kind == "sales" else "purchase_return")
@@ -738,7 +748,7 @@ class ReturnListCreateAPIView(APIView):
                     if not source_id or source_id in seen:
                         return _error("سطر الفاتورة غير صحيح أو مكرر.")
                     seen.add(source_id)
-                    source = get_object_or_404(source_model, pk=source_id, invoice=invoice)
+                    source = get_object_or_404(source_model, pk=source_id, invoice_id__in=invoice_ids if kind == "sales" else [invoice.pk])
                     available = _available_source_quantity(source.pk, kind)
                     if qty > available:
                         return _error(f"الكمية المطلوبة للصنف {source.item.name} أكبر من الكمية القابلة للارتجاع ({available}).")
