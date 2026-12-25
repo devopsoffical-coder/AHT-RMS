@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 from .models import (
     AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule,
     ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
-    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
+    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, ReturnPieceDetail, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
 )
 from .services.invoices import post_invoice
@@ -87,6 +87,7 @@ def _return_data(header):
             "original_unit_price": str(line.original_unit_price),
             "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
+            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason} for p in line.pieces.select_related("supplier").all().order_by("id")],
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
@@ -590,6 +591,52 @@ class ConsumptionPolicyAPIView(APIView):
             return _error(getattr(exc, "message", str(exc)))
 
 
+def _prepare_return_pieces(raw, item_id, quantity, request_date):
+    pieces = raw.get("pieces")
+    if pieces is None: return []
+    if not isinstance(pieces, list) or quantity != quantity.to_integral_value() or len(pieces) != int(quantity):
+        raise ValueError("يجب إدخال سجل مستقل لكل قطعة، بعدد يساوي الكمية الصحيحة.")
+    item = Item.objects.get(pk=item_id)
+    allowed_suppliers = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
+    result, codes = [], set()
+    import re
+    for piece in pieces:
+        if not isinstance(piece, dict): raise ValueError("بيانات القطعة غير صحيحة.")
+        code = str(piece.get("piece_code") or "").strip()
+        if code and (not re.fullmatch(r"\\d{2}-\\d{2}-\\d{4}", code) or code[:5] != request_date.strftime("%y-%m")):
+            raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNN لنفس شهر الطلب.")
+        if code and code in codes: raise ValueError("كود القطعة مكرر.")
+        codes.add(code)
+        raw_date = piece.get("production_date")
+        production_date = date.fromisoformat(str(raw_date)) if raw_date else None
+        if production_date and production_date > request_date: raise ValueError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ الطلب.")
+        if item.consumption_date_basis == "production" and not production_date:
+            raise ValueError(f"تاريخ الإنتاج مطلوب للصنف {item.name}.")
+        supplier_id = piece.get("supplier_id") or None
+        if supplier_id:
+            supplier_id = int(supplier_id)
+            if supplier_id not in allowed_suppliers: raise ValueError("المورد غير مرتبط بالصنف.")
+        elif len(allowed_suppliers) == 1: supplier_id = next(iter(allowed_suppliers))
+        elif allowed_suppliers: raise ValueError("اختر المورد لكل قطعة.")
+        result.append({"piece_code": code, "production_date": production_date, "supplier_id": supplier_id})
+    if codes - {""} and ReturnPieceDetail.objects.filter(piece_code__in=codes - {""}).exists():
+        raise ValueError("أحد أكواد القطع مستخدم بالفعل.")
+    return result
+
+
+def _next_piece_code(request_date):
+    period = request_date.strftime("%y-%m")
+    with connection.cursor() as cursor:
+        while True:
+            cursor.execute("""INSERT INTO return_piece_code_sequences(period,last_number) VALUES (%s,1)
+                ON CONFLICT(period) DO UPDATE SET last_number=return_piece_code_sequences.last_number+1
+                WHERE return_piece_code_sequences.last_number < 9999 RETURNING last_number""", [period])
+            row = cursor.fetchone()
+            if not row: raise ValueError("تم استنفاد أكواد القطع لهذا الشهر.")
+            code = f"{period}-{row[0]:04d}"
+            if not ReturnPieceDetail.objects.filter(piece_code=code).exists(): return code
+
+
 class ReturnListCreateAPIView(APIView):
     permission_classes = [RMSRolePermission]
 
@@ -668,6 +715,7 @@ class ReturnListCreateAPIView(APIView):
             if not raw_lines:
                 return _error("يجب إضافة صنف واحد على الأقل.")
             prepared = []
+            customer_source = None
             seen = set()
             source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
             for raw in raw_lines:
@@ -721,9 +769,11 @@ class ReturnListCreateAPIView(APIView):
                 if source_id and not ReturnLine.objects.filter(pk=source_id, item_id=prepared_line["item_id"], return_header__warehouse_id=header_values["warehouse_id"]).exists():
                     return _error("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
                 prepared_line["customer_source_id"] = source_id or None
+            for line, raw in zip(prepared, raw_lines):
+                line["pieces"] = _prepare_return_pieces(raw, line["item_id"], line["quantity"], request_date)
             header = ReturnHeader.objects.create(**header_values)
             for line in prepared:
-                ReturnLine.objects.create(
+                created_line = ReturnLine.objects.create(
                     return_header=header, item_id=line["item_id"],
                     original_invoice_line_id=line["source_line_id"],
                     source_customer_return_line_id=line["customer_source_id"],
@@ -731,6 +781,8 @@ class ReturnListCreateAPIView(APIView):
                     original_unit_price=line["price"],
                     original_unit_cost=line["cost"],
                 )
+                for piece in line["pieces"]:
+                    ReturnPieceDetail.objects.create(return_line=created_line, original_invoice_line_id=line["source_line_id"], piece_code=piece["piece_code"] or _next_piece_code(request_date), production_date=piece["production_date"], supplier_id=piece["supplier_id"])
             AuditLog.objects.create(
                 entity_type="return", entity_id=header.pk, action="received",
                 details={
