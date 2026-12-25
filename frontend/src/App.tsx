@@ -389,6 +389,11 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     void editReturn({ action: "remove_invoice", invoice_id: invoiceId });
   };
 
+  const removeExternalReturnInvoice = (invoiceNo: string, invoiceDate: string) => {
+    if (!window.confirm(`سيتم حذف كل أصناف الفاتورة الخارجية "${invoiceNo}" من أمر المرتجع. هل تريد المتابعة؟`)) return;
+    void editReturn({ action: "remove_invoice", external_invoice_no: invoiceNo, original_invoice_date: invoiceDate });
+  };
+
   const selectPolicyItem = (id: string) => {
     setPolicyItemId(id);
     const active = policies.find(p => p.item_id === Number(id) && p.is_active);
@@ -607,6 +612,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                   {Array.from(new Map(selected.lines.filter(line => line.source_invoice_id).map(line => [Number(line.source_invoice_id), line.external_invoice_no || `فاتورة #${line.source_invoice_id}`])).entries()).map(([id, name]) => (
                     <button key={id} className="secondary" disabled={busy || selected.lines.filter(line => line.source_invoice_id === id).length === selected.lines.length} onClick={() => removeReturnInvoice(id, String(name))}>حذف الفاتورة {String(name)}</button>
                   ))}
+                  {Array.from(new Map(selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no && line.original_invoice_date).map(line => [String(line.external_invoice_no) + "|" + String(line.original_invoice_date), { no: String(line.external_invoice_no), date: String(line.original_invoice_date) }])).values()).map(group => {
+                    const groupCount = selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no === group.no && line.original_invoice_date === group.date).length;
+                    return <button key={group.no + "|" + group.date} className="secondary" disabled={busy || groupCount === selected.lines.length} onClick={() => removeExternalReturnInvoice(group.no, group.date)}>حذف الفاتورة الخارجية {group.no}</button>;
+                  })}
                 </div>
               </div>
             )}
