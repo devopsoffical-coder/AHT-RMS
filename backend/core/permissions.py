@@ -54,6 +54,6 @@ class RMSRolePermission(BasePermission):
         elif path.startswith("/api/party-settlements/") or path.startswith("/api/return-settlements/"):
             required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
         elif path.startswith("/api/financial-accounts/"):
-            required = "core.view_auditlog" if method == "GET" else "core.change_auditlog"
+            required = "core.view_financialaccount" if method == "GET" else "core.change_financialaccount"
 
         return True if required is None else user.has_perm(required)
