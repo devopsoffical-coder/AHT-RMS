@@ -702,7 +702,9 @@ class ReturnListCreateAPIView(APIView):
             "customer": x.customer.name if x.customer_id else None,
             "supplier": x.supplier.name if x.supplier_id else None,
             "branch": x.branch.name,
-            "source_type": "invoice" if (x.original_sales_invoice_id or x.original_purchase_invoice_id) else "manual",
+            "source_type": "invoice" if (x.original_sales_invoice_id or x.original_purchase_invoice_id)
+                else "external" if x.no_invoice_reason == "فاتورة خارجية غير مسجلة داخل النظام"
+                else "manual",
         } for x in rows.select_related("customer", "supplier", "branch")[:200]])
 
     @transaction.atomic
