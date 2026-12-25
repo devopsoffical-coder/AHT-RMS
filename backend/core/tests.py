@@ -15,7 +15,7 @@ from .models import (
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
-    refund_supplier_credit, supplier_available_credit, use_supplier_credit,
+    refund_supplier_credit, supplier_available_credit, use_supplier_credit,\n    receive_supplier_credit_settlement,
 )
 
 
@@ -381,6 +381,42 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 supplier_id=supplier.pk, amount=Decimal("9.00"),
                 refund_no=f"SUP-IDEM-RF-{self.token}", payment_method="cash",
                 idempotency_key=refund_key,
+            )
+
+    def test_supplier_credit_can_be_settled_with_replacement_goods_and_cash(self):
+        supplier = Supplier.objects.create(code=f"COMBO-S-{self.token}", name="Combined Settlement Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="purchase_return_credit", amount="100.00",
+            direction=1, reference_no=f"COMBO-OPEN-{self.token}",
+            idempotency_key=f"combo-open-{self.token}",
+        )
+        payload = {
+            "supplier_id": supplier.pk,
+            "cash_amount": Decimal("20.00"),
+            "payment_method": "cash",
+            "document_reference": f"COMBO-{self.token}",
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "2.000", "unit_cost": "15.0000",
+            }],
+            "idempotency_key": f"combo-settle-{self.token}",
+        }
+        first = receive_supplier_credit_settlement(**payload)
+        retry = receive_supplier_credit_settlement(**payload)
+        self.assertEqual(first, retry)
+        self.assertEqual(Decimal(first["goods_amount"]), Decimal("30.00"))
+        self.assertEqual(Decimal(first["cash_amount"]), Decimal("20.00"))
+        self.assertEqual(Decimal(first["remaining_credit"]), Decimal("50.00"))
+        movement = StockMovement.objects.get(
+            idempotency_key=f"combo-settle-{self.token}:stock:1"
+        )
+        self.assertEqual(movement.movement_type, "purchase_receipt")
+        self.assertEqual(movement.direction, 1)
+        self.assertEqual(movement.quantity, Decimal("2.000"))
+        self.assertEqual(movement.unit_cost, Decimal("15.0000"))
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(
+                **{**payload, "cash_amount": Decimal("21.00")}
             )
 
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
