@@ -133,7 +133,12 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs):
         if elapsed > 12:
             supplied = manual_inputs.get(f"piece:{piece.pk}")
             if not supplied: raise ValidationError(f"القطعة {piece.piece_code}: أدخل الاستهلاك اليدوي وسببه.")
-            amount = money(Decimal(str(supplied.get("amount", "0"))))
+            try:
+                raw_amount = Decimal(str(supplied.get("amount", "0")))
+                if not raw_amount.is_finite(): raise ValueError()
+                amount = money(raw_amount)
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValidationError(f"القطعة {piece.piece_code}: قيمة الاستهلاك اليدوي غير صحيحة.")
             reason = str(supplied.get("reason", "")).strip()
             if not reason or amount < 0 or amount > line.original_unit_price:
                 raise ValidationError(f"القطعة {piece.piece_code}: الاستهلاك اليدوي أو السبب غير صحيح.")
