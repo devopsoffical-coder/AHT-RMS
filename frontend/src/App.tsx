@@ -55,9 +55,40 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-function DashboardApp({ isSuperuser }: { isSuperuser: boolean }) {
+function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; permissions: string[] }) {
   const [theme, setTheme] = useState(readTheme);
   const [tab, setTab] = useState("dashboard");
+  const hasPermission = (code: string) => isSuperuser || permissions.includes(`core.${code}`);
+  const visibleTabs = useMemo(() => {
+    const tabs = new Set<string>(["settings"]);
+    if (hasPermission("view_returnheader")) {
+      tabs.add("dashboard"); tabs.add("returns"); tabs.add("inspection"); tabs.add("reports");
+    }
+    if (hasPermission("view_returnheader") && hasPermission("change_returnheader") &&
+        hasPermission("view_financialaccount") && hasPermission("view_item") &&
+        hasPermission("view_warehouse") && hasPermission("view_stockmovement")) tabs.add("return-settlements");
+    if (["view_salesinvoice", "view_purchaseinvoice", "view_customer", "view_supplier", "view_branch", "view_warehouse", "view_item"]
+        .every(hasPermission) && ["add_salesinvoice", "add_purchaseinvoice", "change_salesinvoice", "change_purchaseinvoice"].every(hasPermission)) tabs.add("invoices");
+    if (hasPermission("view_customerbalancetransaction") && hasPermission("change_customerbalancetransaction") &&
+        hasPermission("view_customer") && hasPermission("view_financialaccount")) tabs.add("credit");
+    if (hasPermission("view_supplierbalancetransaction") && hasPermission("change_supplierbalancetransaction") &&
+        hasPermission("view_supplier") && hasPermission("view_financialaccount")) tabs.add("supplier-credit");
+    if (["view_customerbalancetransaction", "view_supplierbalancetransaction"].every(hasPermission)) tabs.add("party-balances");
+    if (["view_customerbalancetransaction", "view_supplierbalancetransaction", "change_customerbalancetransaction", "change_supplierbalancetransaction",
+         "view_customer", "view_supplier", "view_financialaccount"].every(hasPermission)) tabs.add("settlements");
+    if (["view_branch", "view_warehouse", "view_customer", "view_supplier", "view_item", "view_itemcategory", "view_unit",
+         "add_branch", "change_branch", "add_warehouse", "change_warehouse", "add_customer", "change_customer",
+         "add_supplier", "change_supplier", "add_item", "change_item", "add_itemcategory", "change_itemcategory",
+         "add_unit", "change_unit"].every(hasPermission)) tabs.add("master");
+    if (["view_itemconsumptionrule", "view_item", "add_itemconsumptionrule", "change_itemconsumptionrule"].every(hasPermission)) tabs.add("policies");
+    if (["view_financialaccount", "add_financialaccount", "change_financialaccount"].every(hasPermission)) tabs.add("financial-accounts");
+    if (hasPermission("view_stockmovement")) tabs.add("stock");
+    if (isSuperuser) tabs.add("users");
+    return tabs;
+  }, [permissions, isSuperuser]);
+  useEffect(() => {
+    if (!visibleTabs.has(tab)) setTab(visibleTabs.values().next().value || "settings");
+  }, [visibleTabs, tab]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -132,9 +163,18 @@ function DashboardApp({ isSuperuser }: { isSuperuser: boolean }) {
   }, []);
   const refresh = useCallback(async () => {
     setError("");
-    try { const [, , br, wh, cs, ss, its, pol] = await Promise.all([loadDashboard(), loadReturns(), api<Branch[]>("/api/lookups/?kind=branches"), api<Warehouse[]>("/api/lookups/?kind=warehouses"), api<Customer[]>("/api/lookups/?kind=customers"), api<Supplier[]>("/api/lookups/?kind=suppliers"), api<Item[]>("/api/lookups/?kind=items"), api<Policy[]>("/api/consumption-policies/")]); setBranches(br); setWarehouses(wh); setCustomers(cs); setSuppliers(ss); setItems(its); setPolicies(pol); }
-    catch (e) { setError(e instanceof Error ? e.message : "تعذر الاتصال بالخادم."); }
-  }, [loadDashboard, loadReturns]);
+    const safe = (work: Promise<unknown>) => work.catch(() => undefined);
+    await Promise.all([
+      hasPermission("view_returnheader") ? safe(loadDashboard()) : Promise.resolve(),
+      hasPermission("view_returnheader") ? safe(loadReturns()) : Promise.resolve(),
+      hasPermission("view_branch") ? safe(api<Branch[]>("/api/lookups/?kind=branches").then(setBranches)) : Promise.resolve(),
+      hasPermission("view_warehouse") ? safe(api<Warehouse[]>("/api/lookups/?kind=warehouses").then(setWarehouses)) : Promise.resolve(),
+      hasPermission("view_customer") ? safe(api<Customer[]>("/api/lookups/?kind=customers").then(setCustomers)) : Promise.resolve(),
+      hasPermission("view_supplier") ? safe(api<Supplier[]>("/api/lookups/?kind=suppliers").then(setSuppliers)) : Promise.resolve(),
+      hasPermission("view_item") ? safe(api<Item[]>("/api/lookups/?kind=items").then(setItems)) : Promise.resolve(),
+      hasPermission("view_itemconsumptionrule") ? safe(api<Policy[]>("/api/consumption-policies/").then(setPolicies)) : Promise.resolve(),
+    ]);
+  }, [loadDashboard, loadReturns, permissions, isSuperuser]);
   const loadStock = useCallback(async () => {
     const query = new URLSearchParams();
     if (stockBranchId) query.set("branch_id", stockBranchId);
@@ -425,24 +465,24 @@ function DashboardApp({ isSuperuser }: { isSuperuser: boolean }) {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
         <nav>
-          <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>
-          <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>
-          <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); setSelected(null); }}>⇄ تسوية مستحقات المرتجعات</button>
-          <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>
-          <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>◷ فحص المرتجعات</button>
-          <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>
-          <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>⇄ سندات القبض والصرف</button>
-          <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>▤ كشف أرصدة الفواتير</button>
-          <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>
+          {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>}
+          {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>}
+          {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); setSelected(null); }}>⇄ تسوية مستحقات المرتجعات</button>}
+          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
+          {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>◷ فحص المرتجعات</button>}
+          {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>}
+          {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>⇄ سندات القبض والصرف</button>}
+          {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>▤ كشف أرصدة الفواتير</button>}
+          {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>}
           <div className="nav-section-label">التشغيل</div>
-          <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>
-          <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>
+          {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>}
+          {visibleTabs.has("policies") && <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>}
           <div className="nav-section-label">إدارة النظام</div>
           <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); setSelected(null); }}>⚙ الإعدادات</button>
-          <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>
+          {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>}
           {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
-          <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>
-          <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>
+          {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>}
+          {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>}
 
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
@@ -590,9 +630,9 @@ function DashboardApp({ isSuperuser }: { isSuperuser: boolean }) {
             <div className="panel-head"><div><span className="eyebrow">SYSTEM SETTINGS</span><h2>إعدادات النظام</h2><p>الوصول إلى البيانات والسياسات التي تتحكم في تشغيل نظام المرتجعات.</p></div></div>
             <div className="theme-settings"><h3>ثيم الواجهة</h3><p className="muted">اختر ألوان الواجهة بالكامل. يتم حفظ اختيارك على هذا المتصفح.</p><div className="theme-picker">{themes.map(t => <button key={t.id} type="button" className="theme-option" aria-pressed={theme === t.id} onClick={() => { setTheme(t.id); applyTheme(t.id); }}><span className="theme-swatch" style={{background:t.color}}/><span><strong>{t.name}</strong><small>{t.description}</small></span></button>)}</div></div>
             <div className="settings-grid">
-              <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>
-              <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>
-              <button className="settings-card" onClick={() => setTab("maintenance")}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>
+              {visibleTabs.has("master") && <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>}
+              {visibleTabs.has("policies") && <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>}
+              {isSuperuser && <button className="settings-card" onClick={() => setTab("maintenance")}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
               <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>هذه معلومات للعرض فقط حاليًا؛ لم يتم إنشاء واجهة لحفظ إعدادات عامة قابلة للتعديل بعد.</small></div>
             </div>
           </section>
@@ -854,6 +894,7 @@ export default function App() {
   useEffect(() => { applyTheme(readTheme()); }, []);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [isSuperuser, setIsSuperuser] = useState(false);
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
     try {
@@ -869,9 +910,12 @@ export default function App() {
       const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
       const sessionData = await response.json().catch(() => ({}));
       setIsSuperuser(Boolean(sessionData.user?.is_superuser));
+      setPermissions(Array.isArray(sessionData.user?.permissions) ? sessionData.user.permissions : []);
       setAuthenticated(response.ok);
     } catch {
       setSetupRequired(false);
+      setPermissions([]);
+      setIsSuperuser(false);
       setAuthenticated(false);
     }
   }, []);
@@ -881,7 +925,7 @@ export default function App() {
   if (authenticated === null || setupRequired === null) {
     return <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
   }
-  if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setIsSuperuser(true); setAuthenticated(true); }} />;
+  if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setIsSuperuser(true); setPermissions([]); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => { void checkSession(); }} />;
 
   return (
@@ -894,7 +938,7 @@ export default function App() {
           if (response.ok) setAuthenticated(false);
         }} style={{ padding: "7px 14px", border: "1px solid #ffffff66", borderRadius: 8, color: "#fff", background: "transparent", cursor: "pointer" }}>تسجيل الخروج</button>
       </div>
-      <DashboardApp isSuperuser={isSuperuser} />
+      <DashboardApp isSuperuser={isSuperuser} permissions={permissions} />
       <AIAssistant />
     </>
   );
