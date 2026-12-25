@@ -1554,6 +1554,48 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(calculation.policy_rule_id, first_rule.pk)
         self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
 
+    def test_external_invoice_groups_use_each_own_invoice_date_for_consumption(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2025, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.bulk_create([
+            ItemConsumptionTier(rule=rule, month_number=month, value_type="percent", value="10.0000")
+            for month in range(1, 13)
+        ])
+        header = ReturnHeader.objects.create(
+            return_no=f"EXT-DATE-{self.token}", return_type="sales",
+            customer=self.customer, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2025, 12, 1),
+            external_invoice_no="EXT-DEC", no_invoice_reason="فواتير خارجية متعددة",
+        )
+        december = ReturnLine.objects.create(
+            return_header=header, item=self.item, external_invoice_no="EXT-DEC",
+            original_invoice_date=date(2025, 12, 1), requested_quantity="1.000",
+            accepted_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        january = ReturnLine.objects.create(
+            return_header=header, item=self.item, external_invoice_no="EXT-JAN",
+            original_invoice_date=date(2026, 1, 1), requested_quantity="1.000",
+            accepted_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=december.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=january.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculations = {
+            row.return_line_id: row for row in calculate_return(
+                return_id=header.pk, calculation_date=date(2026, 2, 10)
+            )
+        }
+        self.assertEqual(calculations[december.pk].invoice_date_snapshot, date(2025, 12, 1))
+        self.assertEqual(calculations[january.pk].invoice_date_snapshot, date(2026, 1, 1))
+        self.assertEqual(calculations[december.pk].consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculations[january.pk].consumption_amount, Decimal("2.00"))
+
     def test_stock_and_returns_report_endpoints(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2026, 1, 1), is_active=True,
