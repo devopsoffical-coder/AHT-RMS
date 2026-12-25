@@ -610,6 +610,16 @@ def receive_supplier_credit_settlement(
     if not isinstance(goods_lines, list):
         raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
     supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
+    if cash > ZERO:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT account_type, currency_code FROM financial_accounts WHERE id = %s AND is_active = TRUE FOR UPDATE", [financial_account_id])
+            cash_account = cursor.fetchone()
+        if not cash_account:
+            raise ValidationError("حساب استلام النقدية غير موجود أو متوقف.")
+        if cash_account[1] != "EGP":
+            raise ValidationError("حساب استلام النقدية يجب أن تكون عملته EGP.")
+        if (payment_method == "cash" and cash_account[0] != "cash") or (payment_method in ("bank", "bank_transfer", "cheque") and cash_account[0] != "bank"):
+            raise ValidationError("طريقة الاستلام لا تتوافق مع نوع حساب الخزينة أو البنك.")
     prepared = []
     total_goods = ZERO
     seen = set()
