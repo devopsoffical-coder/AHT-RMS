@@ -366,13 +366,14 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     finally { setBusy(false); }
   };
 
-  const editReturn = async (body: unknown) => {
-    if (!selected) return;
+  const editReturn = async (body: unknown): Promise<boolean> => {
+    if (!selected) return false;
     setBusy(true); setError("");
     try {
       await api(`/api/returns/${selected.id}/`, { method: "PATCH", body: JSON.stringify(body) });
       await openReturn(selected.id); await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعديل أمر المرتجع."); }
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعديل أمر المرتجع."); return false; }
     finally { setBusy(false); }
   };
 
@@ -382,12 +383,11 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       production_date: piece.production_date || "",
       supplier_id: piece.supplier_id ? String(piece.supplier_id) : "",
     };
-    await editReturn({
+    if (await editReturn({
       action: "update_piece", line_id: line.id, piece_id: piece.id,
       piece_code: draft.piece_code, production_date: draft.production_date,
       supplier_id: draft.supplier_id || null,
-    });
-    setPieceEditDrafts(current => { const next = {...current}; delete next[piece.id]; return next; });
+    })) setPieceEditDrafts(current => { const next = {...current}; delete next[piece.id]; return next; });
   };
 
   const saveExternalLine = async (line: ReturnLine) => {
@@ -396,11 +396,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       original_unit_price: line.original_unit_price,
       original_unit_cost: line.original_unit_cost || "",
     };
-    await editReturn({
+    if (await editReturn({
       action: "update_external_line", line_id: line.id, item_id: Number(draft.item_id),
       original_unit_price: draft.original_unit_price, original_unit_cost: draft.original_unit_cost || null,
-    });
-    setLineEditDrafts(current => { const next = {...current}; delete next[line.id]; return next; });
+    })) setLineEditDrafts(current => { const next = {...current}; delete next[line.id]; return next; });
   };
 
   const removeReturnLine = (line: ReturnLine) => {
@@ -667,19 +666,51 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               </div>
             )}
             <h3>الأصناف والفحص</h3>
-            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
-              {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{line.external_invoice_no && <small>الفاتورة: {line.external_invoice_no} · التاريخ: {line.original_invoice_date || "غير محدد"}</small>}</td><td>{line.requested_quantity}{line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}</td>
-                <td><input disabled={!!line.pieces?.length || !hasPermission("change_returnheader") || !["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
-                <td><input disabled={!hasPermission("change_returnheader") || !["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
-                <td><input disabled={!!line.pieces?.length || !hasPermission("change_returnheader") || !["received", "inspecting"].includes(selected.status)} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
-                <td><input type="number" min="0" step="0.01" disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
-                <td><input disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
-                <td>
-                  {["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader") ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button><button className="secondary" disabled={busy || !!line.pieces?.some(piece => piece.inspection_status !== "pending")} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button><button className="secondary" disabled={busy} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
-                </td>
-              </tr>)}
+            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>سعر الوحدة</th><th>تكلفة الوحدة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
+              {selected.lines.map(line => {
+                const draft = lineEditDrafts[line.id] || { item_id: String(line.item_id), original_unit_price: line.original_unit_price, original_unit_cost: line.original_unit_cost || "" };
+                const canEdit = ["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader");
+                return <tr key={line.id}>
+                  <td>
+                    {!line.source_invoice_id && !line.source_customer_return_line_id && canEdit
+                      ? <select value={draft.item_id} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,item_id:e.target.value}}))}>{items.map(item=><option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}</select>
+                      : <b>{line.item_name}</b>}
+                    <small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>
+                    {line.external_invoice_no && <small>الفاتورة: {line.external_invoice_no} · التاريخ: {line.original_invoice_date || "غير محدد"}</small>}
+                    {line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}
+                  </td>
+                  <td>{line.requested_quantity}</td>
+                  <td>{!line.source_invoice_id && canEdit ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
+                  <td>{!line.source_invoice_id && canEdit ? <input type="number" min="0" step="0.0001" value={draft.original_unit_cost} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_cost:e.target.value}}))}/> : line.original_unit_cost === null ? "—" : money(line.original_unit_cost)}</td>
+                  <td><input disabled={!!line.pieces?.length || !canEdit} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
+                  <td><input disabled={!canEdit} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
+                  <td><input disabled={!!line.pieces?.length || !canEdit} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
+                  <td><input type="number" min="0" step="0.01" disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
+                  <td><input disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
+                  <td>
+                    {canEdit ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button>
+                      {!line.source_invoice_id && <button className="secondary" disabled={busy} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
+                      <button className="secondary" disabled={busy || !!line.pieces?.some(piece => piece.inspection_status !== "pending")} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
+                      <button className="secondary" disabled={busy} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
+                  </td>
+                </tr>;
+              })}
             </tbody></table></div>
-            {selected.lines.filter(line=>line.pieces?.length).map(line=><div key={line.id}><h4>تفاصيل قطع {line.item_name}</h4><div className="table-wrap"><table><thead><tr><th>كود القطعة</th><th>تاريخ الإنتاج</th><th>المورد</th><th>حالة الفحص</th><th>سبب الرفض</th>{selected.return_type === "sales" && <><th>استهلاك يدوي للقطعة</th><th>سبب الاستهلاك</th></>}</tr></thead><tbody>{line.pieces?.map(piece=><tr key={piece.id}><td>{piece.piece_code}</td><td>{piece.production_date || "—"}</td><td>{piece.supplier_name || "—"}</td><td><select disabled={!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status)} value={pieceInspection[piece.id]?.inspection_status || piece.inspection_status} onChange={e=>setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],inspection_status:e.target.value}}))}><option value="pending">قيد الفحص</option><option value="accepted">مقبول</option><option value="rejected">مرفوض</option></select></td><td><input disabled={!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status) || pieceInspection[piece.id]?.inspection_status!=="rejected"} value={pieceInspection[piece.id]?.rejection_reason || ""} placeholder="سبب رفض القطعة" onChange={e=>setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],rejection_reason:e.target.value}}))}/></td>{selected.return_type === "sales" && <><td><input type="number" min="0" step="0.01" disabled={selected.status!=="inspecting" || piece.inspection_status!=="accepted"} value={pieceManualInputs[piece.id]?.amount || ""} onChange={e=>setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],amount:e.target.value,reason:p[piece.id]?.reason || ""}}))}/></td><td><input disabled={selected.status!=="inspecting" || piece.inspection_status!=="accepted"} value={pieceManualInputs[piece.id]?.reason || ""} onChange={e=>setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],reason:e.target.value,amount:p[piece.id]?.amount || ""}}))}/></td></>}</tr>)}</tbody></table></div></div>)}
+            {selected.lines.filter(line=>line.pieces?.length).map(line=><div key={line.id}><h4>تفاصيل قطع {line.item_name}</h4><div className="table-wrap"><table><thead><tr><th>كود القطعة</th><th>تاريخ الإنتاج</th><th>الشركة</th><th>حالة الفحص</th><th>سبب الرفض</th>{selected.return_type === "sales" && <><th>استهلاك يدوي للقطعة</th><th>سبب الاستهلاك</th></>}{["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && <th>حفظ التعديلات</th>}</tr></thead><tbody>{line.pieces?.map(piece=>{
+              const draft = pieceEditDrafts[piece.id] || {piece_code:piece.piece_code,production_date:piece.production_date || "",supplier_id:piece.supplier_id ? String(piece.supplier_id) : ""};
+              const activeItem = items.find(item=>item.id===line.item_id);
+              const companyOptions = suppliers.filter(supplier=>(activeItem?.supplier_ids || []).includes(supplier.id));
+              const canEditPiece = ["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && piece.inspection_status === "pending";
+              return <tr key={piece.id}>
+                <td><input disabled={!canEditPiece} value={draft.piece_code} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,piece_code:e.target.value}}))}/></td>
+                <td><input type="date" disabled={!canEditPiece} value={draft.production_date} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,production_date:e.target.value}}))}/></td>
+                <td>{companyOptions.length ? <select disabled={!canEditPiece} value={draft.supplier_id} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,supplier_id:e.target.value}}))}><option value="">اختر الشركة</option>{companyOptions.map(company=><option key={company.id} value={company.id}>{company.name}</option>)}</select> : "—"}</td>
+                <td><select disabled={!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status)} value={pieceInspection[piece.id]?.inspection_status || piece.inspection_status} onChange={e=>setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],inspection_status:e.target.value}}))}><option value="pending">قيد الفحص</option><option value="accepted">مقبول</option><option value="rejected">مرفوض</option></select></td>
+                <td><input disabled={!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status) || pieceInspection[piece.id]?.inspection_status!=="rejected"} value={pieceInspection[piece.id]?.rejection_reason || ""} placeholder="سبب رفض القطعة" onChange={e=>setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],rejection_reason:e.target.value}}))}/></td>
+                {selected.return_type === "sales" && <><td><input type="number" min="0" step="0.01" disabled={selected.status!=="inspecting" || piece.inspection_status!=="accepted"} value={pieceManualInputs[piece.id]?.amount || ""} onChange={e=>setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],amount:e.target.value,reason:p[piece.id]?.reason || ""}}))}/></td><td><input disabled={selected.status!=="inspecting" || piece.inspection_status!=="accepted"} value={pieceManualInputs[piece.id]?.reason || ""} onChange={e=>setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],reason:e.target.value,amount:p[piece.id]?.amount || ""}}))}/></td></>}
+                {canEditPiece && <td><button className="small-primary" disabled={busy} onClick={()=>void savePieceDetails(line,piece)}>حفظ</button></td>}
+              </tr>;
+            })}</tbody></table></div></div>)}
             {selected.status === "inspecting" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => { const manual: Record<string, { amount: string; reason: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); Object.entries(pieceManualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual["piece:"+id] = value; }); void action("calculate", { manual_inputs: manual }); }}>احتساب الاستهلاك والمستحقات</button>}
             {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
