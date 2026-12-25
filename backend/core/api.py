@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import hashlib
+import re
 import json
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -1021,12 +1022,11 @@ class ReturnDetailAPIView(APIView):
                     line.item, line.original_unit_price, line.original_unit_cost = item, price, cost
                     line.save(update_fields=["item", "original_unit_price", "original_unit_cost"])
                     allowed = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
-                    if allowed:
-                        sole_supplier = next(iter(allowed)) if len(allowed) == 1 else None
-                        for piece in line.pieces.select_for_update().all():
-                            if piece.supplier_id not in allowed:
-                                piece.supplier_id = sole_supplier
-                                piece.save(update_fields=["supplier"])
+                    sole_supplier = next(iter(allowed)) if len(allowed) == 1 else None
+                    for piece in line.pieces.select_for_update().all():
+                        if piece.supplier_id not in allowed:
+                            piece.supplier_id = sole_supplier
+                            piece.save(update_fields=["supplier"])
                     AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="external_line_updated",
                                             details={"line_id": line.pk, "previous": previous,
                                                      "item_id": item.pk, "unit_price": str(price),
