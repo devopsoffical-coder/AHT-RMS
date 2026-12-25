@@ -55,7 +55,7 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-function DashboardApp() {
+function DashboardApp({ isSuperuser }: { isSuperuser: boolean }) {
   const [theme, setTheme] = useState(readTheme);
   const [tab, setTab] = useState("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -440,7 +440,7 @@ function DashboardApp() {
           <div className="nav-section-label">إدارة النظام</div>
           <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); setSelected(null); }}>⚙ الإعدادات</button>
           <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>
-          <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>
+          {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
           <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>
           <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>
 
@@ -853,6 +853,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 export default function App() {
   useEffect(() => { applyTheme(readTheme()); }, []);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [isSuperuser, setIsSuperuser] = useState(false);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
     try {
@@ -866,6 +867,8 @@ export default function App() {
         return;
       }
       const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
+      const sessionData = await response.json().catch(() => ({}));
+      setIsSuperuser(Boolean(sessionData.user?.is_superuser));
       setAuthenticated(response.ok);
     } catch {
       setSetupRequired(false);
@@ -878,8 +881,8 @@ export default function App() {
   if (authenticated === null || setupRequired === null) {
     return <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
   }
-  if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setAuthenticated(true); }} />;
-  if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
+  if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setIsSuperuser(true); setAuthenticated(true); }} />;
+  if (!authenticated) return <LoginScreen onLogin={() => { void checkSession(); }} />;
 
   return (
     <>
@@ -891,7 +894,7 @@ export default function App() {
           if (response.ok) setAuthenticated(false);
         }} style={{ padding: "7px 14px", border: "1px solid #ffffff66", borderRadius: 8, color: "#fff", background: "transparent", cursor: "pointer" }}>تسجيل الخروج</button>
       </div>
-      <DashboardApp />
+      <DashboardApp isSuperuser={isSuperuser} />
       <AIAssistant />
     </>
   );
