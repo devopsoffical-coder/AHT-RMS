@@ -420,6 +420,27 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 **{**payload, "cash_amount": Decimal("21.00")}
             )
 
+    def test_supplier_return_requires_a_posted_customer_return_source(self):
+        supplier = Supplier.objects.create(code=f"SRC-REQ-{self.token}", name="Source Required Supplier")
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-SRC-REQ-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 1, 10),
+            no_invoice_reason="إعادة توريد بضاعة مرتجعة من عميل",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity="1.000",
+            original_unit_price="20.00",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        with self.assertRaisesMessage(ValidationError, "مرتجع عميل مرحّل"):
+            post_return(return_id=header.pk, idempotency_key=f"source-required-{self.token}")
+
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
         customer = self.customer
         supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
