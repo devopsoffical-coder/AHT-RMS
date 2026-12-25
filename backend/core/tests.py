@@ -115,6 +115,43 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 self.item.pk, Decimal("1"), date(2098, 7, 1),
             )
 
+    def test_creating_item_saves_companies_and_builds_warranty_policy(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+        from .models import ItemSupplierLink
+
+        supplier = Supplier.objects.create(code=f"COMP-{self.token}", name="Linked company")
+        user = get_user_model().objects.create_superuser(
+            username="item-create-" + self.token, email="", password="test-password"
+        )
+        request = APIRequestFactory().post(
+            "/api/master-data/items/",
+            {
+                "name": "New warranty item " + self.token,
+                "unit_id": self.item.unit_id,
+                "warranty_months": 6,
+                "consumption_date_basis": "invoice",
+                "supplier_ids": [supplier.pk],
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        response = MasterDataAPIView.as_view()(request, kind="items")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        created = Item.objects.get(pk=response.data["id"])
+        self.assertEqual(
+            list(ItemSupplierLink.objects.filter(item=created, is_active=True).values_list("supplier_id", flat=True)),
+            [supplier.pk],
+        )
+        self.assertEqual(response.data["supplier_ids"], [supplier.pk])
+        rule = ItemConsumptionRule.objects.get(item=created, is_active=True)
+        self.assertEqual(
+            list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
+            [1, 2, 3, 4, 5, 6],
+        )
+
     def test_editing_item_warranty_creates_consumption_policy(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
