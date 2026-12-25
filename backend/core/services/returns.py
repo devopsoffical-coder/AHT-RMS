@@ -446,8 +446,8 @@ def refund_customer_credit(
     value = money(Decimal(amount))
     if value <= 0:
         raise ValidationError("قيمة الاسترداد يجب أن تكون أكبر من صفر.")
-    if not refund_no.strip() or not idempotency_key:
-        raise ValidationError("رقم الاسترداد ومفتاح منع التكرار مطلوبان.")
+    if not refund_no.strip() or len(refund_no.strip()) > 50 or not idempotency_key or len(idempotency_key) > 70:
+        raise ValidationError("رقم الاسترداد مطلوب بحد أقصى 50 حرفًا، ومفتاح منع التكرار مطلوب بحد أقصى 70 حرفًا.")
     if payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
         raise ValidationError("طريقة صرف الاسترداد يجب أن تكون نقدي أو تحويل بنكي أو شيك.")
     if not financial_account_id:
