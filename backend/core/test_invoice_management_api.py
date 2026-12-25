@@ -433,6 +433,7 @@ class InvoiceManagementApiTests(APITestCase):
             "lines": [{
                 "item_id": self.item.pk,
                 "requested_quantity": "2",
+                "pieces": [{}, {}],
                 "unit_price": "15.00",
                 "unit_cost": "6.2500",
             }],
