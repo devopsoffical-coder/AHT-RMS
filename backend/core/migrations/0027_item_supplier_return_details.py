@@ -1,4 +1,4 @@
-from django.db import migrations
+from django.db import migrations, models
 
 FORWARD = """
 ALTER TABLE items
@@ -53,4 +53,23 @@ ALTER TABLE items DROP COLUMN warranty_months;
 
 class Migration(migrations.Migration):
     dependencies = [("core", "0026_network_adapters")]
-    operations = [migrations.RunSQL(FORWARD, REVERSE)]
+    operations = [migrations.SeparateDatabaseAndState(
+        database_operations=[migrations.RunSQL(FORWARD, REVERSE)],
+        state_operations=[
+            migrations.CreateModel(name="ItemSupplierLink", fields=[
+                ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                ("created_at", __import__("django").db.models.DateTimeField(auto_now_add=True)),
+                ("is_active", __import__("django").db.models.BooleanField(default=True)),
+                ("is_preferred", __import__("django").db.models.BooleanField(default=False)),
+            ], options={"managed": False, "db_table": "item_supplier_links"}),
+            migrations.CreateModel(name="ReturnPieceDetail", fields=[
+                ("id", __import__("django").db.models.BigAutoField(primary_key=True, serialize=False)),
+                ("created_at", __import__("django").db.models.DateTimeField(auto_now_add=True)),
+                ("piece_code", __import__("django").db.models.CharField(max_length=50, unique=True)),
+                ("original_invoice_line_id", __import__("django").db.models.BigIntegerField(blank=True, null=True)),
+                ("production_date", __import__("django").db.models.DateField(blank=True, null=True)),
+                ("inspection_status", __import__("django").db.models.CharField(max_length=12, choices=[("pending","قيد الفحص"),("accepted","مقبول"),("rejected","مرفوض")], default="pending")),
+                ("rejection_reason", __import__("django").db.models.TextField(blank=True, null=True)),
+            ], options={"managed": False, "db_table": "return_piece_details"}),
+        ],
+    )]
