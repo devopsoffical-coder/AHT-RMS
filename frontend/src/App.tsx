@@ -308,7 +308,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         branch_id: selectedInvoices[0].branch_id, warehouse_id: warehouseId, lines
       };
     } else {
-      if (!manualPartyId || !manualBranchId || !manualInvoiceDate || (sourceMode === "none" && !manualReason.trim()) || (sourceMode === "external" && manualLines.some(x => x.item_id && (!x.external_invoice_no?.trim() || !x.original_invoice_date)))) {
+      if (!manualPartyId || !manualBranchId || (sourceMode === "none" && !manualInvoiceDate) || (sourceMode === "none" && !manualReason.trim()) || (sourceMode === "external" && manualLines.some(x => x.item_id && (!x.external_invoice_no?.trim() || !x.original_invoice_date)))) {
         setError(sourceMode === "external" ? "أكمل العميل/المورد والفرع وتاريخ الفاتورة ورقم الفاتورة الخارجية." : "أكمل العميل/المورد والفرع وتاريخ الفاتورة وسبب عدم وجودها."); return;
       }
       const lines = manualLines.map((x,index) => ({...x,index})).filter(x => x.item_id && Number(x.quantity) > 0).map(x => ({
@@ -346,7 +346,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify(payload) });
       setNewOpen(false); setInvoice(null); setInvoices([]); setWarehouseId(""); setPieceInputs({});
       setManualPartyId(""); setManualReason(""); setManualInvoiceNo("");
-      setManualLines([{ rowId: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
+      nextManualRowId.current = 1;
+      setManualLines([{ rowId: 0, invoiceGroup: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
       await refresh(); await openReturn(created.id);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنشاء طلب المرتجع."); }
     finally { setBusy(false); }
