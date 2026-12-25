@@ -113,6 +113,29 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 self.item.pk, Decimal("1"), date(2098, 7, 1),
             )
 
+    def test_editing_item_warranty_creates_consumption_policy(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+
+        user = get_user_model().objects.create_superuser(
+            username="warranty-" + self.token, email="", password="test-password"
+        )
+        request = APIRequestFactory().patch(
+            f"/api/master-data/items/{self.item.pk}/",
+            {"warranty_months": 6, "consumption_date_basis": "invoice"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        response = MasterDataAPIView.as_view()(request, kind="items", object_id=self.item.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        rule = ItemConsumptionRule.objects.get(item=self.item, is_active=True)
+        self.assertEqual(
+            list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
+            [1, 2, 3, 4, 5, 6],
+        )
+
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
