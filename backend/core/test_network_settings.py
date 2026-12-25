@@ -136,3 +136,28 @@ class NetworkSettingsApiTests(APITestCase):
         for address in ("127.0.0.1", "8.8.8.8", "not-an-ip"):
             with self.assertRaises(CommandError):
                 call_command("sync_lan_address", address, stdout=StringIO())
+
+    def test_inventory_and_selected_adapter_survive_refresh_and_disconnect(self):
+        import json
+        adapters = [
+            {"id": "ethernet", "name": "Ethernet", "address": "192.168.1.200"},
+            {"id": "wifi", "name": "Wi-Fi", "address": "192.168.43.153"},
+        ]
+        def sync(items):
+            call_command("sync_lan_address", stdin=StringIO(json.dumps(items)), stdout=StringIO())
+        sync(adapters)
+        response = self.admin_client.get("/api/system/network-settings/")
+        self.assertEqual(len(response.data["lan_adapters"]), 2)
+        response = self.admin_client.put("/api/system/network-settings/", {"lan_adapter_id": "ethernet"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["lan_address"], "192.168.1.200")
+        adapters[0]["address"] = "192.168.1.201"
+        sync(adapters)
+        response = self.admin_client.get("/api/system/network-settings/")
+        self.assertEqual(response.data["lan_address"], "192.168.1.201")
+        sync([adapters[1]])
+        response = self.admin_client.get("/api/system/network-settings/")
+        self.assertEqual(response.data["lan_address"], "")
+        self.assertEqual(response.data["lan_adapter_id"], "ethernet")
+        response = self.admin_client.put("/api/system/network-settings/", {"lan_adapter_id": "ethernet"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
