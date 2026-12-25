@@ -498,6 +498,9 @@ class InvoiceManagementApiTests(APITestCase):
         lines = list(ReturnLine.objects.filter(return_header_id=response.data["id"]).order_by("id"))
         self.assertEqual([line.external_invoice_no for line in lines], ["OLD-1", "OLD-2"])
         self.assertEqual([str(line.original_invoice_date) for line in lines], ["2026-06-01", "2026-07-01"])
+        header = ReturnHeader.objects.get(pk=response.data["id"])
+        self.assertEqual(header.external_invoice_no, "OLD-1")
+        self.assertEqual(header.original_invoice_date, date(2026, 6, 1))
 
     def test_manual_purchase_return_rejects_stock_without_customer_return_source(self):
         supplier = Supplier.objects.create(
