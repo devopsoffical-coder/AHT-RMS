@@ -1,3 +1,4 @@
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -84,8 +85,8 @@ class MaintenanceResetPreservesSystemMetadataTests(TransactionTestCase):
                 "SELECT allowed_hosts, trusted_origins, public_base_url, updated_by_id FROM network_configurations WHERE id = 1"
             )
             row = cursor.fetchone()
-        self.assertEqual(row[0], ["192.168.1.150"])
-        self.assertEqual(row[1], ["http://192.168.1.150:8081"])
+        self.assertEqual(json.loads(row[0]) if isinstance(row[0], str) else row[0], ["192.168.1.150"])
+        self.assertEqual(json.loads(row[1]) if isinstance(row[1], str) else row[1], ["http://192.168.1.150:8081"])
         self.assertEqual(row[2], "http://192.168.1.150:8081")
         self.assertIsNone(row[3])
         job = self.job_dir / f"{job_id}.json"
