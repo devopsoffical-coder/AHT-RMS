@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import MasterData from "./MasterData";
 import Invoices from "./Invoices";
 import PartyBalances from "./PartyBalances";
@@ -185,6 +185,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [reportTo, setReportTo] = useState(localDate());
   const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null);
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
+  const [loadedReportKey, setLoadedReportKey] = useState("");
+  const reportRequest = useRef(0);
+  const reportKey = JSON.stringify([reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
+  const reportCurrent = loadedReportKey === reportKey && reportFrom <= reportTo;
 
   const loadDashboard = useCallback(async () => {
     const data = await api<Summary>("/api/dashboard/");
@@ -222,13 +226,19 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   }, [stockBranchId]);
 
   const loadReports = useCallback(async () => {
+    if (reportFrom > reportTo) return;
+    const key = JSON.stringify([reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
+    const request = ++reportRequest.current;
+    setLoadedReportKey("");
     const query = new URLSearchParams({ date_from: reportFrom, date_to: reportTo });
     if (reportBranchId) query.set("branch_id", reportBranchId);
     if (reportType) query.set("return_type", reportType);
     if (reportStatus) query.set("status", reportStatus);
     const data = await api<{ summary: ReportSummary; rows: ReportRow[] }>(`/api/reports/returns/?${query.toString()}`);
+    if (request !== reportRequest.current) return;
     setReportSummary(data.summary);
     setReportRows(data.rows);
+    setLoadedReportKey(key);
   }, [reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -685,9 +695,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
             <div className="form-grid"><label>من تاريخ<input type="date" value={reportFrom} onChange={e => setReportFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={reportTo} onChange={e => setReportTo(e.target.value)}/></label><label>الفرع<select value={reportBranchId} onChange={e => setReportBranchId(e.target.value)}><option value="">كل الفروع</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label></div>
             <div className="form-grid"><label>نوع المرتجع<select value={reportType} onChange={e => setReportType(e.target.value)}><option value="">كل الأنواع</option><option value="sales">مرتجعات العملاء</option><option value="purchase">مرتجعات الموردين</option></select></label><label>حالة المرتجع<select value={reportStatus} onChange={e => setReportStatus(e.target.value)}><option value="">كل الحالات</option>{["received","inspecting","calculated","approved","posted","rejected","cancelled"].map(status => <option key={status} value={status}>{labels[status] || status}</option>)}</select></label></div>
-            <button className="secondary" type="button" disabled={!reportRows.length} onClick={() => exportReturnsReport(reportRows)}>تصدير CSV متوافق مع Excel</button>
+            <button className="secondary" type="button" disabled={!reportCurrent || !reportRows.length} onClick={() => exportReturnsReport(reportRows)}>تصدير CSV متوافق مع Excel</button>
             <button className="primary" disabled={busy || reportFrom > reportTo} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."))}>عرض التقرير</button>
-            {reportSummary && <div className="stats">
+            {!reportCurrent && <p className="muted">تم تغيير الفلاتر أو جارٍ تحميل التقرير. انتظر ظهور النتائج قبل التصدير.</p>}
+            {reportCurrent && reportSummary && <div className="stats">
               <article><span>عدد المرتجعات</span><strong>{reportSummary.total_returns}</strong><small>داخل الفترة المحددة</small></article>
               <article><span>الكمية المقبولة</span><strong>{reportSummary.accepted_quantity}</strong><small>وحدات أصناف</small></article>
               <article><span>الكمية المرفوضة</span><strong>{reportSummary.rejected_quantity}</strong><small>وحدات أصناف</small></article>
@@ -696,8 +707,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               <article><span>مستحقات الموردين</span><strong>{money(reportSummary.supplier_credit_total)}</strong><small>مرتجعات المشتريات</small></article>
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th>مقبول</th><th>مرفوض</th><th>مستحق العميل</th><th>مستحق المورد</th></tr></thead><tbody>
-              {reportRows.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.party_name}</td><td>{row.branch_name}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td>{row.accepted_quantity}</td><td>{row.rejected_quantity}</td><td>{money(row.customer_due)}</td><td>{money(row.supplier_credit_total)}</td></tr>)}
-              {!reportRows.length && <tr><td colSpan={10} className="empty">لا توجد مرتجعات في الفترة المحددة.</td></tr>}
+              {reportCurrent && reportRows.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.party_name}</td><td>{row.branch_name}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td>{row.accepted_quantity}</td><td>{row.rejected_quantity}</td><td>{money(row.customer_due)}</td><td>{money(row.supplier_credit_total)}</td></tr>)}
+              {reportCurrent && !reportRows.length && <tr><td colSpan={10} className="empty">لا توجد مرتجعات في الفترة المحددة.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "credit" ? (
