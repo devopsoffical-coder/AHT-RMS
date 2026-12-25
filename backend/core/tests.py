@@ -940,6 +940,31 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)
 
+    def test_external_invoice_after_return_date_is_rejected_without_saving(self):
+        payload = {
+            "return_type": "sales", "customer_id": self.customer.pk,
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "return_no": f"FUTURE-{self.token}", "request_date": "2026-02-10",
+            "no_invoice_reason": "External invoice",
+            "lines": [{"item_id": self.item.pk, "requested_quantity": "1",
+                       "unit_price": "20", "unit_cost": "7", "pieces": [{}],
+                       "external_invoice_no": "EXT-FUTURE",
+                       "original_invoice_date": "2026-02-11"}],
+        }
+        response = self.client.post("/api/returns/", payload, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ReturnHeader.objects.filter(return_no=payload["return_no"]).exists())
+
+    def test_item_lookup_exposes_warranty_and_type(self):
+        self.item.item_type = "electrical"
+        self.item.warranty_months = 12
+        self.item.save(update_fields=["item_type", "warranty_months"])
+        response = self.client.get("/api/lookups/", {"kind": "items"})
+        self.assertEqual(response.status_code, 200)
+        row = next(row for row in response.data if row["id"] == self.item.pk)
+        self.assertEqual(row["item_type"], "electrical")
+        self.assertEqual(row["warranty_months"], 12)
+
     def test_external_invoice_metadata_round_trips_per_line(self):
         other = Item.objects.create(
             code=f"EXT-{self.token}", name="External invoice item",
