@@ -144,7 +144,9 @@ class NetworkSettingsApiTests(APITestCase):
             {"id": "wifi", "name": "Wi-Fi", "address": "192.168.43.153"},
         ]
         def sync(items):
-            call_command("sync_lan_address", stdin=StringIO(json.dumps(items)), stdout=StringIO())
+            from unittest.mock import patch
+            with patch("sys.stdin", StringIO(json.dumps(items))):
+                call_command("sync_lan_address", stdout=StringIO())
         sync(adapters)
         response = self.admin_client.get("/api/system/network-settings/")
         self.assertEqual(len(response.data["lan_adapters"]), 2)
