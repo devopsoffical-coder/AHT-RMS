@@ -3,7 +3,9 @@ from pathlib import Path
 from django.db import migrations
 
 
-SQL = (Path(__file__).resolve().parents[1] / "sql" / "015_customer_credit_balance_excludes_opening_receivable.sql").read_text(encoding="utf-8")
+SQL_DIR = Path(__file__).resolve().parents[1] / "sql"
+SQL = (SQL_DIR / "015_customer_credit_balance_excludes_opening_receivable.sql").read_text(encoding="utf-8")
+REVERSE_SQL = (SQL_DIR / "015_restore_legacy_customer_credit_balance.sql").read_text(encoding="utf-8")
 
 
 class Migration(migrations.Migration):
@@ -12,5 +14,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(sql=SQL, reverse_sql=migrations.RunSQL.noop),
+        migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
     ]
