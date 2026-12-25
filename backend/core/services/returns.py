@@ -577,3 +577,109 @@ def refund_supplier_credit(
         "balance_transaction_id": movement.pk,
     })
     return refund
+
+
+@transaction.atomic
+def receive_supplier_credit_settlement(
+    *, supplier_id: int, cash_amount: Decimal, payment_method: str,
+    document_reference: str, goods_lines: list[dict], idempotency_key: str,
+):
+    """Receive replacement goods and/or cash against an existing supplier credit."""
+    if not idempotency_key or len(idempotency_key) > 70:
+        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
+    if not document_reference.strip() or len(document_reference.strip()) > 60:
+        raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 60 حرفًا.")
+    cash = money(Decimal(cash_amount))
+    if cash < ZERO:
+        raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
+    if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
+        raise ValidationError("طريقة استلام النقد غير صحيحة.")
+    if cash == ZERO and payment_method:
+        raise ValidationError("لا تحدد طريقة دفع عند عدم وجود مبلغ نقدي.")
+
+    supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
+    prepared = []
+    total_goods = ZERO
+    seen = set()
+    warehouses = {}
+    for raw in goods_lines or []:
+        try:
+            item_id = int(raw.get("item_id"))
+            warehouse_id = int(raw.get("warehouse_id"))
+            quantity = Decimal(str(raw.get("quantity")))
+            unit_cost = Decimal(str(raw.get("unit_cost")))
+        except (TypeError, ValueError, InvalidOperation):
+            raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
+        if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
+            raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
+        quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if (item_id, warehouse_id) in seen:
+            raise ValidationError("لا تكرر الصنف والمخزن في نفس التسوية.")
+        seen.add((item_id, warehouse_id))
+        try:
+            item = Item.objects.get(pk=item_id, is_active=True)
+        except Item.DoesNotExist:
+            raise ValidationError("الصنف البديل غير موجود أو غير نشط.")
+        if warehouse_id not in warehouses:
+            try:
+                warehouses[warehouse_id] = Warehouse.objects.select_for_update().get(pk=warehouse_id, is_active=True)
+            except Warehouse.DoesNotExist:
+                raise ValidationError("مخزن استلام البضاعة غير موجود أو غير نشط.")
+        warehouse = warehouses[warehouse_id]
+        line_amount = money(quantity * unit_cost)
+        total_goods = money(total_goods + line_amount)
+        prepared.append((item, warehouse, quantity, unit_cost, line_amount))
+
+    if cash == ZERO and total_goods == ZERO:
+        raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
+    total = money(cash + total_goods)
+    if total > supplier_available_credit(supplier_id=supplier.pk):
+        raise ValidationError("إجمالي البضاعة والنقد أكبر من رصيد المورد المتاح.")
+
+    goods_settlement = None
+    if total_goods > ZERO:
+        goods_settlement = use_supplier_credit(
+            supplier_id=supplier.pk, amount=total_goods,
+            document_reference=f"{document_reference}-GOODS",
+            idempotency_key=f"{idempotency_key}:goods",
+        )
+        for index, (item, warehouse, quantity, unit_cost, line_amount) in enumerate(prepared, 1):
+            movement_key = f"{idempotency_key}:stock:{index}"
+            existing = StockMovement.objects.filter(idempotency_key=movement_key).first()
+            if existing:
+                if (existing.item_id != item.pk or existing.warehouse_id != warehouse.pk
+                    or existing.quantity != quantity or existing.unit_cost != unit_cost
+                    or existing.direction != 1 or existing.movement_type != "purchase_receipt"):
+                    raise ValidationError("مفتاح منع التكرار مستخدم مع حركة مخزون مختلفة.")
+            else:
+                StockMovement.objects.create(
+                    warehouse=warehouse, item=item, movement_type="purchase_receipt",
+                    quantity=quantity, direction=1, unit_cost=unit_cost,
+                    reference_no=f"{document_reference}-G{index}",
+                    idempotency_key=movement_key,
+                )
+
+    cash_refund = None
+    if cash > ZERO:
+        cash_refund = refund_supplier_credit(
+            supplier_id=supplier.pk, amount=cash,
+            refund_no=f"{document_reference}-CASH",
+            payment_method=payment_method,
+            idempotency_key=f"{idempotency_key}:cash",
+        )
+    _audit("supplier", supplier.pk, "credit_settlement_received", {
+        "document_reference": document_reference,
+        "goods_amount": str(total_goods), "cash_amount": str(cash),
+        "total_amount": str(total), "goods_lines": len(prepared),
+        "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
+        "cash_refund_id": cash_refund.pk if cash_refund else None,
+    })
+    return {
+        "supplier_id": supplier.pk, "document_reference": document_reference,
+        "goods_amount": str(total_goods), "cash_amount": str(cash),
+        "total_amount": str(total),
+        "remaining_credit": str(supplier_available_credit(supplier_id=supplier.pk)),
+        "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
+        "cash_refund_id": cash_refund.pk if cash_refund else None,
+    }
