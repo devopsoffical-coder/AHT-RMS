@@ -61,6 +61,16 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const hasPermission = (code: string) => isSuperuser || permissions.includes(`core.${code}`);
   const canCreateReturn = ["add_returnheader", "view_branch", "view_warehouse", "view_customer", "view_supplier",
     "view_item", "view_salesinvoice", "view_purchaseinvoice", "view_returnline"].every(hasPermission);
+  const balanceTypes = useMemo(() => [
+    ...(hasPermission("view_customerbalancetransaction") ? ["customers" as const] : []),
+    ...(hasPermission("view_supplierbalancetransaction") ? ["suppliers" as const] : []),
+  ], [permissions, isSuperuser]);
+  const settlementTypes = useMemo(() => [
+    ...(hasPermission("view_customerbalancetransaction") && hasPermission("change_customerbalancetransaction") &&
+        hasPermission("view_customer") && hasPermission("view_salesinvoice") ? ["customers" as const] : []),
+    ...(hasPermission("view_supplierbalancetransaction") && hasPermission("change_supplierbalancetransaction") &&
+        hasPermission("view_supplier") && hasPermission("view_purchaseinvoice") ? ["suppliers" as const] : []),
+  ], [permissions, isSuperuser]);
   const visibleTabs = useMemo(() => {
     const tabs = new Set<string>(["settings"]);
     if (hasPermission("view_returnheader")) {
@@ -77,9 +87,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (hasPermission("view_supplierbalancetransaction") && hasPermission("change_supplierbalancetransaction") &&
         hasPermission("view_supplier") && hasPermission("view_financialaccount") &&
         hasPermission("view_item") && hasPermission("view_warehouse")) tabs.add("supplier-credit");
-    if (["view_customerbalancetransaction", "view_supplierbalancetransaction"].every(hasPermission)) tabs.add("party-balances");
-    if (["view_customerbalancetransaction", "view_supplierbalancetransaction", "change_customerbalancetransaction", "change_supplierbalancetransaction",
-         "view_customer", "view_supplier", "view_financialaccount"].every(hasPermission)) tabs.add("settlements");
+    if (balanceTypes.length) tabs.add("party-balances");
+    if (settlementTypes.length && hasPermission("view_financialaccount")) tabs.add("settlements");
     if (["view_branch", "view_warehouse", "view_customer", "view_supplier", "view_item", "view_itemcategory", "view_unit",
          "add_branch", "change_branch", "add_warehouse", "change_warehouse", "add_customer", "change_customer",
          "add_supplier", "change_supplier", "add_item", "change_item", "add_itemcategory", "change_itemcategory",
@@ -89,7 +98,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (hasPermission("view_stockmovement")) tabs.add("stock");
     if (isSuperuser) tabs.add("users");
     return tabs;
-  }, [permissions, isSuperuser]);
+  }, [permissions, isSuperuser, balanceTypes, settlementTypes]);
   useEffect(() => {
     if (!visibleTabs.has(tab)) setTab(visibleTabs.values().next().value || "settings");
   }, [visibleTabs, tab]);
@@ -620,9 +629,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         ) : tab === "invoices" ? (
           <Invoices />
         ) : tab === "party-balances" ? (
-          <PartyBalances />
+          <PartyBalances allowedTypes={balanceTypes} />
         ) : tab === "settlements" ? (
-          <PartySettlements />
+          <PartySettlements allowedTypes={settlementTypes} />
         ) : tab === "financial-accounts" ? (
           <FinancialAccounts />
         ) : tab === "users" ? (
