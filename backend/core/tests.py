@@ -254,7 +254,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             invoice=second_invoice, item=self.item, quantity="5.000",
             unit_price="20.00", original_unit_cost="7.5000",
         )
-        header = self.create_return(warehouse=self.warehouse)
+        header = self.create_return(warehouse=self.warehouse, original_sales_invoice=None)
         for source in (self.invoice_line, second_source):
             line = ReturnLine.objects.create(
                 return_header=header, item=self.item,
