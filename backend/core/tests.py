@@ -644,7 +644,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             original_invoice_date=purchase.invoice_date,
         )
         line = ReturnLine.objects.create(
-            return_header=header, item=self.item, original_invoice_line=source_line,
+            return_header=header, item=self.item, original_invoice_line_id=source_line.pk,
             requested_quantity="1.000", original_unit_price="20.00",
         )
         inspect_return_line(
