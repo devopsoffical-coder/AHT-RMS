@@ -599,9 +599,7 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
     pieces = raw.get("pieces")
     item = Item.objects.get(pk=item_id)
     if pieces is None:
-        if item.consumption_date_basis == "production":
-            raise ValueError(f"تسجيل القطع وتواريخ الإنتاج مطلوب للصنف {item.name}.")
-        return []
+        raise ValueError(f"تسجيل سجل مستقل لكل قطعة مطلوب للصنف {item.name}.")
     if not isinstance(pieces, list) or quantity != quantity.to_integral_value() or len(pieces) != int(quantity):
         raise ValueError("يجب إدخال سجل مستقل لكل قطعة، بعدد يساوي الكمية الصحيحة.")
     allowed_suppliers = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
@@ -794,8 +792,12 @@ class ReturnListCreateAPIView(APIView):
                     if prepared_line["quantity"] > source.accepted_quantity - reserved:
                         return _error("الكمية تتجاوز المتاح من مرتجع العميل.")
                 prepared_line["customer_source_id"] = source_id or None
+            all_codes = set()
             for line, raw in zip(prepared, raw_lines):
                 line["pieces"] = _prepare_return_pieces(raw, line["item_id"], line["quantity"], request_date)
+                codes = {p["piece_code"] for p in line["pieces"] if p["piece_code"]}
+                if all_codes.intersection(codes): return _error("كود القطعة مكرر داخل أمر المرتجع.")
+                all_codes.update(codes)
             header = ReturnHeader.objects.create(**header_values)
             for line in prepared:
                 created_line = ReturnLine.objects.create(
