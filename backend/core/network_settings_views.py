@@ -132,52 +132,55 @@ def network_configuration(request):
             public_base_url = _normalize_origin(public_base_url, effective_hosts)
 
         adapter_id = request.data.get("lan_adapter_id", "")
-        current = _read_network_configuration()
-        if not isinstance(adapter_id, str) or (adapter_id and adapter_id != current["lan_adapter_id"] and adapter_id not in [a["id"] for a in current["lan_adapters"]]):
-            raise ValueError("كارت الشبكة المختار غير متاح في القائمة.")
-        selected = next((a for a in current["lan_adapters"] if a["id"] == adapter_id), None)
-        lan_address = selected["address"] if selected else (current["lan_adapters"][0]["address"] if current["lan_adapters"] else "")
-
         with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO network_configurations
-                      (id, allowed_hosts, trusted_origins, public_base_url, updated_by_id, updated_at, lan_adapter_id, lan_address)
-                    VALUES (1, %s::jsonb, %s::jsonb, %s, %s, NOW(), %s, %s)
-                    ON CONFLICT (id) DO UPDATE SET
-                      allowed_hosts = EXCLUDED.allowed_hosts,
-                      trusted_origins = EXCLUDED.trusted_origins,
-                      public_base_url = EXCLUDED.public_base_url,
-                      updated_by_id = EXCLUDED.updated_by_id,
-                      updated_at = NOW(),
-                      lan_adapter_id = EXCLUDED.lan_adapter_id,
-                      lan_address = EXCLUDED.lan_address
-                    """,
-                    [json.dumps(hosts), json.dumps(normalized_origins), public_base_url, request.user.pk, adapter_id, lan_address],
+            with connection.cursor() as lock_cursor:
+                lock_cursor.execute("SELECT id FROM network_configurations WHERE id=1 FOR UPDATE")
+            current = _read_network_configuration()
+            if not isinstance(adapter_id, str) or (adapter_id and adapter_id != current["lan_adapter_id"] and adapter_id not in [a["id"] for a in current["lan_adapters"]]):
+                raise ValueError("كارت الشبكة المختار غير متاح في القائمة.")
+            selected = next((a for a in current["lan_adapters"] if a["id"] == adapter_id), None)
+            lan_address = selected["address"] if selected else (current["lan_adapters"][0]["address"] if current["lan_adapters"] else "")
+
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO network_configurations
+                          (id, allowed_hosts, trusted_origins, public_base_url, updated_by_id, updated_at, lan_adapter_id, lan_address)
+                        VALUES (1, %s::jsonb, %s::jsonb, %s, %s, NOW(), %s, %s)
+                        ON CONFLICT (id) DO UPDATE SET
+                          allowed_hosts = EXCLUDED.allowed_hosts,
+                          trusted_origins = EXCLUDED.trusted_origins,
+                          public_base_url = EXCLUDED.public_base_url,
+                          updated_by_id = EXCLUDED.updated_by_id,
+                          updated_at = NOW(),
+                          lan_adapter_id = EXCLUDED.lan_adapter_id,
+                          lan_address = EXCLUDED.lan_address
+                        """,
+                        [json.dumps(hosts), json.dumps(normalized_origins), public_base_url, request.user.pk, adapter_id, lan_address],
+                    )
+                AuditLog.objects.create(
+                    entity_type="network_configuration", entity_id=1, action="updated",
+                    details={
+                        "allowed_hosts": hosts,
+                        "trusted_origins": normalized_origins,
+                        "public_base_url": public_base_url,
+                        "updated_by_id": request.user.pk,
+                        "lan_adapter_id": adapter_id,
+                    },
                 )
-            AuditLog.objects.create(
-                entity_type="network_configuration", entity_id=1, action="updated",
-                details={
-                    "allowed_hosts": hosts,
-                    "trusted_origins": normalized_origins,
-                    "public_base_url": public_base_url,
-                    "updated_by_id": request.user.pk,
-                    "lan_adapter_id": adapter_id,
-                },
-            )
-        NetworkConfigurationMiddleware.invalidate_cache()
-        saved = _read_network_configuration()
-        saved["effective_allowed_hosts"] = effective_hosts
-        saved["effective_trusted_origins"] = list(dict.fromkeys([
-            *getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", settings.CSRF_TRUSTED_ORIGINS),
-            *normalized_origins,
-        ]))
-        saved["lan_url"] = f"http://{saved['lan_address']}:{settings.APP_PORT}" if saved["lan_address"] else ""
-        saved["app_port"] = settings.APP_PORT
-        saved["app_port_editable"] = False
-        saved["port_note"] = "منفذ النشر الحالي يديره Docker Compose على جهاز الخادم؛ تغييره يحتاج إعادة إنشاء خدمة الواجهة."
-        return Response(saved)
+            NetworkConfigurationMiddleware.invalidate_cache()
+            saved = _read_network_configuration()
+            saved["effective_allowed_hosts"] = effective_hosts
+            saved["effective_trusted_origins"] = list(dict.fromkeys([
+                *getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", settings.CSRF_TRUSTED_ORIGINS),
+                *normalized_origins,
+            ]))
+            saved["lan_url"] = f"http://{saved['lan_address']}:{settings.APP_PORT}" if saved["lan_address"] else ""
+            saved["app_port"] = settings.APP_PORT
+            saved["app_port_editable"] = False
+            saved["port_note"] = "منفذ النشر الحالي يديره Docker Compose على جهاز الخادم؛ تغييره يحتاج إعادة إنشاء خدمة الواجهة."
+            return Response(saved)
     except ValueError as exc:
         return Response({"error": str(exc)}, status=400)
     except DatabaseError:
