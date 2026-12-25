@@ -57,7 +57,7 @@ class DetailedReturnsReportAPIView(APIView):
             else:
                 lines = ReturnLine.objects.filter(return_header__in=headers).select_related(
                     "return_header__customer", "return_header__supplier", "return_header__branch",
-                    "item", "calculation", "source_customer_return_line__return_header"
+                    "item", "calculation", "source_customer_return_line__return_header__customer"
                 )
                 if mode == "consumption":
                     lines = lines.filter(return_header__return_type="sales", calculation__isnull=False)
