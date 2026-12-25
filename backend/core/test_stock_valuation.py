@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from rest_framework.test import APITestCase
 
 from .models import Branch, Item, StockMovement, Unit, Warehouse
@@ -62,14 +63,20 @@ class StockValuationAndLocalDateTests(APITestCase):
             code=f"SD-{uuid4().hex[:8].upper()}", name="صنف اختبار حدود اليوم",
             unit=self.unit, is_active=True, track_lot=False,
         )
-        movement = StockMovement.objects.create(
-            warehouse=self.warehouse, item=item, movement_type="purchase_receipt",
-            quantity="1.000", direction=1, unit_cost="5.0000",
-            reference_no="CAIRO-MIDNIGHT", idempotency_key=f"cairo-midnight-{item.pk}",
-        )
-        StockMovement.objects.filter(pk=movement.pk).update(
-            created_at=datetime(2026, 12, 24, 22, 30, tzinfo=timezone.utc),
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO stock_movements
+                  (warehouse_id, item_id, movement_type, quantity, direction,
+                   unit_cost, reference_no, idempotency_key, created_at)
+                VALUES (%s, %s, 'purchase_receipt', 1.000, 1, 5.0000,
+                        'CAIRO-MIDNIGHT', %s, %s)
+                RETURNING id
+                """,
+                [self.warehouse.pk, item.pk, f"cairo-midnight-{item.pk}",
+                 datetime(2026, 12, 24, 22, 30, tzinfo=timezone.utc)],
+            )
+            movement_id = cursor.fetchone()[0]
 
         response = self.client.get(
             f"/api/stock/movements/?date_from=2026-12-25&date_to=2026-12-25&item_id={item.pk}"
