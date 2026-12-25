@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 
 type Kind = "items" | "customers" | "suppliers" | "branches" | "warehouses" | "categories" | "units";
-type Row = Record<string, string | number | boolean | null>;
+type Row = Record<string, string | number | boolean | number[] | null>;
 const sections: { id: Kind; label: string }[] = [
   { id: "items", label: "الأصناف" }, { id: "customers", label: "العملاء" },
   { id: "suppliers", label: "الموردون" }, { id: "branches", label: "الفروع" },
   { id: "warehouses", label: "المخازن" }, { id: "categories", label: "تصنيفات الأصناف" },
   { id: "units", label: "الوحدات" },
 ];
-const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", model: "", name: "", category_id: "", unit_id: "", track_lot: false }
+const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", model: "", name: "", category_id: "", unit_id: "", track_lot: false, warranty_months: "", consumption_date_basis: "invoice", supplier_ids: [] }
   : kind === "customers" ? { code: "", name: "", phone: "", address: "", opening_balance: "0" }
   : kind === "suppliers" ? { code: "", name: "", phone: "", address: "" }
   : kind === "branches" ? { code: "", name: "" }
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الموردون المرتبطون",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
   customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"مديونية افتتاحية (مستحق على العميل)",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],
@@ -39,6 +39,7 @@ export default function MasterData() {
   const [branches, setBranches] = useState<Row[]>([]);
   const [categories, setCategories] = useState<Row[]>([]);
   const [units, setUnits] = useState<Row[]>([]);
+  const [suppliers, setSuppliers] = useState<Row[]>([]);
   const [form, setForm] = useState<Row>(empty("items"));
   const [editing, setEditing] = useState<number | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
@@ -59,7 +60,8 @@ export default function MasterData() {
       request<Row[]>("/api/master-data/branches/"),
       request<Row[]>("/api/master-data/categories/"),
       request<Row[]>("/api/master-data/units/"),
-    ]).then(([b,c,u]) => { setBranches(b); setCategories(c); setUnits(u); }).catch(() => undefined);
+      request<Row[]>("/api/master-data/suppliers/"),
+    ]).then(([b,c,u,s]) => { setBranches(b); setCategories(c); setUnits(u); setSuppliers(s); }).catch(() => undefined);
   }, []);
   const save = async () => {
     setBusy(true); setError(""); setNotice("");
@@ -98,6 +100,8 @@ export default function MasterData() {
   const valueLabel = (row: Row, key: string) => key === "branch_id" ? (row.branch_name || branches.find(x => x.id === row.branch_id)?.name || row.branch_id)
     : key === "category_id" ? (row.category_name || categories.find(x => x.id === row.category_id)?.name || "—")
     : key === "unit_id" ? (row.unit_name || units.find(x => x.id === row.unit_id)?.name || "—")
+    : key === "supplier_ids" ? (Array.isArray(row[key]) ? (row[key] as number[]).map(id => String(suppliers.find(s => Number(s.id) === id)?.name || id)).join("، ") || "—" : "—")
+    : key === "consumption_date_basis" ? (row[key] === "production" ? "تاريخ الإنتاج" : "تاريخ الفاتورة")
     : key === "is_active" ? (row.is_active ? "نشط" : "متوقف")
     : key === "track_lot" ? (row.track_lot ? "نعم" : "لا") : String(row[key] ?? "—");
   return <section className="panel">
@@ -109,12 +113,14 @@ export default function MasterData() {
     {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
       {fields[kind].map(field => <label key={field.key}>{field.label}
-        {field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
+        {field.type === "suppliers" ? <select multiple value={(Array.isArray(form[field.key]) ? form[field.key] as number[] : []).map(String)} onChange={e => setForm(p => ({...p,[field.key]:Array.from(e.target.selectedOptions, option => Number(option.value))}))}>{suppliers.map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.name)}</option>)}</select>
+        : field.type === "basis" ? <select value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
+        : field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
           <select required={field.required} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}>
             <option value="">— اختر —</option>{(field.type === "category" ? categories : field.type === "unit" ? units : branches).map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.code ? option.code + " · " : "")}{String(option.name)}</option>)}
           </select>
-        : <input required={field.required} type={field.type || "text"} step={field.type === "number" ? "0.01" : undefined} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}/>}
+        : <input required={field.required} type={field.type || "text"} step={field.key === "warranty_months" ? "1" : field.type === "number" ? "0.01" : undefined} min={field.key === "warranty_months" ? "1" : undefined} max={field.key === "warranty_months" ? "36" : undefined} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}/>}
       </label>)}
     </div>
     <div className="quick-actions"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? "جارٍ الحفظ..." : editing === null ? "حفظ وإضافة" : "حفظ التعديلات"}</button>
