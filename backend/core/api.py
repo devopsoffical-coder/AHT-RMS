@@ -24,7 +24,7 @@ from .services.invoices import post_invoice
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
-    refund_supplier_credit, supplier_available_credit, use_supplier_credit,
+    refund_supplier_credit, supplier_available_credit, use_supplier_credit,\n    receive_supplier_credit_settlement,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
 
@@ -890,7 +890,17 @@ class SupplierCreditAPIView(APIView):
                     idempotency_key=str(request.data.get("idempotency_key", "")),
                 )
                 return Response({"refund_id": result.pk, "refund_no": result.refund_no, "amount": str(result.amount)})
-            return _error("العملية يجب أن تكون use أو refund.")
+            if operation == "receive_settlement":
+                result = receive_supplier_credit_settlement(
+                    supplier_id=supplier_id,
+                    cash_amount=_decimal(request.data.get("cash_amount", "0"), "المبلغ النقدي"),
+                    payment_method=str(request.data.get("payment_method", "")),
+                    document_reference=str(request.data.get("document_reference", "")),
+                    goods_lines=request.data.get("goods_lines") or [],
+                    idempotency_key=str(request.data.get("idempotency_key", "")),
+                )
+                return Response(result)
+            return _error("العملية يجب أن تكون use أو refund أو receive_settlement.")
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
