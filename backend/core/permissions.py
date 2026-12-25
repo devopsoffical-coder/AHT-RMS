@@ -23,8 +23,15 @@ class RMSRolePermission(BasePermission):
             else:
                 required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
         elif path.startswith("/api/invoices/") or path.startswith("/api/invoice-management/"):
-            choices = ["core.view_salesinvoice", "core.view_purchaseinvoice"] if method == "GET" else ["core.add_salesinvoice", "core.add_purchaseinvoice", "core.change_salesinvoice", "core.change_purchaseinvoice"]
-            return any(user.has_perm(code) for code in choices)
+            if path.startswith("/api/invoice-management/") and path.rstrip("/") != "/api/invoice-management":
+                invoice_type = path.rstrip("/").split("/")[-3] if path.rstrip("/").endswith(("/post", "/cancel")) else ""
+            else:
+                invoice_type = request.query_params.get("type", "sales") if method == "GET" else request.data.get("invoice_type", "")
+            model = {"sales": "salesinvoice", "purchase": "purchaseinvoice"}.get(invoice_type)
+            if not model:
+                return False
+            action = "view" if method == "GET" else "add" if path.rstrip("/") == "/api/invoice-management" and method == "POST" else "change"
+            required = f"core.{action}_{model}"
         elif path.startswith("/api/consumption-policies/"):
             if method == "GET":
                 required = "core.view_itemconsumptionrule"
