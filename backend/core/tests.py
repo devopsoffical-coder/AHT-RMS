@@ -103,12 +103,13 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             return_header=header, item=self.item, requested_quantity=Decimal("1"),
             original_unit_price=Decimal("20.00"),
         )
+        existing_code = f"98-07-{int(self.token[-6:], 16) % 1000000:06d}"
         ReturnPieceDetail.objects.create(
-            return_line=line, piece_code="98-07-990001",
+            return_line=line, piece_code=existing_code,
         )
         with self.assertRaisesMessage(ValueError, "أحد أكواد القطع مستخدم بالفعل"):
             _prepare_return_pieces(
-                {"pieces": [{"piece_code": "98-07-990001"}]},
+                {"pieces": [{"piece_code": existing_code}]},
                 self.item.pk, Decimal("1"), date(2098, 7, 1),
             )
 
