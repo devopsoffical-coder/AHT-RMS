@@ -61,11 +61,11 @@ class MaintenanceResetPreservesSystemMetadataTests(TransactionTestCase):
                 UPDATE network_configurations
                 SET allowed_hosts = %s::jsonb,
                     trusted_origins = %s::jsonb,
-                    public_base_url = %s
+                    public_base_url = %s, updated_by_id = %s
                 WHERE id = 1
                 """,
                 ['["192.168.1.150"]', '["http://192.168.1.150:8081"]',
-                 "http://192.168.1.150:8081"],
+                 "http://192.168.1.150:8081", user.pk],
             )
 
         make_backup.return_value = {
@@ -81,11 +81,12 @@ class MaintenanceResetPreservesSystemMetadataTests(TransactionTestCase):
         self.assertTrue(Permission.objects.filter(pk=permission.pk).exists())
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT allowed_hosts, trusted_origins, public_base_url FROM network_configurations WHERE id = 1"
+                "SELECT allowed_hosts, trusted_origins, public_base_url, updated_by_id FROM network_configurations WHERE id = 1"
             )
             row = cursor.fetchone()
         self.assertEqual(row[0], ["192.168.1.150"])
         self.assertEqual(row[1], ["http://192.168.1.150:8081"])
         self.assertEqual(row[2], "http://192.168.1.150:8081")
+        self.assertIsNone(row[3])
         job = self.job_dir / f"{job_id}.json"
         self.assertTrue(job.is_file())
