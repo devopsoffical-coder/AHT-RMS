@@ -63,7 +63,7 @@ class DetailedReturnsReportAPIView(APIView):
                     lines = lines.filter(return_header__return_type="sales", calculation__isnull=False)
                 if mode == "supplier-origin":
                     lines = lines.filter(return_header__return_type="purchase", source_customer_return_line__isnull=False)
-                data = list(lines.order_by("-return_header__request_date", "-return_id", "id")[:1001])
+                data = list(lines.order_by("-return_header__request_date", "-return_header_id", "id")[:1001])
                 columns = ["رقم المرتجع", "تاريخ الطلب", "النوع", "الحالة", "الطرف", "الفرع", "كود الصنف", "الصنف", "المطلوب", "المقبول", "المرفوض", "سبب الرفض", "إجمالي المقبول", "الاستهلاك", "صافي المستحق", "مرتجع العميل المصدر"]
                 rows = []
                 for line in data:
