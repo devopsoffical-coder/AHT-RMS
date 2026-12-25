@@ -792,7 +792,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               </>}
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
-              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b><small>{row.source_type === "manual" ? "بدون فاتورة" : "مرتبط بفاتورة"}</small></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
+              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b><small>{row.source_type === "external" ? "فواتير خارجية" : row.source_type === "manual" ? "بدون فاتورة" : "مرتبط بفاتورة"}</small></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
               {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
             </tbody></table></div>
           </section>
