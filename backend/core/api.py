@@ -10,7 +10,7 @@ from django.db.models import Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework.permissions import IsAuthenticated
+from .permissions import RMSRolePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -120,7 +120,7 @@ def _return_data(header):
 
 
 class LookupAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         kind = request.query_params.get("kind", "")
@@ -152,7 +152,7 @@ class LookupAPIView(APIView):
 
 
 class MasterDataAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     CONFIG = {
         "branches": (Branch, ("code", "name", "is_active"), ("name",)),
@@ -275,7 +275,7 @@ class MasterDataAPIView(APIView):
 
 
 class InvoiceManagementAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         kind = request.query_params.get("type", "sales")
@@ -371,7 +371,7 @@ class InvoiceManagementAPIView(APIView):
 
 
 class InvoiceDraftActionAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     @transaction.atomic
     def post(self, request, invoice_type, invoice_id):
@@ -393,7 +393,7 @@ class InvoiceDraftActionAPIView(APIView):
 
 
 class InvoicePostingAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def post(self, request, invoice_type, invoice_id):
         try:
@@ -413,7 +413,7 @@ class InvoicePostingAPIView(APIView):
 
 
 class InvoiceLookupAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         kind = request.query_params.get("type", "sales")
@@ -469,7 +469,7 @@ def _available_source_quantity(source_line_id, return_type):
 
 
 class ConsumptionPolicyAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         rows = ItemConsumptionRule.objects.select_related("item").prefetch_related("tiers").order_by(
@@ -561,7 +561,7 @@ class ConsumptionPolicyAPIView(APIView):
 
 
 class ReturnListCreateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         rows = ReturnHeader.objects.all().order_by("-request_date", "-id")
@@ -718,7 +718,7 @@ class ReturnListCreateAPIView(APIView):
 
 
 class ReturnDetailAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request, return_id):
         header = get_object_or_404(ReturnHeader, pk=return_id)
@@ -726,7 +726,7 @@ class ReturnDetailAPIView(APIView):
 
 
 class ReturnActionAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def post(self, request, return_id, action):
         try:
@@ -761,7 +761,7 @@ class ReturnActionAPIView(APIView):
 
 
 class ReturnSettlementAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         return_id = request.query_params.get("return_id")
@@ -835,7 +835,7 @@ class ReturnSettlementAPIView(APIView):
 
 
 class CustomerCreditAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request, customer_id):
         customer = get_object_or_404(Customer, pk=customer_id)
@@ -916,7 +916,7 @@ class CustomerCreditAPIView(APIView):
 
 
 class SupplierCreditAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request, supplier_id):
         supplier = get_object_or_404(Supplier, pk=supplier_id)
@@ -988,7 +988,7 @@ def _query_int(request, key):
 
 
 class StockInquiryAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         try:
@@ -1031,7 +1031,7 @@ class StockInquiryAPIView(APIView):
 
 
 class StockMovementsAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         try:
@@ -1087,7 +1087,7 @@ class StockMovementsAPIView(APIView):
 
 
 class ReturnsReportAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         try:
@@ -1176,7 +1176,7 @@ class ReturnsReportAPIView(APIView):
 
 
 class DashboardAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         with connection.cursor() as cursor:
@@ -1198,7 +1198,7 @@ class DashboardAPIView(APIView):
 
 
 class FinancialAccountsAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         include_inactive = request.query_params.get("include_inactive") == "1"
@@ -1277,7 +1277,7 @@ class FinancialAccountsAPIView(APIView):
 
 
 class PartyOpenInvoicesAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         party_type = request.query_params.get("type", "customers")
@@ -1329,7 +1329,7 @@ class PartyOpenInvoicesAPIView(APIView):
 
 
 class PartySettlementsAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
     PAYMENT_METHODS = {"cash", "bank_transfer", "cheque", "other"}
 
     def get(self, request):
@@ -1554,7 +1554,7 @@ class PartySettlementsAPIView(APIView):
 
 
 class PartySettlementReverseAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def post(self, request, settlement_id):
         try:
@@ -1615,7 +1615,7 @@ class PartySettlementReverseAPIView(APIView):
 
 class PartyLedgerStatementAPIView(APIView):
     """Detailed posted subledger activity for one customer or supplier."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         party_type = request.query_params.get("type", "customers")
@@ -1657,7 +1657,7 @@ class PartyLedgerStatementAPIView(APIView):
 
 class PartyBalancesAPIView(APIView):
     """Read-only customer receivables and supplier payables from posted ledgers."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RMSRolePermission]
 
     def get(self, request):
         party_type = request.query_params.get("type", "customers")
