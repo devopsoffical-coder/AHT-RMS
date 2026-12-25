@@ -90,9 +90,9 @@ if ($LASTEXITCODE -ne 0) { throw "Database restored, but backend did not start. 
 
 # Clear stale media files in the mounted named volume, then copy the selected backup.
 docker compose exec -T backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
-if ($LASTEXITCODE -ne 0) { throw "Could not clear the media volume safely. Backend is running; keep the safety backup and inspect the media volume." }
+if ($LASTEXITCODE -ne 0) { docker compose stop backend | Out-Null; throw "Could not clear the media volume safely. Backend stopped; keep the safety backup and inspect the media volume." }
 docker compose cp "$mediaPath/." "backend:/app/media/"
-if ($LASTEXITCODE -ne 0) { throw "Database restored, but media restore failed. Backend is running; keep the safety backup and resolve the media copy before use." }
+if ($LASTEXITCODE -ne 0) { docker compose stop backend | Out-Null; throw "Database restored, but media restore failed. Backend stopped; keep the safety backup and resolve the media copy before use." }
 
 docker compose start frontend
 if ($LASTEXITCODE -ne 0) { throw "Database and media restored, but frontend did not start. Review Docker Compose status." }
