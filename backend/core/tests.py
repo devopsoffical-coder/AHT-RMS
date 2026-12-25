@@ -343,6 +343,73 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 idempotency_key=key,
             )
 
+    def test_all_twelve_consumption_tiers_apply_by_elapsed_month(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        for month in range(1, 13):
+            ItemConsumptionTier.objects.create(
+                rule=rule, month_number=month,
+                value_type="percent" if month % 2 else "fixed",
+                value=str(month) if month % 2 else "0.5000",
+            )
+
+        for month in range(1, 13):
+            month_index = 1 + month
+            calculation_date = date(
+                2026 + (month_index - 1) // 12,
+                (month_index - 1) % 12 + 1,
+                10,
+            )
+            header = self.create_return(
+                return_no=f"SR-TIER-{month}-{self.token}", warehouse=self.warehouse,
+            )
+            line = ReturnLine.objects.create(
+                return_header=header, item=self.item,
+                original_invoice_line_id=self.invoice_line.pk,
+                requested_quantity="0.100", original_unit_price="20.00",
+                original_unit_cost="7.5000",
+            )
+            inspect_return_line(
+                return_id=header.pk, line_id=line.pk,
+                accepted_quantity="0.100", rejected_quantity="0.000",
+            )
+            result = calculate_return(
+                return_id=header.pk, calculation_date=calculation_date,
+            )[0]
+            self.assertEqual(result.elapsed_months, month)
+            self.assertEqual(result.applied_tier, month)
+            self.assertEqual(result.consumption_type, "percent" if month % 2 else "fixed")
+            expected = (
+                Decimal("2.00") * Decimal(month) / Decimal("100")
+                if month % 2 else Decimal("0.100") * Decimal("0.5000")
+            ).quantize(Decimal("0.01"))
+            self.assertEqual(result.consumption_amount, expected)
+
+    def test_missing_monthly_tier_blocks_customer_return_calculation(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        with self.assertRaisesMessage(ValidationError, "لا توجد شريحة استهلاك للشهر رقم 2"):
+            calculate_return(return_id=header.pk, calculation_date=date(2026, 3, 10))
+        header.refresh_from_db()
+        self.assertEqual(header.status, "inspecting")
+        self.assertFalse(ReturnCalculation.objects.filter(return_line=line).exists())
+
     def test_manual_consumption_after_twelve_months_requires_reason(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2026, 1, 1), is_active=True,
