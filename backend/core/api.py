@@ -916,10 +916,11 @@ class StockInquiryAPIView(APIView):
                 cursor.execute(
                     "SELECT sb.branch_id, b.name AS branch_name, "
                     "sb.warehouse_id, w.name AS warehouse_name, sb.item_id, "
-                    "sb.item_code, sb.item_name, sb.on_hand_quantity "
+                    "sb.item_code, sb.item_name, sb.on_hand_quantity, i.model "
                     "FROM v_stock_balances sb "
                     "JOIN branches b ON b.id = sb.branch_id "
-                    "JOIN warehouses w ON w.id = sb.warehouse_id"
+                    "JOIN warehouses w ON w.id = sb.warehouse_id "
+                    "JOIN items i ON i.id = sb.item_id"
                     + where_sql +
                     " ORDER BY b.name, w.name, sb.item_name LIMIT 2000",
                     params,
@@ -929,7 +930,7 @@ class StockInquiryAPIView(APIView):
                 "branch_id": row[0], "branch_name": row[1],
                 "warehouse_id": row[2], "warehouse_name": row[3],
                 "item_id": row[4], "item_code": row[5], "item_name": row[6],
-                "on_hand_quantity": str(row[7]),
+                "on_hand_quantity": str(row[7]), "item_model": row[8],
             } for row in rows])
         except ValidationError as exc:
             return _error(getattr(exc, "message", str(exc)))
@@ -969,7 +970,7 @@ class StockMovementsAPIView(APIView):
                     "SELECT sm.id, sm.created_at, sm.movement_type, sm.quantity, "
                     "sm.direction, sm.unit_cost, sm.reference_no, "
                     "i.code, i.name, w.name, (sm.quantity * sm.direction)::numeric(14,3), "
-                    "(sm.quantity * sm.unit_cost)::numeric(14,2) "
+                    "(sm.quantity * sm.unit_cost)::numeric(14,2), i.model "
                     "FROM stock_movements sm "
                     "JOIN items i ON i.id = sm.item_id "
                     "JOIN warehouses w ON w.id = sm.warehouse_id "
@@ -985,7 +986,7 @@ class StockMovementsAPIView(APIView):
                 "direction": row[4], "unit_cost": str(row[5]),
                 "reference_no": row[6], "item_code": row[7], "item_name": row[8],
                 "warehouse_name": row[9], "signed_quantity": str(row[10]),
-                "movement_value": str(row[11]),
+                "movement_value": str(row[11]), "item_model": row[12],
             } for row in rows])
         except ValidationError as exc:
             return _error(getattr(exc, "message", str(exc)))
