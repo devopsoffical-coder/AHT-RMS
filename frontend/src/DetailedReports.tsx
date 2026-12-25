@@ -10,7 +10,7 @@ const modes: { value: Mode; label: string }[] = [
 ];
 function exportCsv(result: Result, mode: Mode) {
   const escape = (v: string) => {
-    const safe = /^[=+@\-\t\r]/.test(v) ? "'" + v : v;
+    const safe = /^[\s]*[=+@-]/.test(v) ? "'" + v : v;
     return '"' + safe.replace(/"/g, '""') + '"';
   };
   const csv = [result.columns, ...result.rows].map(row => row.map(escape).join(",")).join("\r\n");
@@ -36,7 +36,7 @@ export default function DetailedReports({ from, to, branch }: { from: string; to
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "تعذر تحميل التقرير.");
         return data as Result;
-      }).then(setResult).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."); })
+      }).then(data => { if (!controller.signal.aborted) setResult(data); }).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [mode, from, to, branch]);
