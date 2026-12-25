@@ -52,8 +52,8 @@ class DetailedReturnsReportAPIView(APIView):
                         ORDER BY h.request_date DESC, h.id DESC LIMIT 1001
                     """, [start, start, end, end, branch, branch])
                     data = cursor.fetchall()
-                columns = ["رقم المرتجع", "تاريخ الطلب", "العميل", "الفرع", "الاستحقاق", "سند التسوية", "نقدية", "بضاعة", "المتبقي من الاستحقاق"]
-                rows = [list(row) for row in data]
+                columns = ["رقم المرتجع", "تاريخ الطلب", "العميل", "الفرع", "الاستحقاق", "سند التسوية", "نقدية", "بضاعة", "المتبقي من الاستحقاق", "حالة التسوية"]
+                rows = [list(row) + ["تمت التسوية" if row[5] else "لم تتم التسوية"] for row in data]
             else:
                 lines = ReturnLine.objects.filter(return_header__in=headers).select_related(
                     "return_header__customer", "return_header__supplier", "return_header__branch",
@@ -86,6 +86,12 @@ class DetailedReturnsReportAPIView(APIView):
                              line.calculation.consumption_rate_or_unit, line.calculation.accepted_gross,
                              line.calculation.consumption_amount, line.calculation.customer_due,
                              line.calculation.manual_reason or ""] for line in data]
+                if mode == "supplier-origin":
+                    columns += ["العميل المصدر", "تاريخ مرتجع العميل", "الكمية المقبولة من العميل"]
+                    rows = [row + [line.source_customer_return_line.return_header.customer.name,
+                                   line.source_customer_return_line.return_header.request_date,
+                                   line.source_customer_return_line.accepted_quantity]
+                            for row, line in zip(rows, data)]
             return Response({"columns": columns, "rows": [[str(value) for value in row] for row in rows[:1000]],
                              "truncated": len(rows) > 1000, "limit": 1000})
         except ValidationError as exc:
