@@ -61,6 +61,24 @@ class UserAndRoleManagementTests(TestCase):
         self.assertFalse(user.is_active)
         self.assertTrue(user.check_password("New-Warehouse-Password-2026!"))
 
+    def test_admin_cannot_create_or_set_short_passwords(self):
+        response = self.post(reverse("auth-users"), {
+            "username": "short-password-user", "first_name": "Short Password",
+            "password": "TooShort1!", 
+        })
+        self.assertEqual(response.status_code, 400)
+
+        group = Group.objects.create(name="Short Password Role")
+        user = get_user_model().objects.create_user(
+            username="existing-password-user", password="Existing-Strong-Password-2026!",
+        )
+        response = self.patch(reverse("auth-user-detail", args=[user.pk]), {
+            "password": "TooShort1!",
+        })
+        self.assertEqual(response.status_code, 400)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("Existing-Strong-Password-2026!"))
+
     def test_non_superuser_cannot_manage_users_or_roles(self):
         user = get_user_model().objects.create_user(
             username="ordinary-user", password="Ordinary-Password-2026!",
