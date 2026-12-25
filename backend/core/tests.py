@@ -387,7 +387,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_supplier_credit_can_be_settled_with_replacement_goods_and_cash(self):
         supplier = Supplier.objects.create(code=f"COMBO-S-{self.token}", name="Combined Settlement Supplier")
         SupplierBalanceTransaction.objects.create(
-            supplier=supplier, transaction_type="purchase_return_credit", amount="100.00",
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
             direction=1, reference_no=f"COMBO-OPEN-{self.token}",
             idempotency_key=f"combo-open-{self.token}",
         )
