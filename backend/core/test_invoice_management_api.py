@@ -355,6 +355,15 @@ class InvoiceManagementApiTests(APITestCase):
 
         supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
         supplier = Supplier.objects.get(pk=supplier_id)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_account_transactions
+                  (account_id, settlement_id, transaction_type, direction, amount, reference_no, idempotency_key)
+                VALUES (%s, NULL, 'adjustment', 1, 50.00, %s, %s)
+                """,
+                [self.bank_account_id, "INITIAL-BANK-FUNDING", "supplier-payment-bank-funding"],
+            )
         payment = self.client.post("/api/party-settlements/", {
             "party_type": "suppliers", "party_id": supplier.pk,
             "financial_account_id": self.bank_account_id, "amount": "20.00", "settlement_date": "2026-12-21",
@@ -365,7 +374,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(payment.data["unallocated_amount"], "10.00")
         account_rows_before_reverse = self.client.get("/api/financial-accounts/")
         bank_before_reverse = next(row for row in account_rows_before_reverse.data if row["id"] == self.bank_account_id)
-        self.assertEqual(bank_before_reverse["balance"], "-20.00")
+        self.assertEqual(bank_before_reverse["balance"], "30.00")
 
         open_items = self.client.get(
             f"/api/party-open-invoices/?type=suppliers&party_id={supplier.pk}"
@@ -388,7 +397,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(supplier_balance.data[0]["balance_due"], "50.00")
         account_rows = self.client.get("/api/financial-accounts/")
         bank_row = next(row for row in account_rows.data if row["id"] == self.bank_account_id)
-        self.assertEqual(bank_row["balance"], "0.00")
+        self.assertEqual(bank_row["balance"], "50.00")
 
     def test_financial_account_opening_balance_is_included_in_balance_view(self):
         created = self.client.post("/api/financial-accounts/", {
