@@ -1,4 +1,7 @@
 from uuid import uuid4
+from io import StringIO
+from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -32,7 +35,7 @@ class NetworkSettingsApiTests(APITestCase):
                 """
                 UPDATE network_configurations
                 SET allowed_hosts = '[]'::jsonb, trusted_origins = '[]'::jsonb,
-                    public_base_url = '', updated_by_id = NULL, updated_at = NOW()
+                    public_base_url = '', updated_by_id = NULL, updated_at = NOW(), lan_address = ''
                 WHERE id = 1
                 """
             )
@@ -114,3 +117,22 @@ class NetworkSettingsApiTests(APITestCase):
             format="json",
         )
         self.assertEqual(unlisted_origin.status_code, 400)
+
+    def test_windows_lan_sync_replaces_old_address_and_origin(self):
+        call_command("sync_lan_address", "192.168.1.200", stdout=StringIO())
+        middleware = NetworkConfigurationMiddleware(lambda req: HttpResponse(req.get_host()))
+        response = middleware(RequestFactory().get("/", HTTP_HOST="192.168.1.200"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("192.168.1.200", settings.ALLOWED_HOSTS)
+        self.assertIn(f"http://192.168.1.200:{settings.APP_PORT}", settings.CSRF_TRUSTED_ORIGINS)
+        call_command("sync_lan_address", "192.168.1.201", stdout=StringIO())
+        response = middleware(RequestFactory().get("/", HTTP_HOST="192.168.1.201"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("192.168.1.201", settings.ALLOWED_HOSTS)
+        self.assertNotIn("192.168.1.200", settings.ALLOWED_HOSTS)
+        self.assertNotIn(f"http://192.168.1.200:{settings.APP_PORT}", settings.CSRF_TRUSTED_ORIGINS)
+
+    def test_windows_lan_sync_rejects_public_and_loopback_addresses(self):
+        for address in ("127.0.0.1", "8.8.8.8", "not-an-ip"):
+            with self.assertRaises(CommandError):
+                call_command("sync_lan_address", address, stdout=StringIO())

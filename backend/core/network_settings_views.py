@@ -72,19 +72,20 @@ def _read_network_configuration():
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT allowed_hosts, trusted_origins, public_base_url, updated_at, updated_by_id
+            SELECT allowed_hosts, trusted_origins, public_base_url, updated_at, updated_by_id, lan_address
             FROM network_configurations WHERE id = 1
             """
         )
         row = cursor.fetchone()
     if not row:
-        return {"allowed_hosts": [], "trusted_origins": [], "public_base_url": "", "updated_at": None, "updated_by_id": None}
+        return {"allowed_hosts": [], "trusted_origins": [], "public_base_url": "", "updated_at": None, "updated_by_id": None, "lan_address": ""}
     return {
         "allowed_hosts": row[0] if isinstance(row[0], list) else json.loads(row[0] or "[]"),
         "trusted_origins": row[1] if isinstance(row[1], list) else json.loads(row[1] or "[]"),
         "public_base_url": row[2] or "",
         "updated_at": row[3].isoformat() if row[3] else None,
         "updated_by_id": row[4],
+        "lan_address": row[5],
     }
 
 
@@ -99,6 +100,7 @@ def network_configuration(request):
             config = _read_network_configuration()
             config["effective_allowed_hosts"] = list(settings.ALLOWED_HOSTS)
             config["effective_trusted_origins"] = list(settings.CSRF_TRUSTED_ORIGINS)
+            config["lan_url"] = f"http://{config['lan_address']}:{settings.APP_PORT}" if config["lan_address"] else ""
             config["app_port"] = settings.APP_PORT
             config["app_port_editable"] = False
             config["port_note"] = "منفذ النشر الحالي يديره Docker Compose على جهاز الخادم؛ تغييره يحتاج إعادة إنشاء خدمة الواجهة."
@@ -159,6 +161,7 @@ def network_configuration(request):
             *getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", settings.CSRF_TRUSTED_ORIGINS),
             *normalized_origins,
         ]))
+        saved["lan_url"] = f"http://{saved['lan_address']}:{settings.APP_PORT}" if saved["lan_address"] else ""
         saved["app_port"] = settings.APP_PORT
         saved["app_port_editable"] = False
         saved["port_note"] = "منفذ النشر الحالي يديره Docker Compose على جهاز الخادم؛ تغييره يحتاج إعادة إنشاء خدمة الواجهة."

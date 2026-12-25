@@ -47,13 +47,14 @@ class NetworkConfigurationMiddleware:
             try:
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        "SELECT allowed_hosts, trusted_origins "
+                        "SELECT allowed_hosts, trusted_origins, lan_address "
                         "FROM network_configurations WHERE id = 1"
                     )
                     row = cursor.fetchone()
                 config = {
                     "allowed_hosts": cls._as_list(row[0]) if row else [],
                     "trusted_origins": cls._as_list(row[1]) if row else [],
+                    "lan_address": row[2] if row else "",
                 }
                 cls._cache = config
                 cls._cache_expires_at = now + cls.CACHE_SECONDS
@@ -63,10 +64,14 @@ class NetworkConfigurationMiddleware:
                 if cls._cache is not None:
                     cls._cache_expires_at = now + cls.CACHE_SECONDS
                     return cls._cache
-                return {"allowed_hosts": [], "trusted_origins": []}
+                return {"allowed_hosts": [], "trusted_origins": [], "lan_address": ""}
 
     def __call__(self, request):
         config = self._load_configuration()
+        lan = config.get("lan_address", "")
+        if lan:
+            config = {**config, "allowed_hosts": [*config["allowed_hosts"], lan],
+                      "trusted_origins": [*config["trusted_origins"], f"http://{lan}:{settings.APP_PORT}"]}
         env_hosts = list(getattr(settings, "ENV_ALLOWED_HOSTS", tuple(settings.ALLOWED_HOSTS)))
         env_origins = list(getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", tuple(settings.CSRF_TRUSTED_ORIGINS)))
         # Preserve runtime overrides such as Django's testserver host, while removing
