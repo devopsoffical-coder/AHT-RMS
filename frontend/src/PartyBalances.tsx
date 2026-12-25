@@ -16,8 +16,9 @@ async function api<T>(url: string): Promise<T> {
 }
 const money = (value: string) => new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP" }).format(Number(value || 0));
 
-export default function PartyBalances() {
-  const [kind, setKind] = useState<"customers" | "suppliers">("customers");
+export default function PartyBalances({ allowedTypes = ["customers", "suppliers"] }: { allowedTypes?: ("customers" | "suppliers")[] }) {
+  const [kind, setKind] = useState<"customers" | "suppliers">(allowedTypes[0] || "customers");
+  useEffect(() => { if (!allowedTypes.includes(kind)) setKind(allowedTypes[0] || "customers"); }, [allowedTypes, kind]);
   const [rows, setRows] = useState<BalanceRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<{ id: number; name: string } | null>(null);
@@ -41,10 +42,10 @@ export default function PartyBalances() {
   const total = rows.reduce((sum, row) => sum + Number(row.balance_due || 0), 0);
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">PARTY SUBLEDGER</span><h2>أرصدة الفواتير المستحقة</h2><p>الأرصدة الناتجة عن فواتير البيع والشراء المرحلة، منفصلة عن أرصدة المرتجعات.</p></div><button className="secondary" disabled={busy} onClick={() => void load()}>تحديث ↻</button></div>
-    <div className="quick-actions">
+    {allowedTypes.length > 1 && <div className="quick-actions">
       <button className={customer ? "chosen" : ""} onClick={() => setKind("customers")}>مديونيات العملاء</button>
       <button className={!customer ? "chosen" : ""} onClick={() => setKind("suppliers")}>مستحقات الموردين</button>
-    </div>
+    </div>}
     {error && <div className="alert">{error}</div>}
     <div className="stats"><article><span>{customer ? "إجمالي مديونية العملاء" : "إجمالي مستحقات الموردين"}</span><strong>{money(String(total))}</strong><small>{rows.length} طرف</small></article></div>
     {selected && <section className="panel"><div className="panel-head"><div><h3>كشف حساب: {selected.name}</h3><p>الحركات المرحلة المرتبطة بالفواتير.</p></div><button className="secondary" onClick={() => setSelected(null)}>رجوع للأرصدة</button></div><div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>المرجع</th><th>مدين</th><th>دائن</th></tr></thead><tbody>{ledger.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.transaction_type}</td><td>{row.invoice_no || "—"}</td><td>{row.reference_no}</td><td>{money(row.debit)}</td><td>{money(row.credit)}</td></tr>)}{!ledger.length && <tr><td colSpan={6} className="empty">لا توجد حركات.</td></tr>}</tbody></table></div></section>}

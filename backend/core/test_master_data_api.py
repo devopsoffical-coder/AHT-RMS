@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
 from rest_framework.test import APITestCase
 
 from .models import Branch, Unit, Customer, Item
@@ -12,6 +13,9 @@ class MasterDataApiTests(APITestCase):
             username=f"master-api-{uuid4().hex[:8]}",
             password="Test-Only-Password-2026!",
         )
+        role = Group.objects.create(name=f"master-test-role-{uuid4().hex[:8]}")
+        role.permissions.set(Permission.objects.filter(content_type__app_label="core"))
+        self.user.groups.add(role)
         self.client.force_authenticate(user=self.user)
 
     def test_customer_can_be_created_updated_and_deactivated_from_api(self):
