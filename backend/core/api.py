@@ -887,6 +887,23 @@ class ReturnDetailAPIView(APIView):
         header = get_object_or_404(ReturnHeader, pk=return_id)
         return Response(_return_data(header))
 
+    @transaction.atomic
+    def patch(self, request, return_id):
+        header = get_object_or_404(ReturnHeader.objects.select_for_update(), pk=return_id)
+        if header.status not in ("received", "inspecting"):
+            return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
+        if not request.data or set(request.data.keys()) != {"notes"}:
+            return _error("يسمح هذا التعديل بتغيير الملاحظات فقط.")
+        value = request.data["notes"]
+        if value is not None and not isinstance(value, str):
+            return _error("الملاحظات يجب أن تكون نصًا.")
+        previous = header.notes
+        header.notes = value
+        header.save(update_fields=["notes"])
+        AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="updated",
+                                details={"fields": ["notes"], "previous_notes": previous, "notes": value})
+        return Response(_return_data(header))
+
 
 class ReturnActionAPIView(APIView):
     permission_classes = [RMSRolePermission]
