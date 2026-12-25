@@ -183,15 +183,15 @@ export default function MasterData() {
     <h3>{editing === null ? "إضافة سجل جديد" : `تعديل السجل رقم ${editing}`}</h3>
     {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
-      {fields[kind].map(field => <div key={field.key}><span>{field.label}</span>
+      {fields[kind].map(field => <div key={field.key} style={{display:"grid",gap:7,color:"#9eafc3",fontSize:11}}><label htmlFor={field.key}>{field.label}</label>
         {field.type === "suppliers" ? <ItemCompanies suppliers={suppliers} selected={Array.isArray(form[field.key]) ? (form[field.key] as number[]).map(Number) : []} onChange={ids=>setForm(p=>({...p,[field.key]:ids}))}/>
-        : field.type === "basis" ? <select value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
-        : field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
+        : field.type === "basis" ? <select id={field.key} value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
+        : field.type === "checkbox" ? <input id={field.key} type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
-          <select required={field.required} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}>
+          <select id={field.key} required={field.required} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}>
             <option value="">— اختر —</option>{(field.type === "category" ? categories : field.type === "unit" ? units : branches).map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.code ? String(option.code) + " · " : "")}{String(option.name)}</option>)}
           </select>
-        : <input required={field.required} type={field.type || "text"} step={field.key === "warranty_months" ? "1" : field.type === "number" ? "0.01" : undefined} min={field.key === "warranty_months" ? "1" : undefined} max={field.key === "warranty_months" ? "36" : undefined} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}/>}
+        : <input id={field.key} required={field.required} type={field.type || "text"} step={field.key === "warranty_months" ? "1" : field.type === "number" ? "0.01" : undefined} min={field.key === "warranty_months" ? "1" : undefined} max={field.key === "warranty_months" ? "36" : undefined} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}/>}
       </div>)}
     </div>
     <div className="quick-actions"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? "جارٍ الحفظ..." : editing === null ? "حفظ وإضافة" : "حفظ التعديلات"}</button>
