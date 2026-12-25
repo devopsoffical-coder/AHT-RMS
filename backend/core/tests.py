@@ -734,9 +734,36 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
 
+    def test_customer_opening_receivable_is_not_available_return_credit(self):
+        self.customer.opening_balance = Decimal("100.00")
+        self.customer.save(update_fields=["opening_balance"])
+
+        credit = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
+        self.assertEqual(credit.status_code, 200)
+        self.assertEqual(credit.data["opening_balance"], "100.00")
+        self.assertEqual(credit.data["available_credit"], "0.00")
+        self.assertEqual(credit.data["transactions"], [])
+
+        receivable = self.client.get(
+            f"/api/party-balances/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(receivable.status_code, 200)
+        self.assertEqual(receivable.data[0]["balance_due"], "100.00")
+
+        with self.assertRaisesMessage(ValidationError, "رصيد العميل المتاح"):
+            use_customer_credit(
+                customer_id=self.customer.pk, amount=Decimal("1.00"),
+                document_reference="NO-CREDIT", idempotency_key=f"no-credit-{self.token}",
+            )
+
     def test_customer_credit_api_supports_partial_use_and_financially_recorded_refund(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no="API-CREDIT-OPEN",
+            idempotency_key=f"api-credit-open-{self.token}",
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -792,6 +819,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_customer_cash_refund_is_rejected_when_financial_account_balance_is_insufficient(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no="API-LOW-CREDIT-OPEN",
+            idempotency_key=f"api-low-credit-open-{self.token}",
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 """
