@@ -377,6 +377,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     finally { setBusy(false); }
   };
 
+  const isReturnLineEditable = (line: ReturnLine) =>
+    !Number(line.accepted_quantity) && !Number(line.rejected_quantity) &&
+    !line.pieces?.some(piece => piece.inspection_status !== "pending");
+
   const savePieceDetails = async (line: ReturnLine, piece: NonNullable<ReturnLine["pieces"]>[number]) => {
     const draft = pieceEditDrafts[piece.id] || {
       piece_code: piece.piece_code,
@@ -652,14 +656,17 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               <div className="panel-head">
                 <div><h3>تعديل الفواتير والأصناف</h3><p className="muted">التعديل متاح قبل الاحتساب والاعتماد فقط، مع تسجيل كل تغيير في سجل العمليات.</p></div>
                 <div className="quick-actions">
-                  {Array.from(new Map(selected.lines.filter(line => line.source_invoice_id).map(line => [Number(line.source_invoice_id), line.external_invoice_no || `فاتورة #${line.source_invoice_id}`])).entries()).map(([id, name]) => (
-                    <button key={id} className="secondary" disabled={busy || selected.lines.filter(line => line.source_invoice_id === id).length === selected.lines.length} onClick={() => removeReturnInvoice(id, String(name))}>حذف الفاتورة {String(name)}</button>
-                  ))}
+                  {Array.from(new Map(selected.lines.filter(line => line.source_invoice_id).map(line => [Number(line.source_invoice_id), line.external_invoice_no || `فاتورة #${line.source_invoice_id}`])).entries()).map(([id, name]) => {
+                    const invoiceLines = selected.lines.filter(line => line.source_invoice_id === id);
+                    return <button key={id} className="secondary" disabled={busy || !invoiceLines.every(isReturnLineEditable) || invoiceLines.length === selected.lines.length} onClick={() => removeReturnInvoice(id, String(name))}>حذف الفاتورة {String(name)}</button>;
+                  })}
                   {Array.from(new Map(selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no && line.original_invoice_date).map(line => [String(line.external_invoice_no) + "|" + String(line.original_invoice_date), { no: String(line.external_invoice_no), date: String(line.original_invoice_date) }])).values()).map(group => {
-                    const groupCount = selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no === group.no && line.original_invoice_date === group.date).length;
+                    const groupLines = selected.lines.filter(line => !line.source_invoice_id && line.external_invoice_no === group.no && line.original_invoice_date === group.date);
+                    const groupCount = groupLines.length;
+                    const groupEditable = groupLines.every(isReturnLineEditable);
                     return <span key={group.no + "|" + group.date}>
-                      <button className="secondary" disabled={busy} onClick={() => editExternalReturnInvoice(group.no, group.date)}>تعديل الفاتورة {group.no}</button>
-                      <button className="secondary" disabled={busy || groupCount === selected.lines.length} onClick={() => removeExternalReturnInvoice(group.no, group.date)}>حذف الفاتورة {group.no}</button>
+                      <button className="secondary" disabled={busy || !groupEditable} onClick={() => editExternalReturnInvoice(group.no, group.date)}>تعديل الفاتورة {group.no}</button>
+                      <button className="secondary" disabled={busy || !groupEditable || groupCount === selected.lines.length} onClick={() => removeExternalReturnInvoice(group.no, group.date)}>حذف الفاتورة {group.no}</button>
                     </span>;
                   })}
                 </div>
@@ -670,9 +677,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               {selected.lines.map(line => {
                 const draft = lineEditDrafts[line.id] || { item_id: String(line.item_id), original_unit_price: line.original_unit_price, original_unit_cost: line.original_unit_cost || "" };
                 const canEdit = ["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader");
+                const canEditLine = canEdit && isReturnLineEditable(line);
                 return <tr key={line.id}>
                   <td>
-                    {!line.source_invoice_id && !line.source_customer_return_line_id && canEdit
+                    {!line.source_invoice_id && !line.source_customer_return_line_id && canEditLine
                       ? <select value={draft.item_id} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,item_id:e.target.value}}))}>{items.map(item=><option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}</select>
                       : <b>{line.item_name}</b>}
                     <small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>
@@ -680,8 +688,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     {line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}
                   </td>
                   <td>{line.requested_quantity}</td>
-                  <td>{!line.source_invoice_id && canEdit ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
-                  <td>{!line.source_invoice_id && canEdit ? <input type="number" min="0" step="0.0001" value={draft.original_unit_cost} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_cost:e.target.value}}))}/> : line.original_unit_cost === null ? "—" : money(line.original_unit_cost)}</td>
+                  <td>{!line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
+                  <td>{!line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.0001" value={draft.original_unit_cost} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_cost:e.target.value}}))}/> : line.original_unit_cost === null ? "—" : money(line.original_unit_cost)}</td>
                   <td><input disabled={!!line.pieces?.length || !canEdit} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
                   <td><input disabled={!canEdit} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
                   <td><input disabled={!!line.pieces?.length || !canEdit} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
@@ -689,9 +697,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                   <td><input disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
                   <td>
                     {canEdit ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button>
-                      {!line.source_invoice_id && <button className="secondary" disabled={busy} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
-                      <button className="secondary" disabled={busy || !!line.pieces?.some(piece => piece.inspection_status !== "pending")} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
-                      <button className="secondary" disabled={busy} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
+                      {!line.source_invoice_id && <button className="secondary" disabled={busy || !canEditLine} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
+                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
+                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
                   </td>
                 </tr>;
               })}
