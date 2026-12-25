@@ -2,7 +2,7 @@ import ipaddress
 import json
 import sys
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection
+from django.db import connection, transaction
 from core.network_middleware import NetworkConfigurationMiddleware
 
 def private_address(value):
@@ -38,7 +38,7 @@ class Command(BaseCommand):
                     adapters.append({"id": a["id"], "name": a["name"], "address": private_address(a["address"])})
         except (ValueError, KeyError, TypeError):
             raise CommandError("Invalid network adapter inventory.")
-        with connection.cursor() as cursor:
+        with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("SELECT lan_adapter_id FROM network_configurations WHERE id=1 FOR UPDATE")
             row = cursor.fetchone()
             preferred = row[0] if row else ""
