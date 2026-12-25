@@ -8,7 +8,6 @@ import Maintenance from "./Maintenance";
 import AIAssistant from "./AIAssistant";
 import ReturnSettlements from "./ReturnSettlements";
 import { themes, readTheme, applyTheme } from "./themes";
-import "./themes.css";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -768,7 +767,7 @@ export default function App() {
 
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, alignItems: "center", padding: "8px 24px", background: "#10243b", color: "#fff", direction: "rtl" }}>
+      <div className="session-bar">
         <span style={{ fontSize: 13 }}>تم تسجيل الدخول</span>
         <button onClick={async () => {
           const token = readCsrfToken();
