@@ -147,7 +147,7 @@ class LookupAPIView(APIView):
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
             return Response(rows)
         elif kind == "items":
-            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "model", "unit_id")
+            return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "unit_id": item.unit_id, "consumption_date_basis": item.consumption_date_basis, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
@@ -723,7 +723,7 @@ class ReturnListCreateAPIView(APIView):
                 if customer_source_id:
                     if kind != "purchase":
                         return _error("ربط مرتجع العميل متاح لمرتجع المشتريات فقط.")
-                    customer_source = get_object_or_404(ReturnLine, pk=customer_source_id, return_header__return_type="sales", return_header__status="posted")
+                    customer_source = get_object_or_404(ReturnLine.objects.select_for_update(), pk=customer_source_id, return_header__return_type="sales", return_header__status="posted")
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
                 if qty <= 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر.")
@@ -764,10 +764,17 @@ class ReturnListCreateAPIView(APIView):
 
             for prepared_line, raw_line in zip(prepared, raw_lines):
                 source_id = int(raw_line.get("source_customer_return_line_id") or 0)
+                if kind == "purchase" and not source_id:
+                    return _error("اختر البضاعة القادمة من مرتجع العميل لكل صنف.")
                 if source_id and customer_source is None:
                     return _error("مصدر مرتجع العميل غير صحيح.")
                 if source_id and not ReturnLine.objects.filter(pk=source_id, item_id=prepared_line["item_id"], return_header__warehouse_id=header_values["warehouse_id"]).exists():
                     return _error("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
+                if source_id:
+                    source = ReturnLine.objects.get(pk=source_id)
+                    reserved = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__status__in=["received","inspecting","calculated","approved","posted"]).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+                    if prepared_line["quantity"] > source.accepted_quantity - reserved:
+                        return _error("الكمية تتجاوز المتاح من مرتجع العميل.")
                 prepared_line["customer_source_id"] = source_id or None
             for line, raw in zip(prepared, raw_lines):
                 line["pieces"] = _prepare_return_pieces(raw, line["item_id"], line["quantity"], request_date)
