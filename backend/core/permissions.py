@@ -54,22 +54,41 @@ class RMSRolePermission(BasePermission):
         elif path.startswith("/api/suppliers/") and path.endswith("/credit/"):
             required = "core.view_supplierbalancetransaction" if method == "GET" else "core.change_supplierbalancetransaction"
         elif path.startswith("/api/party-ledger/") or path.startswith("/api/party-balances/"):
-            return (
-                user.has_perm("core.view_customerbalancetransaction")
-                or user.has_perm("core.view_supplierbalancetransaction")
-            )
+            party_type = request.query_params.get("type", "customers")
+            model = {"customers": "customerbalancetransaction", "suppliers": "supplierbalancetransaction"}.get(party_type)
+            if not model:
+                return False
+            required = f"core.view_{model}"
         elif path.startswith("/api/party-open-invoices/"):
-            return user.has_perm("core.view_salesinvoice") or user.has_perm("core.view_purchaseinvoice")
+            party_type = request.query_params.get("type", "customers")
+            model = {"customers": "salesinvoice", "suppliers": "purchaseinvoice"}.get(party_type)
+            if not model:
+                return False
+            required = f"core.view_{model}"
         elif path.startswith("/api/party-settlements/"):
-            choices = (
-                ["core.view_customerbalancetransaction", "core.view_supplierbalancetransaction"]
-                if method == "GET"
-                else ["core.change_customerbalancetransaction", "core.change_supplierbalancetransaction"]
-            )
-            return any(user.has_perm(code) for code in choices)
+            action = "view" if method == "GET" else "change"
+            if path.rstrip("/").endswith("/reverse"):
+                try:
+                    settlement_id = int(path.rstrip("/").split("/")[-2])
+                    from django.db import connection
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT party_type FROM party_settlements WHERE id = %s", [settlement_id])
+                        row = cursor.fetchone()
+                    party_type = {"customer": "customers", "supplier": "suppliers"}.get(row[0]) if row else None
+                except (TypeError, ValueError, IndexError):
+                    return False
+            elif method == "GET":
+                party_type = request.query_params.get("type", "customers")
+            else:
+                party_type = request.data.get("party_type", "")
+            model = {"customers": "customerbalancetransaction", "suppliers": "supplierbalancetransaction"}.get(party_type)
+            if not model:
+                return False
+            required = f"core.{action}_{model}"
         elif path.startswith("/api/return-settlements/"):
             required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
         elif path.startswith("/api/financial-accounts/"):
-            required = "core.view_financialaccount" if method == "GET" else "core.change_financialaccount"
+            action = "view" if method == "GET" else "add" if method == "POST" else "change"
+            required = f"core.{action}_financialaccount"
 
-        return True if required is None else user.has_perm(required)
+        return False if required is None else user.has_perm(required)
