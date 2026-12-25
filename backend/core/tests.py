@@ -896,6 +896,29 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(detail.data["lines"][0]["requested_quantity"], "2.000")
         self.assertEqual(detail.data["lines"][0]["original_unit_cost"], "7.5000")
 
+    def test_multi_invoice_preserves_user_selected_primary_invoice(self):
+        second = SalesInvoice.objects.create(
+            invoice_no=f"SI2-{self.token}", customer=self.customer, branch=self.branch,
+            invoice_date=date(2026, 1, 20), status="posted", total_amount="40.00",
+        )
+        second_line = SalesInvoiceLine.objects.create(
+            invoice=second, item=self.item, quantity="2", unit_price="20", original_unit_cost="7.5",
+        )
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_ids": [second.pk, self.invoice.pk],
+            "return_no": f"MULTI-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [
+                {"source_line_id": second_line.pk, "requested_quantity": "1", "pieces": [{}]},
+                {"source_line_id": self.invoice_line.pk, "requested_quantity": "1", "pieces": [{}]},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        header = ReturnHeader.objects.get(pk=response.data["id"])
+        self.assertEqual(header.original_sales_invoice_id, second.pk)
+        self.assertEqual(header.original_invoice_date, second.invoice_date)
+        self.assertEqual(header.external_invoice_no, second.invoice_no)
+
     def test_return_piece_details_are_saved_and_returned(self):
         from .models import ItemSupplierLink, ReturnPieceDetail
         supplier = Supplier.objects.create(code=f"PIECE-{self.token}", name="Piece supplier")
