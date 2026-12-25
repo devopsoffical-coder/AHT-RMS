@@ -441,18 +441,24 @@ def use_customer_credit(
 @transaction.atomic
 def refund_customer_credit(
     *, customer_id: int, amount: Decimal, refund_no: str,
-    payment_method: str, idempotency_key: str,
+    payment_method: str, financial_account_id: int | None, idempotency_key: str,
 ) -> CustomerRefund:
     value = money(Decimal(amount))
     if value <= 0:
         raise ValidationError("قيمة الاسترداد يجب أن تكون أكبر من صفر.")
-    if not refund_no.strip() or not payment_method.strip() or not idempotency_key:
-        raise ValidationError("رقم الاسترداد وطريقة الدفع ومفتاح منع التكرار مطلوبة.")
+    if not refund_no.strip() or not idempotency_key:
+        raise ValidationError("رقم الاسترداد ومفتاح منع التكرار مطلوبان.")
+    if payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
+        raise ValidationError("طريقة صرف الاسترداد يجب أن تكون نقدي أو تحويل بنكي أو شيك.")
+    if not financial_account_id:
+        raise ValidationError("اختر الخزينة أو الحساب البنكي الذي سيُصرف منه الاسترداد.")
+
     customer = Customer.objects.select_for_update().get(pk=customer_id)
+    cash_key = f"customer-credit-cash:{idempotency_key}"
     existing = CustomerBalanceTransaction.objects.filter(idempotency_key=idempotency_key).first()
     if existing:
         refund = CustomerRefund.objects.filter(balance_transaction=existing).first()
-        if (
+        if not (
             existing.customer_id == customer.pk
             and existing.transaction_type == "cash_refund"
             and existing.direction == -1
@@ -464,11 +470,52 @@ def refund_customer_credit(
             and refund.refund_no == refund_no
             and refund.payment_method == payment_method
         ):
-            return refund
-        raise ValidationError("مفتاح منع التكرار مستخدم مسبقًا بطلب مختلف.")
+            raise ValidationError("مفتاح منع التكرار مستخدم مسبقًا بطلب مختلف.")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT account_id, amount, direction, transaction_type, reference_no "
+                "FROM financial_account_transactions WHERE idempotency_key = %s",
+                [cash_key],
+            )
+            prior_cash = cursor.fetchone()
+        if not prior_cash or (
+            prior_cash[0] != int(financial_account_id)
+            or prior_cash[1] != value
+            or prior_cash[2] != -1
+            or prior_cash[3] != "adjustment"
+            or prior_cash[4] != refund_no
+        ):
+            raise ValidationError("حركة الخزينة المرتبطة بمفتاح الاسترداد غير موجودة أو لا تطابق الطلب؛ راجع الحساب المالي قبل إعادة المحاولة.")
+        return refund
+
     available = customer_available_credit(customer_id=customer.pk)
     if value > available:
         raise ValidationError("قيمة الاسترداد أكبر من رصيد العميل المتاح.")
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT account_type, currency_code FROM financial_accounts "
+            "WHERE id = %s AND is_active = TRUE FOR UPDATE",
+            [financial_account_id],
+        )
+        account = cursor.fetchone()
+        if not account:
+            raise ValidationError("حساب الصرف غير موجود أو غير نشط.")
+        if account[1] != "EGP":
+            raise ValidationError("حساب الصرف يجب أن تكون عملته الجنيه المصري.")
+        if (payment_method == "cash" and account[0] != "cash") or (
+            payment_method in ("bank", "bank_transfer", "cheque") and account[0] != "bank"
+        ):
+            raise ValidationError("طريقة الصرف لا تتوافق مع نوع الخزينة أو البنك المحدد.")
+        # Read after acquiring the account lock to serialize concurrent cash withdrawals.
+        cursor.execute(
+            "SELECT balance FROM v_financial_account_balances WHERE account_id = %s",
+            [financial_account_id],
+        )
+        balance_row = cursor.fetchone()
+    if not balance_row or Decimal(balance_row[0]) < value:
+        raise ValidationError("رصيد الخزينة أو البنك غير كافٍ لصرف الاسترداد.")
+
     movement = CustomerBalanceTransaction.objects.create(
         customer=customer,
         transaction_type="cash_refund",
@@ -485,13 +532,20 @@ def refund_customer_credit(
         payment_method=payment_method,
         paid_at=timezone.now(),
     )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO financial_account_transactions "
+            "(account_id, settlement_id, transaction_type, direction, amount, reference_no, idempotency_key) "
+            "VALUES (%s, NULL, %s, %s, %s, %s, %s)",
+            [financial_account_id, "adjustment", -1, value, refund_no, cash_key],
+        )
     _audit("customer", customer.pk, "credit_refunded", {
         "amount": str(value), "refund_no": refund_no,
         "payment_method": payment_method,
+        "financial_account_id": financial_account_id,
         "balance_transaction_id": movement.pk,
     })
     return refund
-
 
 
 def supplier_available_credit(*, supplier_id: int) -> Decimal:
