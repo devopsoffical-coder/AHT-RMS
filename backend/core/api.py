@@ -675,18 +675,27 @@ class ReturnListCreateAPIView(APIView):
             return _error("نوع المرتجع غير صحيح.")
         invoice_id = data.get("invoice_id")
         invoice = None
-        if invoice_id:
+        try:
+            raw_invoice_ids = data.get("invoice_ids") or ([invoice_id] if invoice_id else [])
+            if not isinstance(raw_invoice_ids, (list, tuple)):
+                raise ValueError("اختر الفواتير بصورة صحيحة.")
+            invoice_ids = [int(value) for value in raw_invoice_ids]
+            if any(value <= 0 for value in invoice_ids) or len(set(invoice_ids)) != len(invoice_ids):
+                raise ValueError("لا يمكن تكرار الفاتورة أو اختيار رقم غير صحيح.")
+            if invoice_id and int(invoice_id) not in invoice_ids:
+                raise ValueError("الفاتورة الرئيسية يجب أن تكون ضمن الفواتير المختارة.")
+        except (TypeError, ValueError) as exc:
+            return _error(str(exc))
+        if kind == "purchase" and len(invoice_ids) > 1:
+            return _error("مرتجع المشتريات يقبل فاتورة واحدة فقط.")
+        if invoice_ids:
             invoice_model = SalesInvoice if kind == "sales" else PurchaseInvoice
-            invoice = get_object_or_404(invoice_model, pk=invoice_id, status="posted")
-        invoice_ids = data.get("invoice_ids") or ([invoice_id] if invoice_id else [])
-        if kind == "sales" and invoice_ids:
-            invoices = {x.pk: x for x in SalesInvoice.objects.filter(pk__in=invoice_ids, status="posted")}
-            if len(invoices) != len(set(invoice_ids)):
+            invoices = {x.pk: x for x in invoice_model.objects.filter(pk__in=invoice_ids, status="posted")}
+            if len(invoices) != len(invoice_ids):
                 return _error("إحدى الفواتير غير موجودة أو غير معتمدة.")
-            first = next(iter(invoices.values()))
-            if any(x.customer_id != first.customer_id or x.branch_id != first.branch_id for x in invoices.values()):
+            invoice = invoices[invoice_ids[0]]
+            if kind == "sales" and any(x.customer_id != invoice.customer_id or x.branch_id != invoice.branch_id for x in invoices.values()):
                 return _error("يجب أن تكون جميع الفواتير لنفس العميل والفرع.")
-            invoice = first
         return_no = str(data.get("return_no", "")).strip()
         if not return_no:
             return_no = _next_document_number("sales_return" if kind == "sales" else "purchase_return")
