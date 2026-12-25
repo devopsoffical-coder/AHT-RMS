@@ -54,3 +54,6 @@ main[style*="place-items: center"] button[type="submit"]{background:var(--accent
 .ai-message-user{background:var(--soft);border-color:var(--accent);color:var(--text)}
 .ai-assistant-form textarea{background:var(--surface2);border-color:var(--border);color:var(--text)}
 .ai-assistant-header button{border-color:var(--border);color:var(--text)}
+
+.session-bar{display:flex;justify-content:flex-end;gap:12px;align-items:center;padding:8px 24px;background:var(--surface2);color:var(--text);direction:rtl;border-bottom:1px solid var(--border)}
+.session-bar button{color:var(--text)!important;border-color:var(--border)!important}
