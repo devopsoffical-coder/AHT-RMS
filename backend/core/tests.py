@@ -1229,20 +1229,22 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             invoice=second, item=self.item, quantity="2.000", unit_price="25.00", original_unit_cost="8.0000",
         )
         header = self.create_return(warehouse=self.warehouse)
-        keep = ReturnLine.objects.create(
+        remove = ReturnLine.objects.create(
             return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
             requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
         )
-        remove = ReturnLine.objects.create(
+        keep = ReturnLine.objects.create(
             return_header=header, item=self.item, original_invoice_line_id=second_line.pk,
             requested_quantity="1.000", original_unit_price="25.00", original_unit_cost="8.0000",
         )
-        ReturnPieceDetail.objects.create(return_line=keep, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+2:06d}", original_invoice_line_id=self.invoice_line.pk)
-        ReturnPieceDetail.objects.create(return_line=remove, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+3:06d}", original_invoice_line_id=second_line.pk)
-        response = self.client.patch(f"/api/returns/{header.pk}/", {"action":"remove_invoice","invoice_id":second.pk}, format="json")
+        ReturnPieceDetail.objects.create(return_line=remove, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+2:06d}", original_invoice_line_id=self.invoice_line.pk)
+        ReturnPieceDetail.objects.create(return_line=keep, piece_code=f"26-02-{int(self.token[:6],16)%800000+100000+3:06d}", original_invoice_line_id=second_line.pk)
+        response = self.client.patch(f"/api/returns/{header.pk}/", {"action":"remove_invoice","invoice_id":self.invoice.pk}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(ReturnLine.objects.filter(pk=keep.pk).exists())
         self.assertFalse(ReturnLine.objects.filter(pk=remove.pk).exists())
+        header.refresh_from_db()
+        self.assertEqual(header.original_sales_invoice_id, second.pk)
         self.assertTrue(AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="invoice_removed").exists())
 
     def test_open_return_quantity_edit_adjusts_piece_records_and_checks_source_limit(self):
