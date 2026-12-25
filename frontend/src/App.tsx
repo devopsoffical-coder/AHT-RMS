@@ -9,6 +9,7 @@ import AIAssistant from "./AIAssistant";
 import ReturnSettlements from "./ReturnSettlements";
 import { themes, readTheme, applyTheme } from "./themes";
 
+type FinancialAccountOption = { id: number; code: string; name: string; account_type: "cash" | "bank"; currency_code: string; balance: string; is_active: boolean };
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; item_model?: string; on_hand_quantity: string };
 type StockMovementRow = { id: number; created_at: string; movement_type: string; quantity: string; direction: number; unit_cost: string; reference_no: string | null; item_code: string; item_name: string; item_model?: string; warehouse_name: string; signed_quantity: string; movement_value: string };
@@ -78,6 +79,8 @@ function DashboardApp() {
   const [supplierGoodsWarehouseId, setSupplierGoodsWarehouseId] = useState("");
   const [supplierGoodsQuantity, setSupplierGoodsQuantity] = useState("");
   const [supplierGoodsUnitCost, setSupplierGoodsUnitCost] = useState("");
+  const [supplierFinancialAccounts, setSupplierFinancialAccounts] = useState<FinancialAccountOption[]>([]);
+  const [supplierFinancialAccountId, setSupplierFinancialAccountId] = useState("");
 
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [notice, setNotice] = useState("");
@@ -306,9 +309,14 @@ function DashboardApp() {
     setCreditSupplierId(id); setSupplierCreditBalance(null);
     if (!id) return;
     try {
-      const result = await api<{ available_credit: string }>(`/api/suppliers/${id}/credit/`);
+      const [result, accounts] = await Promise.all([
+        api<{ available_credit: string }>(`/api/suppliers/${id}/credit/`),
+        api<FinancialAccountOption[]>("/api/financial-accounts/"),
+      ]);
       setSupplierCreditBalance(result.available_credit);
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل رصيد المورد."); }
+      setSupplierFinancialAccounts(accounts.filter(account => account.is_active && account.currency_code === "EGP"));
+      setSupplierFinancialAccountId("");
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل رصيد المورد والحسابات المالية."); }
   };
 
   const submitSupplierCredit = async (operation: "use" | "refund") => {
