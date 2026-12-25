@@ -72,7 +72,11 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         self.item.refresh_from_db()
         self.assertEqual(self.item.model, "MODEL-X-" + self.token)
 
+        from django.contrib.auth.models import Group, Permission
         user = get_user_model().objects.create_user(username="model-" + self.token)
+        role = Group.objects.create(name="model-viewer-" + self.token)
+        role.permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_item"))
+        user.groups.add(role)
         request = APIRequestFactory().get("/api/master-data/items/", {"search": self.item.model})
         force_authenticate(request, user=user)
         response = MasterDataAPIView.as_view()(request, kind="items")
@@ -686,9 +690,13 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIClient
 
+        from django.contrib.auth.models import Group, Permission
         user = get_user_model().objects.create_user(
             username=f"api-{self.token}", password="test-password"
         )
+        role = Group.objects.create(name=f"api-operator-{self.token}")
+        role.permissions.set(Permission.objects.filter(content_type__app_label="core"))
+        user.groups.add(role)
         self.client = APIClient()
         self.client.force_authenticate(user=user)
 
