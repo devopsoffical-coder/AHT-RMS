@@ -174,6 +174,64 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
             [1, 2, 3, 4, 5, 6],
         )
+        first_tier = rule.tiers.get(month_number=1)
+        first_tier.value = Decimal("12.5000")
+        first_tier.save(update_fields=["value"])
+        update = APIRequestFactory().patch(
+            f"/api/master-data/items/{self.item.pk}/",
+            {"warranty_months": 8}, format="json",
+        )
+        force_authenticate(update, user=user)
+        updated = MasterDataAPIView.as_view()(update, kind="items", object_id=self.item.pk)
+        self.assertEqual(updated.status_code, 200, updated.data)
+        rule.refresh_from_db()
+        self.assertEqual(ItemConsumptionRule.objects.filter(item=self.item, is_active=True).count(), 1)
+        self.assertEqual(
+            list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
+            list(range(1, 9)),
+        )
+        self.assertEqual(rule.tiers.get(month_number=1).value, Decimal("12.5000"))
+
+    def test_item_master_data_saves_optional_category_and_company_links(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+        from .models import ItemSupplierLink
+
+        supplier = Supplier.objects.create(code=f"SUP-{self.token}", name="Linked Company")
+        user = get_user_model().objects.create_superuser(
+            username="item-company-" + self.token, email="", password="test-password"
+        )
+        factory = APIRequestFactory()
+        create = factory.post(
+            "/api/master-data/items/",
+            {
+                "name": "Optional Category Item",
+                "unit_id": self.item.unit_id,
+                "category_id": "",
+                "warranty_months": 6,
+                "consumption_date_basis": "invoice",
+                "supplier_ids": [supplier.pk],
+            },
+            format="json",
+        )
+        force_authenticate(create, user=user)
+        response = MasterDataAPIView.as_view()(create, kind="items")
+        self.assertEqual(response.status_code, 201, response.data)
+        item = Item.objects.get(pk=response.data["id"])
+        self.assertIsNone(item.category_id)
+        self.assertEqual(list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True)), [supplier.pk])
+        rule = ItemConsumptionRule.objects.get(item=item, is_active=True)
+        self.assertEqual(list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)), [1, 2, 3, 4, 5, 6])
+
+        update = factory.patch(
+            f"/api/master-data/items/{item.pk}/", {"supplier_ids": []}, format="json"
+        )
+        force_authenticate(update, user=user)
+        updated = MasterDataAPIView.as_view()(update, kind="items", object_id=item.pk)
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(ItemSupplierLink.objects.filter(item=item, is_active=True).count(), 0)
+        self.assertEqual(ItemSupplierLink.objects.filter(item=item, supplier=supplier, is_active=False).count(), 1)
 
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
@@ -1183,6 +1241,24 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(first.original_invoice_date, date(2026, 1, 3))
         self.assertEqual(header.external_invoice_no, "EXT-NEW")
         self.assertEqual(header.original_invoice_date, date(2026, 1, 3))
+        line_update = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"update_external_line", "line_id":first.pk, "item_id":second_item.pk,
+            "original_unit_price":"21.00", "original_unit_cost":"8.0000",
+        }, format="json")
+        self.assertEqual(line_update.status_code, 200, line_update.data)
+        first.refresh_from_db()
+        self.assertEqual(first.item_id, second_item.pk)
+        self.assertEqual(first.original_unit_price, Decimal("21.00"))
+        self.assertEqual(first.original_unit_cost, Decimal("8.0000"))
+        piece = first.pieces.get()
+        piece_update = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"update_piece", "line_id":first.pk, "piece_id":piece.pk,
+            "piece_code":"26-02-123456", "production_date":"2026-01-02",
+        }, format="json")
+        self.assertEqual(piece_update.status_code, 200, piece_update.data)
+        piece.refresh_from_db()
+        self.assertEqual(piece.piece_code, "26-02-123456")
+        self.assertEqual(piece.production_date, date(2026, 1, 2))
         removed = self.client.patch(f"/api/returns/{header.pk}/", {
             "action":"remove_invoice", "external_invoice_no":"EXT-NEW",
             "original_invoice_date":"2026-01-03",
@@ -1512,6 +1588,78 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         )[0]
         self.assertEqual(calculation.policy_rule_id, first_rule.pk)
         self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
+
+    def test_piece_inspection_requires_company_when_item_has_multiple_companies(self):
+        from .models import ItemSupplierLink, ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+
+        first_company = Supplier.objects.create(code=f"CO1-{self.token}", name="Company One")
+        second_company = Supplier.objects.create(code=f"CO2-{self.token}", name="Company Two")
+        ItemSupplierLink.objects.create(item=self.item, supplier=first_company, is_active=True)
+        ItemSupplierLink.objects.create(item=self.item, supplier=second_company, is_active=True)
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=f"26-02-{int(self.token[:6], 16) % 800000 + 100000:06d}",
+            original_invoice_line_id=self.invoice_line.pk,
+        )
+        payload = [{"id": piece.pk, "inspection_status": "accepted", "rejection_reason": ""}]
+        with self.assertRaisesMessage(ValidationError, "اختر الشركة المسؤولة عن القطعة"):
+            inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=payload)
+        piece.supplier = first_company
+        piece.save(update_fields=["supplier"])
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=payload)
+        piece.refresh_from_db()
+        self.assertEqual(piece.supplier_id, first_company.pk)
+        self.assertEqual(piece.inspection_status, "accepted")
+
+    def test_external_invoice_groups_use_each_own_invoice_date_for_consumption(self):
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2025, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.bulk_create([
+            ItemConsumptionTier(
+                rule=rule, month_number=month, value_type="percent",
+                value="20.0000" if month == 2 else "10.0000",
+            )
+            for month in range(1, 13)
+        ])
+        header = ReturnHeader.objects.create(
+            return_no=f"EXT-DATE-{self.token}", return_type="sales",
+            customer=self.customer, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2025, 12, 1),
+            external_invoice_no="EXT-DEC", no_invoice_reason="فواتير خارجية متعددة",
+        )
+        december = ReturnLine.objects.create(
+            return_header=header, item=self.item, external_invoice_no="EXT-DEC",
+            original_invoice_date=date(2025, 12, 1), requested_quantity="1.000",
+            accepted_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        january = ReturnLine.objects.create(
+            return_header=header, item=self.item, external_invoice_no="EXT-JAN",
+            original_invoice_date=date(2026, 1, 1), requested_quantity="1.000",
+            accepted_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=december.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=january.pk,
+            accepted_quantity="1.000", rejected_quantity="0.000",
+        )
+        calculations = {
+            row.return_line_id: row for row in calculate_return(
+                return_id=header.pk, calculation_date=date(2026, 2, 10)
+            )
+        }
+        self.assertEqual(calculations[december.pk].invoice_date_snapshot, date(2025, 12, 1))
+        self.assertEqual(calculations[january.pk].invoice_date_snapshot, date(2026, 1, 1))
+        self.assertEqual(calculations[december.pk].consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculations[january.pk].consumption_amount, Decimal("2.00"))
 
     def test_stock_and_returns_report_endpoints(self):
         rule = ItemConsumptionRule.objects.create(

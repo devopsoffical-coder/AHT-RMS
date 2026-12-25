@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import hashlib
+import re
 import json
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -16,8 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule, ItemConsumptionTier,
-    ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule, ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, ReturnPieceDetail, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
 )
@@ -196,6 +196,8 @@ class MasterDataAPIView(APIView):
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
 
     def _item_details(self, data, values):
+        if "category_id" in values and values["category_id"] in (None, ""):
+            values["category_id"] = None
         if "item_type" in values:
             if not isinstance(values["item_type"], str) or len(values["item_type"].strip()) > 100:
                 raise ValueError("النوع يجب أن يكون نصًا لا يتجاوز 100 حرف.")
@@ -233,7 +235,7 @@ class MasterDataAPIView(APIView):
         ).first()
         if rule is None:
             rule = ItemConsumptionRule.objects.create(
-                item=item, effective_from=date.today(), after_month_12_mode="manual"
+                item=item, effective_from=timezone.localdate(), after_month_12_mode="manual"
             )
         existing = set(rule.tiers.values_list("month_number", flat=True))
         ItemConsumptionTier.objects.bulk_create([
@@ -293,9 +295,13 @@ class MasterDataAPIView(APIView):
             if kind == "items":
                 self._save_item_suppliers(obj, supplier_ids)
                 self._ensure_item_consumption_rule(obj)
-            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
+            audit_values = {k: str(v) for k, v in values.items()}
+            if kind == "items" and supplier_ids is not None:
+                audit_values["supplier_ids"] = supplier_ids
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": audit_values})
             return Response(self._serialize(kind, obj), status=201)
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", "تعذر حفظ البيانات. تأكد من عدم تكرار الكود أو الاسم وصحة العلاقات."))
 
     @transaction.atomic
@@ -321,9 +327,13 @@ class MasterDataAPIView(APIView):
             if kind == "items":
                 self._save_item_suppliers(obj, supplier_ids)
                 self._ensure_item_consumption_rule(obj)
-            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
+            changed_fields = list(values.keys())
+            if kind == "items" and "supplier_ids" in request.data:
+                changed_fields.append("supplier_ids")
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": changed_fields})
             return Response(self._serialize(kind, obj))
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", "تعذر تعديل البيانات. راجع القيم المدخلة."))
 
     @transaction.atomic
@@ -338,6 +348,7 @@ class MasterDataAPIView(APIView):
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="deactivated", details={})
             return Response({"deactivated": True})
         except (ValueError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", "تعذر إيقاف السجل."))
 
 
@@ -655,7 +666,7 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
             supplier_id = int(supplier_id)
             if supplier_id not in allowed_suppliers: raise ValueError("المورد غير مرتبط بالصنف.")
         elif len(allowed_suppliers) == 1: supplier_id = next(iter(allowed_suppliers))
-        elif allowed_suppliers: raise ValueError("اختر المورد لكل قطعة.")
+        elif allowed_suppliers: raise ValueError("اختر الشركة المرتبطة لكل قطعة.")
         result.append({"piece_code": code, "production_date": production_date, "supplier_id": supplier_id})
     if codes - {""} and ReturnPieceDetail.objects.filter(piece_code__in=codes - {""}).exists():
         raise ValueError("أحد أكواد القطع مستخدم بالفعل.")
@@ -691,7 +702,9 @@ class ReturnListCreateAPIView(APIView):
             "customer": x.customer.name if x.customer_id else None,
             "supplier": x.supplier.name if x.supplier_id else None,
             "branch": x.branch.name,
-            "source_type": "invoice" if (x.original_sales_invoice_id or x.original_purchase_invoice_id) else "manual",
+            "source_type": "invoice" if (x.original_sales_invoice_id or x.original_purchase_invoice_id)
+                else "external" if x.no_invoice_reason == "فاتورة خارجية غير مسجلة داخل النظام"
+                else "manual",
         } for x in rows.select_related("customer", "supplier", "branch")[:200]])
 
     @transaction.atomic
@@ -909,6 +922,11 @@ class ReturnDetailAPIView(APIView):
                     raise ValueError("رقم الفاتورة الخارجية مطلوب ولا يتجاوز 60 حرفًا.")
                 if new_date > header.request_date:
                     raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ المرتجع.")
+                if ReturnLine.objects.filter(
+                    return_header=header, original_invoice_line_id__isnull=True,
+                    external_invoice_no=new_no, original_invoice_date=new_date,
+                ).exclude(external_invoice_no=old_no, original_invoice_date=old_date).exists():
+                    raise ValueError("توجد بالفعل مجموعة فاتورة بهذا الرقم والتاريخ داخل أمر المرتجع.")
                 group = ReturnLine.objects.select_for_update().filter(
                     return_header=header, original_invoice_line_id__isnull=True,
                     external_invoice_no=old_no, original_invoice_date=old_date,
@@ -931,7 +949,7 @@ class ReturnDetailAPIView(APIView):
                 return Response(_return_data(header))
             except (TypeError, ValueError, ValidationError) as exc:
                 return _error(getattr(exc, "message", str(exc)))
-        if edit_action in ("remove_line", "remove_invoice", "update_quantity"):
+        if edit_action in ("remove_line", "remove_invoice", "update_quantity", "update_piece", "update_external_line"):
             if header.status not in ("received", "inspecting"):
                 return _error("لا يمكن تعديل أمر المرتجع بعد احتسابه أو اعتماده أو ترحيله.")
             try:
@@ -958,7 +976,82 @@ class ReturnDetailAPIView(APIView):
                         row.delete()
                     return removed_ids
 
-                if edit_action == "remove_line":
+                if edit_action == "update_piece":
+                    line = get_object_or_404(
+                        ReturnLine.objects.select_for_update().select_related("item"),
+                        pk=int(request.data.get("line_id") or 0), return_header=header,
+                    )
+                    ensure_removable(line)
+                    piece = get_object_or_404(
+                        ReturnPieceDetail.objects.select_for_update(), pk=int(request.data.get("piece_id") or 0),
+                        return_line=line,
+                    )
+                    code = str(request.data.get("piece_code") or "").strip()
+                    if not code:
+                        code = _next_piece_code(header.request_date)
+                    if not re.fullmatch(r"\d{2}-\d{2}-\d{6}", code) or code[:5] != header.request_date.strftime("%y-%m"):
+                        raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNNNN لنفس شهر الطلب.")
+                    if ReturnPieceDetail.objects.filter(piece_code=code).exclude(pk=piece.pk).exists():
+                        raise ValueError("كود القطعة مستخدم بالفعل.")
+                    raw_production_date = request.data.get("production_date") or None
+                    production_date = date.fromisoformat(str(raw_production_date)) if raw_production_date else None
+                    if production_date and production_date > header.request_date:
+                        raise ValueError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ الطلب.")
+                    supplier_ids = set(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
+                    raw_supplier_id = request.data.get("supplier_id") or None
+                    supplier_id = int(raw_supplier_id) if raw_supplier_id else None
+                    if supplier_id and supplier_id not in supplier_ids:
+                        raise ValueError("الشركة غير مرتبطة بالصنف.")
+                    if not supplier_id and len(supplier_ids) == 1:
+                        supplier_id = next(iter(supplier_ids))
+                    if supplier_ids and len(supplier_ids) > 1 and not supplier_id:
+                        raise ValueError("اختر الشركة المسؤولة عن القطعة.")
+                    piece.piece_code, piece.production_date, piece.supplier_id = code, production_date, supplier_id
+                    piece.save(update_fields=["piece_code", "production_date", "supplier"])
+                    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="piece_details_updated",
+                                            details={"line_id": line.pk, "piece_id": piece.pk,
+                                                     "piece_code": code, "production_date": str(production_date) if production_date else None,
+                                                     "supplier_id": supplier_id})
+                elif edit_action == "update_external_line":
+                    line = get_object_or_404(
+                        ReturnLine.objects.select_for_update().select_related("item"),
+                        pk=int(request.data.get("line_id") or 0), return_header=header,
+                    )
+                    ensure_removable(line)
+                    if line.original_invoice_line_id:
+                        raise ValueError("أسعار وفواتير الأصناف المرتبطة بفاتورة داخلية لا تعدل من أمر المرتجع.")
+                    item_id = int(request.data.get("item_id") or line.item_id)
+                    item = get_object_or_404(Item, pk=item_id, is_active=True)
+                    if line.source_customer_return_line_id and item.pk != line.item_id:
+                        raise ValueError("لا يمكن تغيير صنف مرتبط بمرتجع عميل مصدر.")
+                    if item.pk != line.item_id and ReturnLine.objects.filter(
+                        return_header=header, original_invoice_line_id__isnull=True,
+                        external_invoice_no=line.external_invoice_no,
+                        original_invoice_date=line.original_invoice_date, item=item,
+                    ).exclude(pk=line.pk).exists():
+                        raise ValueError("الصنف موجود بالفعل داخل مجموعة الفاتورة نفسها.")
+                    price = _decimal(request.data.get("original_unit_price"), "سعر الوحدة")
+                    cost_raw = request.data.get("original_unit_cost")
+                    cost = _decimal(cost_raw, "تكلفة الوحدة") if cost_raw not in (None, "") else None
+                    if price < 0 or (cost is not None and cost < 0):
+                        raise ValueError("السعر والتكلفة لا يمكن أن يكونا سالبين.")
+                    if header.return_type == "sales" and cost is None:
+                        raise ValueError("تكلفة الوحدة مطلوبة في مرتجع المبيعات.")
+                    previous = {"item_id": line.item_id, "unit_price": str(line.original_unit_price),
+                                "unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None}
+                    line.item, line.original_unit_price, line.original_unit_cost = item, price, cost
+                    line.save(update_fields=["item", "original_unit_price", "original_unit_cost"])
+                    allowed = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
+                    sole_supplier = next(iter(allowed)) if len(allowed) == 1 else None
+                    for piece in line.pieces.select_for_update().all():
+                        if piece.supplier_id not in allowed:
+                            piece.supplier_id = sole_supplier
+                            piece.save(update_fields=["supplier"])
+                    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="external_line_updated",
+                                            details={"line_id": line.pk, "previous": previous,
+                                                     "item_id": item.pk, "unit_price": str(price),
+                                                     "unit_cost": str(cost) if cost is not None else None})
+                elif edit_action == "remove_line":
                     line = get_object_or_404(ReturnLine.objects.select_for_update(), pk=int(request.data.get("line_id") or 0), return_header=header)
                     removed_ids = remove_lines(ReturnLine.objects.filter(pk=line.pk))
                     AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="lines_removed",
@@ -1035,11 +1128,7 @@ class ReturnDetailAPIView(APIView):
                         if quantity > source.accepted_quantity - reserved:
                             return _error("الكمية تتجاوز المتاح من مرتجع العميل المصدر.")
                     pieces = list(line.pieces.select_for_update().order_by("id"))
-                    if line.item.consumption_date_basis == "production" and quantity > len(pieces):
-                        return _error("الصنف يتطلب تاريخ إنتاج لكل قطعة جديدة؛ احذف الصنف وأعد إضافته مع تفاصيل القطع.")
                     supplier_ids = list(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
-                    if quantity > len(pieces) and len(supplier_ids) > 1:
-                        return _error("الصنف مرتبط بأكثر من شركة؛ لا يمكن زيادة الكمية دون تحديد الشركة لكل قطعة.")
                     piece_supplier_id = supplier_ids[0] if len(supplier_ids) == 1 else None
                     if quantity < len(pieces):
                         for piece in pieces[int(quantity):]:

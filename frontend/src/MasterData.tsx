@@ -23,6 +23,7 @@ const fields: Record<Kind, { key: string; label: string; type?: string; required
   categories: [{key:"name",label:"اسم التصنيف",required:true}],
   units: [{key:"name",label:"اسم الوحدة",required:true}],
 };
+function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
 function token() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
@@ -38,7 +39,7 @@ type Policy = { id: number; item_id: number; is_active: boolean; effective_from:
 function ItemConsumptionEditor({ itemId, warranty }: { itemId: number; warranty: number }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [tiers, setTiers] = useState<Tier[]>([]);
-  const [effective, setEffective] = useState(new Date().toISOString().slice(0,10));
+  const [effective, setEffective] = useState(localDate());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const count = Math.min(warranty || 12, 12);
@@ -47,7 +48,7 @@ function ItemConsumptionEditor({ itemId, warranty }: { itemId: number; warranty:
     const current = rows.find(p => p.item_id === itemId && p.is_active) || null;
     setPolicy(current);
     setTiers(Array.from({length:count}, (_,i) => current?.tiers.find(t => t.month_number === i+1) || {month_number:i+1,value_type:"percent",value:"0"}));
-    setEffective(current?.effective_from || new Date().toISOString().slice(0,10));
+    setEffective(current?.effective_from || localDate());
   }, [itemId,count]);
   useEffect(() => { setError(""); void load().catch(e=>setError(e.message)); }, [load]);
   const save = async () => {
