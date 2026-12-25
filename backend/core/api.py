@@ -165,7 +165,7 @@ class MasterDataAPIView(APIView):
         "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
         "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
         "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
-        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot", "warranty_months", "consumption_date_basis"), ("name", "unit_id")),
+        "items": (Item, ("code", "barcode", "model", "name", "item_type", "category_id", "unit_id", "is_active", "track_lot", "warranty_months", "consumption_date_basis"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
         "units": (Unit, ("code", "name"), ("name",)),
     }
@@ -184,12 +184,16 @@ class MasterDataAPIView(APIView):
         if kind in ("customers", "suppliers"):
             return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
         if kind == "items":
-            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot, "warranty_months": obj.warranty_months, "consumption_date_basis": obj.consumption_date_basis, "supplier_ids": list(obj.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))}
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "item_type": obj.item_type, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot, "warranty_months": obj.warranty_months, "consumption_date_basis": obj.consumption_date_basis, "supplier_ids": list(obj.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))}
         if kind == "categories":
             return {"id": obj.pk, "name": obj.name}
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
 
     def _item_details(self, data, values):
+        if "item_type" in values:
+            if not isinstance(values["item_type"], str) or len(values["item_type"].strip()) > 100:
+                raise ValueError("النوع يجب أن يكون نصًا لا يتجاوز 100 حرف.")
+            values["item_type"] = values["item_type"].strip()
         if "warranty_months" in values:
             raw = values["warranty_months"]
             if raw in (None, ""): values["warranty_months"] = None
