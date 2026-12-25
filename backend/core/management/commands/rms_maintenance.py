@@ -127,6 +127,11 @@ class Command(BaseCommand):
                         if tables:
                             names = ", ".join(connection.ops.quote_name(name) for name in tables)
                             cursor.execute(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE")
+                        # Keep the network configuration itself, but clear the updater
+                        # reference because all user accounts are removed by reset.
+                        cursor.execute(
+                            "UPDATE network_configurations SET updated_by_id = NULL, updated_at = NOW() WHERE id = 1"
+                        )
                 write_job(job_id, status="success", message="تمت إعادة ضبط البيانات بعد حفظ نسخة احتياطية والتحقق منها.", backup=manifest)
                 return
 
