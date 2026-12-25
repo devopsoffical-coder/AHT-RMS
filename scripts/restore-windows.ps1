@@ -51,9 +51,9 @@ if (-not $legacyMedia) {
   $expected = @{}
   foreach ($entry in @($manifest.media_files)) { if ($null -ne $entry) { $expected[[string]$entry.path] = $entry } }
   if ($expected.Count -ne $actualMediaCount) { throw "Media inventory count mismatch. Restore refused." }
-  $mediaRoot = $mediaPath.TrimEnd('\\', '/')
+  $mediaRoot = $mediaPath.TrimEnd('\', '/')
   foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force)) {
-    $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\\', '/').Replace('\\', '/')
+    $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\', '/').Replace('\', '/')
     if (-not $expected.ContainsKey($relative)) { throw "Unexpected media file: $relative. Restore refused." }
     $entry = $expected[$relative]
     if ($file.Length -ne [long]$entry.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne [string]$entry.sha256) { throw "Media SHA-256 or size mismatch: $relative. Restore refused." }
