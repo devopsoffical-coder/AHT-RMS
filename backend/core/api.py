@@ -933,16 +933,29 @@ class ReturnDetailAPIView(APIView):
                                             details={"line_ids": removed_ids, "reason": "manual_line_removal"})
                 elif edit_action == "remove_invoice":
                     invoice_id = int(request.data.get("invoice_id") or 0)
-                    if header.return_type == "sales":
-                        invoice = get_object_or_404(SalesInvoice, pk=invoice_id, status="posted",
-                                                    customer_id=header.customer_id, branch_id=header.branch_id)
-                        source_ids = SalesInvoiceLine.objects.filter(invoice=invoice).values_list("pk", flat=True)
+                    invoice = None
+                    if invoice_id:
+                        if header.return_type == "sales":
+                            invoice = get_object_or_404(SalesInvoice, pk=invoice_id, status="posted",
+                                                        customer_id=header.customer_id, branch_id=header.branch_id)
+                            source_ids = SalesInvoiceLine.objects.filter(invoice=invoice).values_list("pk", flat=True)
+                        else:
+                            invoice = get_object_or_404(PurchaseInvoice, pk=invoice_id, status="posted",
+                                                        supplier_id=header.supplier_id, branch_id=header.branch_id)
+                            source_ids = PurchaseInvoiceLine.objects.filter(invoice=invoice).values_list("pk", flat=True)
+                        lines_to_remove = ReturnLine.objects.filter(return_header=header, original_invoice_line_id__in=source_ids)
+                        invoice_no, invoice_date = invoice.invoice_no, invoice.invoice_date
                     else:
-                        invoice = get_object_or_404(PurchaseInvoice, pk=invoice_id, status="posted",
-                                                    supplier_id=header.supplier_id, branch_id=header.branch_id)
-                        source_ids = PurchaseInvoiceLine.objects.filter(invoice=invoice).values_list("pk", flat=True)
-                    removed_ids = remove_lines(ReturnLine.objects.filter(return_header=header, original_invoice_line_id__in=source_ids))
-                    if header.return_type == "sales" and header.original_sales_invoice_id == invoice.pk:
+                        invoice_no = str(request.data.get("external_invoice_no") or "").strip()
+                        invoice_date = date.fromisoformat(str(request.data.get("original_invoice_date") or ""))
+                        if not invoice_no:
+                            raise ValueError("حدد رقم الفاتورة الخارجية المراد حذفها.")
+                        lines_to_remove = ReturnLine.objects.filter(
+                            return_header=header, original_invoice_line_id__isnull=True,
+                            external_invoice_no=invoice_no, original_invoice_date=invoice_date,
+                        )
+                    removed_ids = remove_lines(lines_to_remove)
+                    if invoice and header.return_type == "sales" and header.original_sales_invoice_id == invoice.pk:
                         remaining_source = ReturnLine.objects.filter(return_header=header, original_invoice_line_id__isnull=False).values_list("original_invoice_line_id", flat=True)
                         next_invoice_line = SalesInvoiceLine.objects.filter(pk__in=remaining_source).select_related("invoice").first()
                         header.original_sales_invoice = next_invoice_line.invoice if next_invoice_line else None
@@ -950,14 +963,15 @@ class ReturnDetailAPIView(APIView):
                             header.original_invoice_date = next_invoice_line.invoice.invoice_date
                             header.external_invoice_no = next_invoice_line.invoice.invoice_no
                         header.save(update_fields=["original_sales_invoice", "original_invoice_date", "external_invoice_no"])
-                    elif header.return_type == "purchase" and header.original_purchase_invoice_id == invoice.pk:
+                    elif invoice and header.return_type == "purchase" and header.original_purchase_invoice_id == invoice.pk:
                         header.original_purchase_invoice = None
                         remaining = header.lines.order_by("id").first()
                         header.original_invoice_date = remaining.original_invoice_date if remaining else None
                         header.external_invoice_no = remaining.external_invoice_no if remaining else None
                         header.save(update_fields=["original_purchase_invoice", "original_invoice_date", "external_invoice_no"])
                     AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="invoice_removed",
-                                            details={"invoice_id": invoice.pk, "invoice_no": invoice.invoice_no, "line_ids": removed_ids})
+                                            details={"invoice_id": invoice.pk if invoice else None, "invoice_no": invoice_no,
+                                                     "original_invoice_date": str(invoice_date), "line_ids": removed_ids})
                 else:
                     line = get_object_or_404(ReturnLine.objects.select_for_update().select_related("item"), pk=int(request.data.get("line_id") or 0), return_header=header)
                     ensure_removable(line)
