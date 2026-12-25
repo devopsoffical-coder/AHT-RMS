@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 
 type NetworkConfiguration = {
   lan_address: string;
+  lan_adapter_id: string;
+  lan_adapters: { id: string; name: string; address: string }[];
   lan_url: string;
   allowed_hosts: string[];
   trusted_origins: string[];
@@ -35,6 +37,7 @@ async function request<T>(method: "GET" | "PUT", payload?: unknown): Promise<T> 
 
 export default function NetworkSettings() {
   const [config, setConfig] = useState<NetworkConfiguration | null>(null);
+  const [adapterId, setAdapterId] = useState("");
   const [allowedHosts, setAllowedHosts] = useState("");
   const [trustedOrigins, setTrustedOrigins] = useState("");
   const [publicBaseUrl, setPublicBaseUrl] = useState("");
@@ -46,6 +49,7 @@ export default function NetworkSettings() {
     setError("");
     const data = await request<NetworkConfiguration>("GET");
     setConfig(data);
+    setAdapterId(data.lan_adapter_id || "");
     setAllowedHosts(data.allowed_hosts.join("\n"));
     setTrustedOrigins(data.trusted_origins.join("\n"));
     setPublicBaseUrl(data.public_base_url || "");
@@ -64,6 +68,7 @@ export default function NetworkSettings() {
         allowed_hosts: allowedHosts.split(/\r?\n|,/).map(value => value.trim()).filter(Boolean),
         trusted_origins: trustedOrigins.split(/\r?\n|,/).map(value => value.trim()).filter(Boolean),
         public_base_url: publicBaseUrl.trim(),
+        lan_adapter_id: adapterId,
       });
       setConfig(data);
       setAllowedHosts(data.allowed_hosts.join("\n"));
@@ -86,6 +91,14 @@ export default function NetworkSettings() {
       {error && <div className="alert" role="alert">{error}</div>}
       {notice && <div className="notice" role="status">{notice}</div>}
       {config && <>
+        <label>كارت الشبكة المفضل
+          <select value={adapterId} onChange={e => setAdapterId(e.target.value)}>
+            <option value="">اختيار تلقائي</option>
+            {config.lan_adapter_id && !config.lan_adapters.some(a => a.id === config.lan_adapter_id) && <option value={config.lan_adapter_id}>الكارت المختار غير متصل</option>}
+            {config.lan_adapters.map(a => <option key={a.id} value={a.id}>{a.name} — {a.address}</option>)}
+          </select>
+          <small>يتم اكتشاف الكروت بواسطة خدمة Windows؛ لا يتحول الكارت المختار تلقائيًا عند فصله.</small>
+        </label>
         <div className="detail-grid">
           <div><small>عنوان كارت الشبكة المكتشف تلقائيًا</small><b>{config.lan_address || "لم تتم مزامنة كارت الشبكة"}</b></div>
           <div><small>رابط الدخول من الأجهزة الأخرى</small><b>{config.lan_url ? <a href={config.lan_url}>{config.lan_url}</a> : "غير متاح"}</b></div>
