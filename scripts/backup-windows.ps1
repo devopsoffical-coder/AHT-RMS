@@ -48,7 +48,15 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Could not copy uploaded files from the backend media volume." }
   if (-not (Test-Path $mediaPath -PathType Container)) { throw "The media backup folder was not created." }
 
+  $mediaFiles = @()
+  $mediaRoot = (Resolve-Path -LiteralPath $mediaPath).Path.TrimEnd('\\', '/')
+  foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force | Sort-Object FullName)) {
+    $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\\', '/').Replace('\\', '/')
+    $mediaFiles += [pscustomobject]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash; size = $file.Length }
+  }
   $manifest = [ordered]@{
+    media_integrity_version = 1
+    media_files = $mediaFiles
     created_at = (Get-Date).ToString("o")
     database = $db
     database_dump = $dumpName
