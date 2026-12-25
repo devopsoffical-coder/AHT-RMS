@@ -916,10 +916,11 @@ class ReturnDetailAPIView(APIView):
                         raise ValueError("لا يمكن حذف كل الأصناف؛ يجب أن يحتوي أمر المرتجع على صنف واحد على الأقل.")
                     for row in rows:
                         ensure_removable(row)
+                    removed_ids = [row.pk for row in rows]
                     for row in rows:
                         row.pieces.all().delete()
                         row.delete()
-                    return [row.pk for row in rows]
+                    return removed_ids
 
                 if edit_action == "remove_line":
                     line = get_object_or_404(ReturnLine.objects.select_for_update(), pk=int(request.data.get("line_id") or 0), return_header=header)
