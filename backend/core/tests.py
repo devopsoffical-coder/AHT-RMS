@@ -400,14 +400,6 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         calculate_return(return_id=customer_return.pk, calculation_date=date(2026, 2, 10))
         approve_return(return_id=customer_return.pk)
         post_return(return_id=customer_return.pk, idempotency_key=f"customer-source-{self.token}")
-        # Posting the customer return already creates its inbound stock movement.
-        # Do not add a second receipt.
-        StockMovement.objects.none()
-        # 
-            warehouse=self.warehouse, item=self.item, return_header=customer_return,
-            movement_type="sales_return", quantity="2", direction=1, unit_cost="10",
-            reference_no=customer_return.return_no,
-        )
         def make_return(number, qty):
             header = ReturnHeader.objects.create(
                 return_no=f"PR-SOURCE-{number}-{self.token}", return_type="purchase",
