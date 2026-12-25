@@ -1123,6 +1123,31 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("مرتجع العميل", response.data["error"])
 
+    def test_purchase_return_detail_exposes_source_invoice_group(self):
+        supplier = Supplier.objects.create(code=f"SUP-{self.token}", name="Test Supplier")
+        invoice = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-{self.token}", supplier=supplier, branch=self.branch,
+            warehouse=self.warehouse, invoice_date=date(2026, 1, 12),
+            status="posted", total_amount="40.00",
+        )
+        source_line = PurchaseInvoiceLine.objects.create(
+            invoice=invoice, item=self.item, quantity="2.000", unit_cost="20.00",
+        )
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-{self.token}", return_type="purchase", supplier=supplier,
+            original_purchase_invoice=invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
+        )
+        ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=source_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+        )
+        response = self.client.get(f"/api/returns/{header.pk}/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["lines"][0]["source_invoice_id"], invoice.pk)
+        self.assertEqual(response.data["lines"][0]["external_invoice_no"], invoice.invoice_no)
+        self.assertEqual(response.data["lines"][0]["original_invoice_date"], invoice.invoice_date.isoformat())
+
     def test_open_return_line_can_be_removed_with_piece_history_audit(self):
         from .models import ReturnPieceDetail, AuditLog
         header = self.create_return(warehouse=self.warehouse)
