@@ -76,6 +76,8 @@ function DashboardApp() {
   const [creditBalance, setCreditBalance] = useState<string | null>(null);
   const [creditOpeningBalance, setCreditOpeningBalance] = useState<string | null>(null);
   const [creditTransactions, setCreditTransactions] = useState<CustomerCreditMovement[]>([]);
+  const [customerFinancialAccounts, setCustomerFinancialAccounts] = useState<FinancialAccountOption[]>([]);
+  const [customerFinancialAccountId, setCustomerFinancialAccountId] = useState("");
   const [creditAmount, setCreditAmount] = useState("");
   const [creditReference, setCreditReference] = useState("");
   const [supplierGoodsItemId, setSupplierGoodsItemId] = useState("");
@@ -281,32 +283,44 @@ function DashboardApp() {
 
   const loadCustomerCredit = async (id: string) => {
     setCreditCustomerId(id); setCreditBalance(null); setCreditOpeningBalance(null); setCreditTransactions([]);
+    setCustomerFinancialAccountId("");
     if (!id) return;
     try {
-      const result = await api<{ available_credit: string; opening_balance: string; transactions: CustomerCreditMovement[] }>(`/api/customers/${id}/credit/`);
+      const [result, accounts] = await Promise.all([
+        api<{ available_credit: string; opening_balance: string; transactions: CustomerCreditMovement[] }>(`/api/customers/${id}/credit/`),
+        api<FinancialAccountOption[]>("/api/financial-accounts/"),
+      ]);
       setCreditBalance(result.available_credit);
       setCreditOpeningBalance(result.opening_balance);
       setCreditTransactions(result.transactions || []);
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل كشف حساب العميل."); }
+      setCustomerFinancialAccounts(accounts.filter(account => account.is_active && account.currency_code === "EGP"));
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل كشف حساب العميل والحسابات المالية."); }
   };
 
   const submitCredit = async (operation: "use" | "refund") => {
     if (!creditCustomerId || !creditAmount.trim()) { setError("اختر العميل وأدخل المبلغ."); return; }
+    if (operation === "refund" && !customerFinancialAccountId) { setError("اختر الخزينة أو البنك الذي سيُصرف منه الاسترداد."); return; }
+    if (operation === "refund" && !["cash", "bank", "bank_transfer", "cheque"].includes(paymentMethod)) { setError("طريقة صرف الاسترداد يجب أن تكون نقدي أو تحويل بنكي أو شيك."); return; }
     setBusy(true); setError(""); setNotice("");
     const keyScope = `customer:${operation}:${creditCustomerId}`;
     const key = customerActionKey?.startsWith(`${keyScope}:`) ? customerActionKey : `${keyScope}:${newIdempotencyToken()}`;
     setCustomerActionKey(key);
     const body = operation === "use"
       ? { operation, amount: creditAmount, document_reference: creditReference, idempotency_key: key }
-      : { operation, amount: creditAmount, payment_method: paymentMethod, idempotency_key: key };
+      : { operation, amount: creditAmount, payment_method: paymentMethod, financial_account_id: Number(customerFinancialAccountId), idempotency_key: key };
     try {
       const actionResult = await api<{ refund_no?: string }>(`/api/customers/${creditCustomerId}/credit/`, { method: "POST", body: JSON.stringify(body) });
       const result = await api<{ available_credit: string; opening_balance: string; transactions: CustomerCreditMovement[] }>(`/api/customers/${creditCustomerId}/credit/`);
       setCreditBalance(result.available_credit);
       setCreditOpeningBalance(result.opening_balance);
       setCreditTransactions(result.transactions || []);
+      if (operation === "refund") {
+        const accounts = await api<FinancialAccountOption[]>("/api/financial-accounts/");
+        setCustomerFinancialAccounts(accounts.filter(account => account.is_active && account.currency_code === "EGP"));
+        setCustomerFinancialAccountId("");
+      }
       setCreditAmount(""); setCustomerActionKey(null);
-      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : `تم تسجيل الاسترداد النقدي. رقم الإيصال: ${actionResult.refund_no || "—"}`);
+      setNotice(operation === "use" ? "تم تسجيل استخدام الرصيد." : `تم تسجيل الاسترداد النقدي من الحساب المالي المحدد. رقم الإيصال: ${actionResult.refund_no || "—"}`);
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ تسوية الرصيد."); }
     finally { setBusy(false); }
@@ -603,7 +617,8 @@ function DashboardApp() {
               <label>العميل<select value={creditCustomerId} onChange={e => void loadCustomerCredit(e.target.value)}><option value="">اختر العميل</option>{customers.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>
               <label>المبلغ بالجنيه<input type="number" min="0.01" step="0.01" value={creditAmount} onChange={e => { setCreditAmount(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="0.00"/></label>
               <label>مرجع مستند الشراء (للاستخدام)<input value={creditReference} onChange={e => { setCreditReference(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }} placeholder="رقم الفاتورة أو المستند"/></label>
-              <label>طريقة الدفع<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setCustomerActionKey(null); setSupplierActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option><option value="other">أخرى</option></select></label>
+              <label>طريقة الاسترداد<select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setCustomerFinancialAccountId(""); setCustomerActionKey(null); setSupplierActionKey(null); }}><option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="bank_transfer">تحويل بنكي (تفصيلي)</option><option value="cheque">شيك</option></select></label>
+              <label>حساب صرف الاسترداد<select value={customerFinancialAccountId} onChange={e => { setCustomerFinancialAccountId(e.target.value); setCustomerActionKey(null); }}><option value="">اختر الخزينة أو البنك</option>{customerFinancialAccounts.filter(account => (paymentMethod === "cash" ? account.account_type === "cash" : account.account_type === "bank")).map(account => <option key={account.id} value={account.id}>{account.code} · {account.name} · الرصيد {money(account.balance)}</option>)}</select></label>
             </div>
             {creditBalance !== null && <div className="credit-balance"><small>الرصيد المتاح للعميل</small><strong>{money(creditBalance)}</strong></div>}
             {creditBalance !== null && <div className="credit-ledger">
