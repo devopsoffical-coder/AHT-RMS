@@ -121,6 +121,39 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
                                rejection_reason="؛ ".join(reasons))
 
 
+def _calculate_production_pieces(line, rule, calculation_date, manual_inputs):
+    pieces = list(ReturnPieceDetail.objects.select_for_update().filter(return_line=line, inspection_status="accepted"))
+    if len(pieces) != line.accepted_quantity or any(not p.production_date for p in pieces):
+        raise ValidationError(f"الصنف {line.item.name}: يجب فحص القطع المقبولة وتسجيل تاريخ إنتاجها.")
+    total = ZERO
+    elapsed_values, tiers, types, rates, reasons = [], [], [], [], []
+    for piece in pieces:
+        elapsed = _months_elapsed(piece.production_date, calculation_date)
+        elapsed_values.append(elapsed)
+        if elapsed > 12:
+            supplied = manual_inputs.get(f"piece:{piece.pk}")
+            if not supplied: raise ValidationError(f"القطعة {piece.piece_code}: أدخل الاستهلاك اليدوي وسببه.")
+            amount = money(Decimal(str(supplied.get("amount", "0"))))
+            reason = str(supplied.get("reason", "")).strip()
+            if not reason or amount < 0 or amount > line.original_unit_price:
+                raise ValidationError(f"القطعة {piece.piece_code}: الاستهلاك اليدوي أو السبب غير صحيح.")
+            kind, tier_no, rate = "manual", None, amount
+            reasons.append(f"{piece.piece_code}: {reason}")
+        else:
+            tier_no = min(12, max(1, elapsed))
+            tier = ItemConsumptionTier.objects.filter(rule=rule, month_number=tier_no).first()
+            if not tier: raise ValidationError(f"لا توجد شريحة استهلاك للشهر {tier_no} للقطعة {piece.piece_code}.")
+            kind, rate = tier.value_type, tier.value
+            amount = money(line.original_unit_price * rate / Decimal("100")) if kind == "percent" else min(money(rate), money(line.original_unit_price))
+        piece.elapsed_months, piece.consumption_type = elapsed, kind
+        piece.consumption_amount, piece.manual_reason = amount, reason if kind == "manual" else None
+        piece.save(update_fields=["elapsed_months", "consumption_type", "consumption_amount", "manual_reason"])
+        total += amount
+        tiers.append(tier_no); types.append(kind); rates.append(rate)
+    mixed = len(set(zip(types, tiers, rates))) > 1
+    return money(total), max(elapsed_values), None if mixed else tiers[0], "mixed" if mixed else types[0], ZERO if mixed else rates[0], "؛ ".join(reasons) or None
+
+
 @transaction.atomic
 def calculate_return(
     *, return_id: int, calculation_date: date | None = None,
@@ -180,7 +213,9 @@ def calculate_return(
                 )
 
             rule_id = rule.pk
-            if elapsed > 12:
+            if line.item.consumption_date_basis == "production":
+                consumption, elapsed, applied_tier, consumption_type, rate_or_unit, manual_reason = _calculate_production_pieces(line, rule, calculation_date, manual_inputs)
+            elif elapsed > 12:
                 supplied = manual_inputs.get(line.pk) or manual_inputs.get(str(line.pk))
                 if not supplied:
                     raise ValidationError(
