@@ -60,6 +60,24 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_item_model_is_optional_persistent_and_searchable(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+
+        self.assertEqual(self.item.model, "")
+        self.item.model = "MODEL-X-" + self.token
+        self.item.save(update_fields=["model"])
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.model, "MODEL-X-" + self.token)
+
+        user = get_user_model().objects.create_user(username="model-" + self.token)
+        request = APIRequestFactory().get("/api/master-data/items/", {"search": self.item.model})
+        force_authenticate(request, user=user)
+        response = MasterDataAPIView.as_view()(request, kind="items")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any(row["id"] == self.item.pk and row["model"] == self.item.model for row in response.data))
+
     def create_return(self, **overrides):
         values = {
             "return_no": f"SR-{self.token}",
