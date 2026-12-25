@@ -1589,6 +1589,33 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(calculation.policy_rule_id, first_rule.pk)
         self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
 
+    def test_piece_inspection_requires_company_when_item_has_multiple_companies(self):
+        from .models import ItemSupplierLink, ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+
+        first_company = Supplier.objects.create(code=f"CO1-{self.token}", name="Company One")
+        second_company = Supplier.objects.create(code=f"CO2-{self.token}", name="Company Two")
+        ItemSupplierLink.objects.create(item=self.item, supplier=first_company, is_active=True)
+        ItemSupplierLink.objects.create(item=self.item, supplier=second_company, is_active=True)
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=f"26-02-{int(self.token[:6], 16) % 800000 + 100000:06d}",
+            original_invoice_line_id=self.invoice_line.pk,
+        )
+        payload = [{"id": piece.pk, "inspection_status": "accepted", "rejection_reason": ""}]
+        with self.assertRaisesMessage(ValidationError, "اختر الشركة المسؤولة عن القطعة"):
+            inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=payload)
+        piece.supplier = first_company
+        piece.save(update_fields=["supplier"])
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=payload)
+        piece.refresh_from_db()
+        self.assertEqual(piece.supplier_id, first_company.pk)
+        self.assertEqual(piece.inspection_status, "accepted")
+
     def test_external_invoice_groups_use_each_own_invoice_date_for_consumption(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2025, 1, 1), is_active=True,
