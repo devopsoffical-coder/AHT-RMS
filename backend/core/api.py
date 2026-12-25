@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule, ItemConsumptionTier,
     ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
     PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, ReturnPieceDetail, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
@@ -220,6 +220,24 @@ class MasterDataAPIView(APIView):
         for supplier_id in ids:
             ItemSupplierLink.objects.update_or_create(item=item, supplier_id=supplier_id, defaults={"is_active": True})
 
+    def _ensure_item_consumption_rule(self, item):
+        # Never overwrite configured tiers or create a second active rule.
+        if not item.warranty_months:
+            return
+        rule = ItemConsumptionRule.objects.select_for_update().filter(
+            item=item, is_active=True
+        ).first()
+        if rule is None:
+            rule = ItemConsumptionRule.objects.create(
+                item=item, effective_from=date.today(), after_month_12_mode="manual"
+            )
+        existing = set(rule.tiers.values_list("month_number", flat=True))
+        ItemConsumptionTier.objects.bulk_create([
+            ItemConsumptionTier(rule=rule, month_number=month, value_type="percent", value=0)
+            for month in range(1, min(item.warranty_months, 12) + 1)
+            if month not in existing
+        ])
+
     def get(self, request, kind):
         try:
             model, fields, required = self._config(kind)
@@ -268,7 +286,9 @@ class MasterDataAPIView(APIView):
                 if values["opening_balance"] < 0:
                     return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
             obj = model.objects.create(**values)
-            if kind == "items": self._save_item_suppliers(obj, supplier_ids)
+            if kind == "items":
+                self._save_item_suppliers(obj, supplier_ids)
+                self._ensure_item_consumption_rule(obj)
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
             return Response(self._serialize(kind, obj), status=201)
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
