@@ -553,22 +553,23 @@ class ConsumptionPolicyAPIView(APIView):
             item = get_object_or_404(Item, pk=request.data.get("item_id"), is_active=True)
             effective_from = date.fromisoformat(str(request.data.get("effective_from", "")))
             raw_tiers = request.data.get("tiers") or []
-            if len(raw_tiers) != 12:
-                return _error("يجب إدخال 12 شريحة استهلاك بالضبط.")
+            expected_months = min(item.warranty_months or 12, 12)
+            if len(raw_tiers) != expected_months:
+                return _error(f"يجب إدخال {expected_months} شريحة استهلاك بالضبط حسب مدة الضمان.")
             normalized = {}
             for raw in raw_tiers:
                 month = int(raw.get("month_number"))
                 value_type = str(raw.get("value_type", ""))
                 value = _decimal(raw.get("value"), "قيمة شريحة الاستهلاك")
-                if month < 1 or month > 12 or month in normalized:
-                    return _error("أرقام الشرائح يجب أن تكون فريدة من 1 إلى 12.")
+                if month < 1 or month > expected_months or month in normalized:
+                    return _error("أرقام الشرائح يجب أن تكون فريدة وضمن مدة الضمان.")
                 if value_type not in ("percent", "fixed") or value < 0:
                     return _error("نوع أو قيمة شريحة الاستهلاك غير صحيحة.")
                 if value_type == "percent" and value > 100:
                     return _error("نسبة الاستهلاك لا يمكن أن تتجاوز 100%.")
                 normalized[month] = (value_type, value)
-            if set(normalized) != set(range(1, 13)):
-                return _error("يجب إدخال الشرائح من الشهر 1 إلى الشهر 12 دون نقص.")
+            if set(normalized) != set(range(1, expected_months + 1)):
+                return _error("يجب إدخال جميع الشهور المطلوبة دون نقص.")
 
             current = ItemConsumptionRule.objects.select_for_update().filter(
                 item=item, is_active=True
@@ -615,7 +616,7 @@ class ConsumptionPolicyAPIView(APIView):
                 "effective_from": rule.effective_from.isoformat(),
                 "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
                 "is_active": rule.is_active,
-                "tiers_count": 12,
+                "tiers_count": expected_months,
             }, status=201)
         except (TypeError, ValueError, ValidationError) as exc:
             return _error(getattr(exc, "message", str(exc)))
