@@ -266,6 +266,17 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             amount="100.00", direction=1, reference_no="OPEN",
             idempotency_key=f"seed-{self.token}",
         )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_accounts
+                  (code, name, account_type, currency_code, opening_balance, is_active)
+                VALUES (%s, %s, 'cash', 'EGP', 100.00, TRUE)
+                RETURNING id
+                """,
+                [f"SVC-CA-{self.token}", "Customer Service Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
         use_customer_credit(
             customer_id=self.customer.pk, amount=Decimal("30.00"),
             document_reference="INV-NEW", idempotency_key=f"use-{self.token}",
@@ -273,7 +284,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         refund_customer_credit(
             customer_id=self.customer.pk, amount=Decimal("20.00"),
             refund_no=f"RF-{self.token}", payment_method="cash",
-            idempotency_key=f"refund-{self.token}",
+            financial_account_id=account_id, idempotency_key=f"refund-{self.token}",
         )
         self.assertEqual(customer_available_credit(customer_id=self.customer.pk), Decimal("50.00"))
         usage = CustomerCreditUsage.objects.get(document_reference="INV-NEW")
@@ -318,29 +329,40 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             amount="100.00", direction=1, reference_no="REFUND-IDEM-OPEN",
             idempotency_key=f"idem-refund-seed-{self.token}",
         )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_accounts
+                  (code, name, account_type, currency_code, opening_balance, is_active)
+                VALUES (%s, %s, 'cash', 'EGP', 100.00, TRUE)
+                RETURNING id
+                """,
+                [f"IDEM-CA-{self.token}", "Customer Idempotency Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
         key = f"idem-customer-refund-{self.token}"
         first = refund_customer_credit(
             customer_id=self.customer.pk, amount=Decimal("15.00"),
             refund_no=f"RF-IDEM-{self.token}", payment_method="cash",
-            idempotency_key=key,
+            financial_account_id=account_id, idempotency_key=key,
         )
         retry = refund_customer_credit(
             customer_id=self.customer.pk, amount=Decimal("15.00"),
             refund_no=f"RF-IDEM-{self.token}", payment_method="cash",
-            idempotency_key=key,
+            financial_account_id=account_id, idempotency_key=key,
         )
         self.assertEqual(first.pk, retry.pk)
         with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
             refund_customer_credit(
                 customer_id=self.customer.pk, amount=Decimal("16.00"),
                 refund_no=f"RF-IDEM-{self.token}", payment_method="cash",
-                idempotency_key=key,
+                financial_account_id=account_id, idempotency_key=key,
             )
         with self.assertRaisesMessage(ValidationError, "بطلب مختلف"):
             refund_customer_credit(
                 customer_id=self.customer.pk, amount=Decimal("15.00"),
                 refund_no=f"RF-IDEM-{self.token}", payment_method="bank",
-                idempotency_key=key,
+                financial_account_id=account_id, idempotency_key=key,
             )
 
     def test_all_twelve_consumption_tiers_apply_by_elapsed_month(self):
