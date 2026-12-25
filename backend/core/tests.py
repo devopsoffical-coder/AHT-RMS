@@ -1199,10 +1199,24 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             return_line=line, piece_code=f"26-02-{int(self.token[:6], 16) % 800000 + 100000:06d}",
             original_invoice_line_id=self.invoice_line.pk,
         )
+        second_item = Item.objects.create(code=f"IX-{self.token}", name="Second Return Item", unit=self.item.unit)
+        second_source = SalesInvoiceLine.objects.create(
+            invoice=self.invoice, item=second_item, quantity="1.000", unit_price="10.00", original_unit_cost="3.0000",
+        )
+        keep = ReturnLine.objects.create(
+            return_header=header, item=second_item, original_invoice_line_id=second_source.pk,
+            requested_quantity="1.000", original_unit_price="10.00", original_unit_cost="3.0000",
+        )
+        keep_piece = ReturnPieceDetail.objects.create(
+            return_line=keep, piece_code=f"26-02-{int(self.token[:6], 16) % 800000 + 100001:06d}",
+            original_invoice_line_id=second_source.pk,
+        )
         response = self.client.patch(f"/api/returns/{header.pk}/", {"action":"remove_line","line_id":line.pk}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(ReturnLine.objects.filter(pk=line.pk).exists())
         self.assertFalse(ReturnPieceDetail.objects.filter(pk=piece.pk).exists())
+        self.assertTrue(ReturnLine.objects.filter(pk=keep.pk).exists())
+        self.assertTrue(ReturnPieceDetail.objects.filter(pk=keep_piece.pk).exists())
         self.assertTrue(AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="lines_removed").exists())
 
     def test_open_return_invoice_can_be_removed_without_touching_other_invoice_lines(self):
