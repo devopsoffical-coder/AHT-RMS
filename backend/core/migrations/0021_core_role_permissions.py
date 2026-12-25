@@ -7,7 +7,7 @@ CORE_MODELS = [
     "salesinvoiceline", "purchaseinvoice", "purchaseinvoiceline", "returnheader",
     "returnline", "returncalculation", "customerbalancetransaction",
     "customercreditusage", "customerrefund", "supplierbalancetransaction",
-    "suppliercreditsettlement", "supplierrefund", "stockmovement", "auditlog",
+    "suppliercreditsettlement", "supplierrefund", "stockmovement", "auditlog", "financialaccount",
 ]
 
 
@@ -28,16 +28,6 @@ def create_core_role_permissions(apps, schema_editor):
                 codename=codename,
                 defaults={"name": f"Can {action} {model_name}"},
             )
-        if model_name == "auditlog":
-            for codename, name in (
-                ("view_financialaccount", "Can view financial accounts"),
-                ("change_financialaccount", "Can manage financial accounts"),
-            ):
-                Permission.objects.using(database).get_or_create(
-                    content_type_id=content_type.pk,
-                    codename=codename,
-                    defaults={"name": name},
-                )
 
 
 class Migration(migrations.Migration):
