@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import MasterData from "./MasterData";
+import ReturnPieceFields, { type PieceInput } from "./ReturnPieceFields";
 import DetailedReports from "./DetailedReports";
 import Invoices from "./Invoices";
 import PartyBalances from "./PartyBalances";
@@ -26,10 +27,10 @@ type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
 type CustomerCreditMovement = { id: number; created_at: string | null; transaction_type: string; description: string; amount: string; direction: number; signed_amount: string; balance_after: string; reference_no: string | null; notes: string | null; return_no: string | null; document_reference: string | null; refund_no: string | null; payment_method: string | null };
 type Supplier = { id: number; code: string; name: string; phone: string | null };
-type Item = { id: number; code: string; name: string; model?: string; unit_id: number };
+type Item = { id: number; code: string; name: string; model?: string; unit_id: number; consumption_date_basis?: string; supplier_ids?: number[] };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
-type ReturnLine = { id: number; item_name: string; item_model?: string; item_code: string; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
+type ReturnLine = { pieces?: { id: number; piece_code: string; production_date: string | null; supplier_id: number | null; supplier_name: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_name: string; item_model?: string; item_code: string; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; lines: ReturnLine[] };
 type ManualReturnLine = { item_id: string; quantity: string; unit_price: string; unit_cost: string };
 
@@ -158,6 +159,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  const [pieceInputs, setPieceInputs] = useState<Record<string, PieceInput[]>>({});
   const [returnType, setReturnType] = useState<"sales" | "purchase">("sales");
   const [sourceMode, setSourceMode] = useState<"invoice" | "external" | "none">("invoice");
   const [manualPartyId, setManualPartyId] = useState("");
@@ -317,10 +319,21 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         no_invoice_reason: sourceMode === "none" ? manualReason : "فاتورة خارجية غير مسجلة داخل النظام", lines
       };
     }
+    for (const line of (payload.lines as {item_id?: number; source_line_id?: number; requested_quantity: string; pieces?: PieceInput[]}[])) {
+      const itemId = line.item_id || invoice?.lines.find(x => x.source_line_id === line.source_line_id)?.item_id;
+      const item = items.find(x => x.id === itemId);
+      const key = line.source_line_id ? "invoice:" + line.source_line_id : "manual:" + itemId;
+      const pieces = pieceInputs[key];
+      if (item?.consumption_date_basis === "production" && !pieces) { setError("أدخل تفاصيل القطع وتاريخ الإنتاج للصنف " + item.name); return; }
+      if (pieces !== undefined) {
+        if (!Number.isInteger(Number(line.requested_quantity)) || pieces.length !== Number(line.requested_quantity) || pieces.some(p => item?.consumption_date_basis === "production" && !p.production_date)) { setError("راجع عدد القطع وتواريخ الإنتاج للصنف " + item?.name); return; }
+        line.pieces = pieces;
+      }
+    }
     setBusy(true); setError("");
     try {
       const created = await api<ReturnDetail>("/api/returns/", { method: "POST", body: JSON.stringify(payload) });
-      setNewOpen(false); setInvoice(null); setInvoices([]); setWarehouseId("");
+      setNewOpen(false); setInvoice(null); setInvoices([]); setWarehouseId(""); setPieceInputs({});
       setManualPartyId(""); setManualReason(""); setManualInvoiceNo("");
       setManualLines([{ item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
       await refresh(); await openReturn(created.id);
@@ -556,6 +569,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 <td>{["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader") ? <button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}</td>
               </tr>)}
             </tbody></table></div>
+            {selected.lines.filter(line=>line.pieces?.length).map(line=><div key={line.id}><h4>تفاصيل قطع {line.item_name}</h4><div className="table-wrap"><table><thead><tr><th>كود القطعة</th><th>تاريخ الإنتاج</th><th>المورد</th><th>حالة الفحص</th><th>سبب الرفض</th></tr></thead><tbody>{line.pieces?.map(piece=><tr key={piece.id}><td>{piece.piece_code}</td><td>{piece.production_date || "—"}</td><td>{piece.supplier_name || "—"}</td><td>{labels[piece.inspection_status] || piece.inspection_status}</td><td>{piece.rejection_reason || "—"}</td></tr>)}</tbody></table></div></div>)}
             {selected.status === "inspecting" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => { const manual: Record<string, { amount: string; reason: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); void action("calculate", { manual_inputs: manual }); }}>احتساب الاستهلاك والمستحقات</button>}
             {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
@@ -578,7 +592,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 <label>اختيار فاتورة سابقة من النظام
                   <select value={invoice?.id ?? ""} disabled={busy} onChange={e => {
                     const selectedInvoice = invoices.find(inv => inv.id === Number(e.target.value)) || null;
-                    setInvoice(selectedInvoice);
+                    setInvoice(selectedInvoice); setPieceInputs({});
                     setQuantities({});
                     if (selectedInvoice) {
                       const matchingWarehouse = warehouses.find(w => w.branch_id === selectedInvoice.branch_id);
@@ -590,7 +604,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                   </select>
                 </label>
                 <div className="field-hint">{busy ? "جارٍ تحميل الفواتير السابقة..." : invoices.length ? `تم تحميل ${invoices.length} فاتورة مرحلة. اختر الفاتورة لعرض أصنافها.` : "لا توجد فواتير مرحلة من هذا النوع حتى الآن."}</div>
-                {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{sourceSelect(line.item_id)}</td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+                {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{sourceSelect(line.item_id)}</td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div>{invoice.lines.filter(line => Number(quantities[line.source_line_id] || 0) > 0).map(line => <div key={line.source_line_id}><h4>{line.item_name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===line.item_id)} quantity={quantities[line.source_line_id]} pieces={pieceInputs["invoice:"+line.source_line_id]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["invoice:"+line.source_line_id]:pieces}))}/></div>)}<button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
               </> : <>
                 <div className="form-grid">
                   <label>{returnType === "sales" ? "العميل" : "المورد"}<select value={manualPartyId} onChange={e => setManualPartyId(e.target.value)}><option value="">اختر {returnType === "sales" ? "العميل" : "المورد"}</option>{(returnType === "sales" ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
@@ -610,6 +624,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     <td><button className="small-primary" type="button" onClick={() => setManualLines(rows => rows.length > 1 ? rows.filter((_,i) => i !== index) : rows)}>حذف</button></td>
                   </tr>)}
                 </tbody></table></div>
+                {manualLines.filter(line=>line.item_id && Number(line.quantity)>0).map(line=><div key={line.item_id}><h4>{items.find(x=>x.id===Number(line.item_id))?.name} — تفاصيل القطع</h4><ReturnPieceFields item={items.find(x=>x.id===Number(line.item_id))} quantity={line.quantity} pieces={pieceInputs["manual:"+line.item_id]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["manual:"+line.item_id]:pieces}))}/></div>)}
                 <button className="secondary" type="button" onClick={() => setManualLines(rows => [...rows,{item_id:"",quantity:"1",unit_price:"0",unit_cost:""}])}>＋ إضافة صنف</button>
                 <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>{sourceMode === "external" ? "حفظ واستلام المرتجع بفاتورة خارجية" : "حفظ واستلام المرتجع بدون فاتورة"}</button>
               </>}
