@@ -1011,11 +1011,19 @@ class StockInquiryAPIView(APIView):
                 cursor.execute(
                     "SELECT sb.branch_id, b.name AS branch_name, "
                     "sb.warehouse_id, w.name AS warehouse_name, sb.item_id, "
-                    "sb.item_code, sb.item_name, sb.on_hand_quantity, i.model "
+                    "sb.item_code, sb.item_name, sb.on_hand_quantity, i.model, "
+                    "COALESCE(sv.stock_value, 0)::NUMERIC(14,2), "
+                    "CASE WHEN sb.on_hand_quantity <> 0 "
+                    "THEN (COALESCE(sv.stock_value, 0) / sb.on_hand_quantity)::NUMERIC(14,4) "
+                    "ELSE 0::NUMERIC(14,4) END "
                     "FROM v_stock_balances sb "
                     "JOIN branches b ON b.id = sb.branch_id "
                     "JOIN warehouses w ON w.id = sb.warehouse_id "
-                    "JOIN items i ON i.id = sb.item_id"
+                    "JOIN items i ON i.id = sb.item_id "
+                    "LEFT JOIN (SELECT warehouse_id, item_id, "
+                    "SUM(quantity * unit_cost * direction)::NUMERIC(14,2) AS stock_value "
+                    "FROM stock_movements GROUP BY warehouse_id, item_id) sv "
+                    "ON sv.warehouse_id = sb.warehouse_id AND sv.item_id = sb.item_id"
                     + where_sql +
                     " ORDER BY b.name, w.name, sb.item_name LIMIT 2000",
                     params,
@@ -1026,6 +1034,7 @@ class StockInquiryAPIView(APIView):
                 "warehouse_id": row[2], "warehouse_name": row[3],
                 "item_id": row[4], "item_code": row[5], "item_name": row[6],
                 "on_hand_quantity": str(row[7]), "item_model": row[8],
+                "stock_value": str(row[9]), "average_unit_cost": str(row[10]),
             } for row in rows])
         except ValidationError as exc:
             return _error(getattr(exc, "message", str(exc)))
@@ -1043,11 +1052,11 @@ class StockMovementsAPIView(APIView):
             warehouse_id = _query_int(request, "warehouse_id")
             item_id = _query_int(request, "item_id")
             if date_from:
-                clauses.append("sm.created_at::date >= %s")
-                params.append(date_from)
+                clauses.append("(sm.created_at AT TIME ZONE %s)::date >= %s")
+                params.extend([settings.TIME_ZONE, date_from])
             if date_to:
-                clauses.append("sm.created_at::date <= %s")
-                params.append(date_to)
+                clauses.append("(sm.created_at AT TIME ZONE %s)::date <= %s")
+                params.extend([settings.TIME_ZONE, date_to])
             if date_from and date_to and date_from > date_to:
                 return _error("تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.")
             if branch_id:
@@ -1065,7 +1074,7 @@ class StockMovementsAPIView(APIView):
                     "SELECT sm.id, sm.created_at, sm.movement_type, sm.quantity, "
                     "sm.direction, sm.unit_cost, sm.reference_no, "
                     "i.code, i.name, w.name, (sm.quantity * sm.direction)::numeric(14,3), "
-                    "(sm.quantity * sm.unit_cost)::numeric(14,2), i.model "
+                    "(sm.quantity * sm.unit_cost * sm.direction)::numeric(14,2), i.model "
                     "FROM stock_movements sm "
                     "JOIN items i ON i.id = sm.item_id "
                     "JOIN warehouses w ON w.id = sm.warehouse_id "
