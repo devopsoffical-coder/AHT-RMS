@@ -403,7 +403,8 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             header = ReturnHeader.objects.create(
                 return_no=f"PR-SOURCE-{number}-{self.token}", return_type="purchase",
                 supplier=supplier, branch=self.branch, warehouse=self.warehouse,
-                request_date=date(2026, 2, 10),
+                request_date=date(2026, 2, 10), original_invoice_date=date(2026, 1, 10),
+                no_invoice_reason="إرجاع بضاعة سبق استلامها من العميل وإعادة توريدها للمورد",
             )
             line = ReturnLine.objects.create(
                 return_header=header, item=self.item, requested_quantity=qty,
