@@ -589,7 +589,7 @@ def receive_supplier_credit_settlement(
     if not idempotency_key or len(idempotency_key) > 70:
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
     if not document_reference.strip() or len(document_reference.strip()) > 45:
-        raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 60 حرفًا.")
+        raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
     cash = money(Decimal(cash_amount))
     if cash < ZERO:
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
