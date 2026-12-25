@@ -6,7 +6,7 @@ from typing import Mapping
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from ..models import (
@@ -254,6 +254,24 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         raise ValidationError("لا يمكن ترحيل مرتجع بدون أصناف.")
 
     if header.return_type == "purchase":
+        source_ids = sorted({line.source_customer_return_line_id for line in lines if line.source_customer_return_line_id and line.accepted_quantity > 0})
+        sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
+        requested_sources = {}
+        for line in lines:
+            if not line.source_customer_return_line_id or line.accepted_quantity <= 0:
+                continue
+            source = sources[line.source_customer_return_line_id]
+            source_header = ReturnHeader.objects.get(pk=source.return_header_id)
+            if source_header.return_type != "sales" or source_header.status != "posted":
+                raise ValidationError("مصدر البضاعة يجب أن يكون مرتجع مبيعات مرحّل.")
+            if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
+                raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
+            requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
+        for source_id, requested_qty in requested_sources.items():
+            source = sources[source_id]
+            used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
+            if requested_qty > source.accepted_quantity - used:
+                raise ValidationError(f"الكمية المتبقية من مرتجع العميل للصنف {source.item.name} غير كافية.")
         requested_by_item: dict[int, Decimal] = {}
         for line in lines:
             requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + line.accepted_quantity

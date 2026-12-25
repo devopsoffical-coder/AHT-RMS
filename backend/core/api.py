@@ -78,6 +78,7 @@ def _return_data(header):
         lines.append({
             "id": line.id, "item_id": line.item_id, "item_code": line.item.code,
             "item_name": line.item.name, "item_model": line.item.model, "source_line_id": line.original_invoice_line_id,
+            "source_customer_return_line_id": line.source_customer_return_line_id,
             "requested_quantity": str(line.requested_quantity),
             "accepted_quantity": str(line.accepted_quantity),
             "rejected_quantity": str(line.rejected_quantity),
@@ -624,6 +625,11 @@ class ReturnListCreateAPIView(APIView):
             seen = set()
             source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
             for raw in raw_lines:
+                customer_source_id = int(raw.get("source_customer_return_line_id") or 0)
+                if customer_source_id:
+                    if kind != "purchase":
+                        return _error("ربط مرتجع العميل متاح لمرتجع المشتريات فقط.")
+                    customer_source = get_object_or_404(ReturnLine, pk=customer_source_id, return_header__return_type="sales", return_header__status="posted")
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
                 if qty <= 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر.")
@@ -662,11 +668,19 @@ class ReturnListCreateAPIView(APIView):
                         "quantity": qty, "price": price, "cost": cost,
                     })
 
+            for prepared_line, raw_line in zip(prepared, raw_lines):
+                source_id = int(raw_line.get("source_customer_return_line_id") or 0)
+                if source_id and customer_source is None:
+                    return _error("مصدر مرتجع العميل غير صحيح.")
+                if source_id and not ReturnLine.objects.filter(pk=source_id, item_id=prepared_line["item_id"], return_header__warehouse_id=header_values["warehouse_id"]).exists():
+                    return _error("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
+                prepared_line["customer_source_id"] = source_id or None
             header = ReturnHeader.objects.create(**header_values)
             for line in prepared:
                 ReturnLine.objects.create(
                     return_header=header, item_id=line["item_id"],
                     original_invoice_line_id=line["source_line_id"],
+                    source_customer_return_line_id=line["customer_source_id"],
                     requested_quantity=line["quantity"],
                     original_unit_price=line["price"],
                     original_unit_cost=line["cost"],
