@@ -49,9 +49,9 @@ try {
   if (-not (Test-Path $mediaPath -PathType Container)) { throw "The media backup folder was not created." }
 
   $mediaFiles = @()
-  $mediaRoot = (Resolve-Path -LiteralPath $mediaPath).Path.TrimEnd('\\', '/')
+  $mediaRoot = (Resolve-Path -LiteralPath $mediaPath).Path.TrimEnd('\', '/')
   foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force | Sort-Object FullName)) {
-    $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\\', '/').Replace('\\', '/')
+    $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\', '/').Replace('\', '/')
     $mediaFiles += [pscustomobject]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash; size = $file.Length }
   }
   $manifest = [ordered]@{
