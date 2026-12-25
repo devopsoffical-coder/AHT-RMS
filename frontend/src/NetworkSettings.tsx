@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 type NetworkConfiguration = {
+  lan_address: string;
+  lan_url: string;
   allowed_hosts: string[];
   trusted_origins: string[];
   public_base_url: string;
@@ -79,12 +81,14 @@ export default function NetworkSettings() {
     <section className="panel">
       <div className="panel-head">
         <div><span className="eyebrow">LAN & NETWORK</span><h2>إعدادات الشبكة والاتصال المحلي</h2>
-          <p>إدارة أسماء الأجهزة وعناوين IP المسموح لها بالوصول إلى النظام من داخل البرنامج.</p></div>
+          <p>يعرض عنوان كارت الشبكة المكتشف من Windows تلقائيًا بعد تشغيل خدمة المزامنة المحلية.</p></div>
       </div>
       {error && <div className="alert" role="alert">{error}</div>}
       {notice && <div className="notice" role="status">{notice}</div>}
       {config && <>
         <div className="detail-grid">
+          <div><small>عنوان كارت الشبكة المكتشف تلقائيًا</small><b>{config.lan_address || "لم تتم مزامنة كارت الشبكة"}</b></div>
+          <div><small>رابط الدخول من الأجهزة الأخرى</small><b>{config.lan_url ? <a href={config.lan_url}>{config.lan_url}</a> : "غير متاح"}</b></div>
           <div><small>منفذ الدخول المنشور حاليًا</small><b>{config.app_port}</b></div>
           <div><small>حالة إدارة المنفذ</small><b>{config.app_port_editable ? "قابل للتعديل" : "يديره Docker على الخادم"}</b></div>
           <div><small>آخر تحديث</small><b>{config.updated_at ? new Date(config.updated_at).toLocaleString("ar-EG") : "لم يتم التحديث بعد"}</b></div>
