@@ -8,11 +8,11 @@ if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("CHANGE_ME"):
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [h.strip() for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
+APP_PORT = os.getenv("APP_PORT", "8080")
 _csrf_origins = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").strip()
 if _csrf_origins:
     CSRF_TRUSTED_ORIGINS = [origin.strip().rstrip("/") for origin in _csrf_origins.split(",") if origin.strip()]
 else:
-    APP_PORT = os.getenv("APP_PORT", "8080")
     CSRF_TRUSTED_ORIGINS = [f"http://{host}:{APP_PORT}" for host in ALLOWED_HOSTS]
 
 ENV_ALLOWED_HOSTS = tuple(ALLOWED_HOSTS)
