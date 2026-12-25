@@ -24,7 +24,7 @@ from .models import (
 from .services.invoices import post_invoice
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
-    inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
+    inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
@@ -821,6 +821,11 @@ class ReturnActionAPIView(APIView):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
             if action == "inspect":
+                if "pieces" in request.data:
+                    line = inspect_return_pieces(return_id=header.pk, line_id=int(request.data["line_id"]), pieces=request.data["pieces"])
+                    return Response({"line_id": line.pk, "accepted_quantity": str(line.accepted_quantity), "rejected_quantity": str(line.rejected_quantity)})
+                if ReturnPieceDetail.objects.filter(return_line_id=int(request.data["line_id"]), return_line__return_header=header).exists():
+                    return _error("يجب فحص القطع المسجلة فرديًا.")
                 line = inspect_return_line(
                     return_id=header.pk, line_id=int(request.data["line_id"]),
                     accepted_quantity=_decimal(request.data["accepted_quantity"], "الكمية المقبولة"),
