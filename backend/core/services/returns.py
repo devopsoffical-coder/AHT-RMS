@@ -148,21 +148,21 @@ def calculate_return(
             if elapsed > 12:
                 supplied = manual_inputs.get(line.pk) or manual_inputs.get(str(line.pk))
                 if not supplied:
-                        raise ValidationError(
-                            f"الصنف {line.item.name}: يلزم إدخال الاستهلاك اليدوي وسببه بعد 12 شهرًا."
-                        )
+                    raise ValidationError(
+                        f"الصنف {line.item.name}: يلزم إدخال الاستهلاك اليدوي وسببه بعد 12 شهرًا."
+                    )
                 try:
                     manual_amount = Decimal(str(supplied.get("amount", "0")))
                 except (InvalidOperation, TypeError, ValueError):
-                        raise ValidationError("قيمة الاستهلاك اليدوي غير صحيحة.")
+                    raise ValidationError("قيمة الاستهلاك اليدوي غير صحيحة.")
                 if not manual_amount.is_finite():
-                        raise ValidationError("قيمة الاستهلاك اليدوي غير صحيحة.")
+                    raise ValidationError("قيمة الاستهلاك اليدوي غير صحيحة.")
                 consumption = money(manual_amount)
                 manual_reason = str(supplied.get("reason", "")).strip()
                 if not manual_reason:
-                        raise ValidationError("سبب الاستهلاك اليدوي مطلوب.")
+                    raise ValidationError("سبب الاستهلاك اليدوي مطلوب.")
                 if consumption < 0 or consumption > gross:
-                        raise ValidationError("الاستهلاك اليدوي يجب أن يكون بين صفر وقيمة المرتجع المقبول.")
+                    raise ValidationError("الاستهلاك اليدوي يجب أن يكون بين صفر وقيمة المرتجع المقبول.")
                 consumption_type = "manual"
                 rate_or_unit = consumption
             else:
@@ -171,9 +171,9 @@ def calculate_return(
                     rule=rule, month_number=tier_number
                 ).first()
                 if tier is None:
-                        raise ValidationError(
-                            f"لا توجد شريحة استهلاك للشهر رقم {tier_number} للصنف {line.item.name}."
-                        )
+                    raise ValidationError(
+                        f"لا توجد شريحة استهلاك للشهر رقم {tier_number} للصنف {line.item.name}."
+                    )
                 applied_tier = tier_number
                 consumption_type = tier.value_type
                 rate_or_unit = tier.value
