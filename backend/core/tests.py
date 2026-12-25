@@ -762,6 +762,26 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                 document_reference="NO-CREDIT", idempotency_key=f"no-credit-{self.token}",
             )
 
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_accounts
+                  (code, name, account_type, currency_code, opening_balance, is_active)
+                VALUES (%s, %s, 'cash', 'EGP', 100.00, TRUE)
+                RETURNING id
+                """,
+                [f"NO-CREDIT-CA-{self.token}", "No Credit Refund Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
+        refund = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
+            "operation": "refund", "amount": "1.00",
+            "refund_no": f"NO-CREDIT-RF-{self.token}", "payment_method": "cash",
+            "financial_account_id": account_id,
+            "idempotency_key": f"no-credit-refund-{self.token}",
+        }, format="json")
+        self.assertEqual(refund.status_code, 400, refund.data)
+        self.assertFalse(CustomerRefund.objects.filter(customer=self.customer).exists())
+
     def test_customer_credit_api_supports_partial_use_and_financially_recorded_refund(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
