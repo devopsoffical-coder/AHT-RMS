@@ -899,6 +899,34 @@ class ReturnDetailAPIView(APIView):
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
         edit_action = request.data.get("action")
+        if edit_action == "update_external_invoice":
+            try:
+                old_no = str(request.data.get("old_external_invoice_no") or "").strip()
+                old_date = date.fromisoformat(str(request.data.get("old_original_invoice_date") or ""))
+                new_no = str(request.data.get("external_invoice_no") or "").strip()
+                new_date = date.fromisoformat(str(request.data.get("original_invoice_date") or ""))
+                if not old_no or not new_no or len(new_no) > 60:
+                    raise ValueError("رقم الفاتورة الخارجية مطلوب ولا يتجاوز 60 حرفًا.")
+                if new_date > header.request_date:
+                    raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ المرتجع.")
+                group = ReturnLine.objects.select_for_update().filter(
+                    return_header=header, original_invoice_line_id__isnull=True,
+                    external_invoice_no=old_no, original_invoice_date=old_date,
+                )
+                rows = list(group)
+                if not rows:
+                    raise ValueError("الفاتورة الخارجية المحددة غير موجودة داخل الأمر.")
+                if any(row.accepted_quantity or row.rejected_quantity or row.pieces.exclude(inspection_status="pending").exists()
+                       or ReturnCalculation.objects.filter(return_line=row).exists() for row in rows):
+                    raise ValueError("لا يمكن تعديل بيانات فاتورة بدأ فحص أصنافها.")
+                group.update(external_invoice_no=new_no, original_invoice_date=new_date)
+                AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="external_invoice_updated",
+                                        details={"previous_invoice_no": old_no, "previous_invoice_date": str(old_date),
+                                                 "invoice_no": new_no, "invoice_date": str(new_date),
+                                                 "line_ids": [row.pk for row in rows]})
+                return Response(_return_data(header))
+            except (TypeError, ValueError, ValidationError) as exc:
+                return _error(getattr(exc, "message", str(exc)))
         if edit_action in ("remove_line", "remove_invoice", "update_quantity"):
             if header.status not in ("received", "inspecting"):
                 return _error("لا يمكن تعديل أمر المرتجع بعد احتسابه أو اعتماده أو ترحيله.")
