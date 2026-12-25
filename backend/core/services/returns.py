@@ -21,6 +21,7 @@ from ..models import (
     ReturnCalculation,
     ReturnHeader,
     ReturnLine,
+    ReturnPieceDetail,
     StockMovement,
     Supplier,
     SupplierBalanceTransaction,
@@ -84,6 +85,40 @@ def inspect_return_line(
         "rejection_reason": line.rejection_reason,
     })
     return line
+
+
+@transaction.atomic
+def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -> ReturnLine:
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    if header.status not in ("received", "inspecting"):
+        raise ValidationError("لا يمكن تعديل الفحص بعد انتهاء مرحلة الفحص.")
+    line = ReturnLine.objects.select_for_update().get(pk=line_id, return_header=header)
+    existing = {p.pk: p for p in ReturnPieceDetail.objects.select_for_update().filter(return_line=line)}
+    if not existing or not isinstance(pieces, list) or len(pieces) != len(existing):
+        raise ValidationError("يجب فحص جميع القطع المسجلة.")
+    seen = set()
+    accepted = rejected = 0
+    reasons = []
+    for raw in pieces:
+        piece_id = int(raw["id"])
+        if piece_id in seen or piece_id not in existing:
+            raise ValidationError("بيانات القطعة غير صحيحة أو مكررة.")
+        seen.add(piece_id)
+        status = raw.get("inspection_status")
+        reason = str(raw.get("rejection_reason") or "").strip()
+        if status not in ("accepted", "rejected") or (status == "rejected" and not reason):
+            raise ValidationError("حدد نتيجة فحص كل قطعة وسبب رفض القطعة المرفوضة.")
+        piece = existing[piece_id]
+        piece.inspection_status = status
+        piece.rejection_reason = reason if status == "rejected" else None
+        piece.save(update_fields=["inspection_status", "rejection_reason"])
+        if status == "accepted": accepted += 1
+        else:
+            rejected += 1
+            reasons.append(f"{piece.piece_code}: {reason}")
+    return inspect_return_line(return_id=return_id, line_id=line_id,
+                               accepted_quantity=accepted, rejected_quantity=rejected,
+                               rejection_reason="؛ ".join(reasons))
 
 
 @transaction.atomic
