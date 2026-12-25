@@ -12,6 +12,8 @@ class NetworkConfigurationMiddleware:
     _cache = None
     _cache_expires_at = 0.0
     _cache_lock = threading.Lock()
+    _last_applied_hosts = set()
+    _last_applied_origins = set()
     CACHE_SECONDS = 5
 
     def __init__(self, get_response):
@@ -65,8 +67,24 @@ class NetworkConfigurationMiddleware:
 
     def __call__(self, request):
         config = self._load_configuration()
-        env_hosts = getattr(settings, "ENV_ALLOWED_HOSTS", tuple(settings.ALLOWED_HOSTS))
-        env_origins = getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", tuple(settings.CSRF_TRUSTED_ORIGINS))
-        settings.ALLOWED_HOSTS = list(dict.fromkeys([*env_hosts, *config["allowed_hosts"]]))
-        settings.CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([*env_origins, *config["trusted_origins"]]))
+        env_hosts = list(getattr(settings, "ENV_ALLOWED_HOSTS", tuple(settings.ALLOWED_HOSTS)))
+        env_origins = list(getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", tuple(settings.CSRF_TRUSTED_ORIGINS)))
+        # Preserve runtime overrides such as Django's testserver host, while removing
+        # values that this middleware added during the previous request.
+        runtime_hosts = [
+            host for host in settings.ALLOWED_HOSTS
+            if host not in self._last_applied_hosts and host not in env_hosts
+        ]
+        runtime_origins = [
+            origin for origin in settings.CSRF_TRUSTED_ORIGINS
+            if origin not in self._last_applied_origins and origin not in env_origins
+        ]
+        settings.ALLOWED_HOSTS = list(dict.fromkeys([
+            *env_hosts, *runtime_hosts, *config["allowed_hosts"],
+        ]))
+        settings.CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
+            *env_origins, *runtime_origins, *config["trusted_origins"],
+        ]))
+        self.__class__._last_applied_hosts = set(config["allowed_hosts"])
+        self.__class__._last_applied_origins = set(config["trusted_origins"])
         return self.get_response(request)
