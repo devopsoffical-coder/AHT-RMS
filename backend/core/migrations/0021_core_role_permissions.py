@@ -8,7 +8,6 @@ CORE_MODELS = [
     "returnline", "returncalculation", "customerbalancetransaction",
     "customercreditusage", "customerrefund", "supplierbalancetransaction",
     "suppliercreditsettlement", "supplierrefund", "stockmovement", "auditlog",
-    "financialaccount",
 ]
 
 
