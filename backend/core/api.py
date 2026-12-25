@@ -979,6 +979,10 @@ class ReturnDetailAPIView(APIView):
                     pieces = list(line.pieces.select_for_update().order_by("id"))
                     if line.item.consumption_date_basis == "production" and quantity > len(pieces):
                         return _error("الصنف يتطلب تاريخ إنتاج لكل قطعة جديدة؛ احذف الصنف وأعد إضافته مع تفاصيل القطع.")
+                    supplier_ids = list(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
+                    if quantity > len(pieces) and len(supplier_ids) > 1:
+                        return _error("الصنف مرتبط بأكثر من شركة؛ لا يمكن زيادة الكمية دون تحديد الشركة لكل قطعة.")
+                    piece_supplier_id = supplier_ids[0] if len(supplier_ids) == 1 else None
                     if quantity < len(pieces):
                         for piece in pieces[int(quantity):]:
                             piece.delete()
@@ -987,6 +991,7 @@ class ReturnDetailAPIView(APIView):
                             ReturnPieceDetail.objects.create(
                                 return_line=line, piece_code=_next_piece_code(header.request_date),
                                 original_invoice_line_id=line.original_invoice_line_id,
+                                supplier_id=piece_supplier_id,
                             )
                     previous = str(line.requested_quantity)
                     line.requested_quantity = quantity
