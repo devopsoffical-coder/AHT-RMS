@@ -151,7 +151,16 @@ def network_configuration(request):
                 },
             )
         NetworkConfigurationMiddleware.invalidate_cache()
-        return Response(_read_network_configuration())
+        saved = _read_network_configuration()
+        saved["effective_allowed_hosts"] = effective_hosts
+        saved["effective_trusted_origins"] = list(dict.fromkeys([
+            *getattr(settings, "ENV_CSRF_TRUSTED_ORIGINS", settings.CSRF_TRUSTED_ORIGINS),
+            *normalized_origins,
+        ]))
+        saved["app_port"] = settings.APP_PORT
+        saved["app_port_editable"] = False
+        saved["port_note"] = "منفذ النشر الحالي يديره Docker Compose على جهاز الخادم؛ تغييره يحتاج إعادة إنشاء خدمة الواجهة."
+        return Response(saved)
     except ValueError as exc:
         return Response({"error": str(exc)}, status=400)
     except DatabaseError:
