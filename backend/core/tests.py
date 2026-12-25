@@ -843,6 +843,63 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(detail.data["lines"][0]["requested_quantity"], "2.000")
         self.assertEqual(detail.data["lines"][0]["original_unit_cost"], "7.5000")
 
+    def test_return_piece_details_are_saved_and_returned(self):
+        from .models import ItemSupplierLink, ReturnPieceDetail
+        supplier = Supplier.objects.create(code=f"PIECE-{self.token}", name="Piece supplier")
+        ItemSupplierLink.objects.create(item=self.item, supplier=supplier)
+        self.item.consumption_date_basis = "production"
+        self.item.save(update_fields=["consumption_date_basis"])
+        payload = {"return_type":"sales", "invoice_id":self.invoice.pk,
+                   "return_no":f"PIECE-SR-{self.token}", "request_date":"2026-02-10",
+                   "warehouse_id":self.warehouse.pk,
+                   "lines":[{"source_line_id":self.invoice_line.pk,"requested_quantity":"2",
+                             "pieces":[{"piece_code":"26-02-9876","production_date":"2026-01-01","supplier_id":supplier.pk},
+                                       {"piece_code":"","production_date":"2026-01-02","supplier_id":supplier.pk}]}]}
+        response = self.client.post("/api/returns/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        pieces = response.data["lines"][0]["pieces"]
+        self.assertEqual(len(pieces), 2)
+        self.assertEqual(pieces[0]["piece_code"], "26-02-9876")
+        self.assertEqual(pieces[0]["supplier_id"], supplier.pk)
+        self.assertTrue(pieces[1]["piece_code"].startswith("26-02-"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line_id=response.data["lines"][0]["id"]).count(), 2)
+
+    def test_piece_inspection_and_production_date_consumption(self):
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        self.item.consumption_date_basis = "production"
+        self.item.save(update_fields=["consumption_date_basis"])
+        rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026,1,1), is_active=True)
+        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10")
+        ItemConsumptionTier.objects.create(rule=rule, month_number=2, value_type="percent", value="20")
+        response = self.client.post("/api/returns/", {
+            "return_type":"sales", "invoice_id":self.invoice.pk, "return_no":f"CALC-{self.token}",
+            "request_date":"2026-02-10", "warehouse_id":self.warehouse.pk,
+            "lines":[{"source_line_id":self.invoice_line.pk, "requested_quantity":"2",
+                      "pieces":[{"production_date":"2026-01-10"},{"production_date":"2025-12-10"}]}],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        line = response.data["lines"][0]
+        pieces = line["pieces"]
+        inspect_return_pieces(return_id=response.data["id"], line_id=line["id"], pieces=[
+            {"id":p["id"], "inspection_status":"accepted", "rejection_reason":""} for p in pieces])
+        result = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10))[0]
+        self.assertEqual(result.consumption_type, "mixed")
+        self.assertEqual(result.consumption_amount, Decimal("6.00"))
+        snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("elapsed_months","consumption_amount"))
+        self.assertEqual(snapshots, [(1, Decimal("2.00")), (2, Decimal("4.00"))])
+
+    def test_supplier_return_rejects_unlinked_stock(self):
+        supplier = Supplier.objects.create(code=f"UNLINK-{self.token}", name="Supplier")
+        response = self.client.post("/api/returns/", {
+            "return_type":"purchase", "supplier_id":supplier.pk, "branch_id":self.branch.pk,
+            "warehouse_id":self.warehouse.pk, "request_date":"2026-02-10",
+            "original_invoice_date":"2026-01-10", "no_invoice_reason":"test",
+            "lines":[{"item_id":self.item.pk,"requested_quantity":"1","unit_price":"20"}],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("مرتجع العميل", response.data["error"])
+
     def test_invalid_return_quantity_does_not_leave_a_header(self):
         return_no = f"API-BAD-{self.token}"
         response = self.client.post("/api/returns/", {

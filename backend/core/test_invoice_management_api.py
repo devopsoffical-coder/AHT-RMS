@@ -445,7 +445,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(response.data["lines"][0]["original_unit_price"], "15.00")
         self.assertEqual(response.data["lines"][0]["original_unit_cost"], "6.2500")
 
-    def test_manual_purchase_return_can_be_created_without_system_invoice(self):
+    def test_manual_purchase_return_rejects_stock_without_customer_return_source(self):
         supplier = Supplier.objects.create(
             code=f"SUP-MAN-{uuid4().hex[:8]}", name="مورد مرتجع يدوي",
             phone="", address="", is_active=True,
@@ -464,7 +464,6 @@ class InvoiceManagementApiTests(APITestCase):
                 "unit_price": "8.75",
             }],
         }, format="json")
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["original_invoice_no"], "بدون فاتورة")
-        self.assertEqual(response.data["original_invoice_date"], "2026-05-15")
-        self.assertIsNone(response.data["lines"][0]["source_line_id"])
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("مرتجع العميل", response.data["error"])
+

@@ -1,0 +1,28 @@
+export type PieceInput = { piece_code: string; production_date: string; supplier_id: string };
+export type PieceItem = { id: number; name: string; consumption_date_basis?: string; supplier_ids?: number[] };
+export type PieceSupplier = { id: number; name: string };
+export const emptyPiece = (): PieceInput => ({ piece_code: "", production_date: "", supplier_id: "" });
+
+export default function ReturnPieceFields({ item, quantity, pieces, onChange, suppliers }: {
+  item?: PieceItem; quantity: string; pieces?: PieceInput[]; onChange: (pieces: PieceInput[] | undefined) => void; suppliers: PieceSupplier[];
+}) {
+  const count = Number(quantity);
+  const valid = Number.isInteger(count) && count > 0 && count <= 100;
+  const required = item?.consumption_date_basis === "production";
+  const enabled = required || pieces !== undefined;
+  const supplierIds = item?.supplier_ids || [];
+  const options = suppliers.filter(s => supplierIds.includes(s.id));
+  if (!item) return null;
+  return <div className="return-piece-fields">
+    <label><input type="checkbox" checked={enabled} disabled={required} onChange={e => onChange(e.target.checked ? Array.from({length: valid ? count : 0}, (_,i) => pieces?.[i] || emptyPiece()) : undefined)}/> تسجيل تفاصيل كل قطعة {required ? "(إجباري لحساب الاستهلاك من تاريخ الإنتاج)" : "(اختياري)"}</label>
+    {enabled && !valid && <p role="alert">أدخل كمية صحيحة من 1 إلى 100 لتسجيل القطع.</p>}
+    {enabled && valid && <>
+      {Array.from({length: count}, (_,i) => pieces?.[i] || emptyPiece()).map((piece,i) => <div className="form-grid" key={i}>
+        <strong>القطعة {i+1}</strong>
+        <label>كود القطعة<input value={piece.piece_code} placeholder="تلقائي: سنة-شهر-تسلسل" onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,piece_code:e.target.value};onChange(next);}}/></label>
+        <label>تاريخ الإنتاج<input type="date" required={required} value={piece.production_date} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,production_date:e.target.value};onChange(next);}}/></label>
+        {options.length > 0 && <label>المورد<select value={piece.supplier_id} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,supplier_id:e.target.value};onChange(next);}}><option value="">اختر المورد</option>{options.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
+      </div>)}
+    </>}
+  </div>;
+}

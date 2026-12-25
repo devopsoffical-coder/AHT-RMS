@@ -16,15 +16,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemConsumptionRule,
+    AuditLog, Branch, Customer, CustomerBalanceTransaction, CustomerCreditUsage, CustomerRefund, Item, ItemSupplierLink, ItemConsumptionRule,
     ItemConsumptionTier, ItemCategory, Unit, PurchaseInvoice,
-    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, Supplier,
+    PurchaseInvoiceLine, ReturnCalculation, ReturnHeader, ReturnLine, ReturnPieceDetail, Supplier,
     SalesInvoice, SalesInvoiceLine, Warehouse,
 )
 from .services.invoices import post_invoice
 from .services.returns import (
     approve_return, calculate_return, customer_available_credit,
-    inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
+    inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
@@ -87,6 +87,7 @@ def _return_data(header):
             "original_unit_price": str(line.original_unit_price),
             "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
+            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason} for p in line.pieces.select_related("supplier").all().order_by("id")],
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
@@ -135,18 +136,21 @@ class LookupAPIView(APIView):
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "customer-return-stock":
             warehouse_id = request.query_params.get("warehouse_id")
+            supplier_id = request.query_params.get("supplier_id")
             if not warehouse_id:
                 return Response([])
             sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
             rows = []
             for source in sources:
-                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status="posted", return_header__return_type="purchase").aggregate(total=Sum("accepted_quantity"))["total"] or 0
+                if supplier_id and source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
+                    continue
+                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase").aggregate(total=Sum("requested_quantity"))["total"] or 0
                 remaining = source.accepted_quantity - used
                 if remaining > 0:
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
             return Response(rows)
         elif kind == "items":
-            rows = Item.objects.filter(is_active=True).values("id", "code", "name", "model", "unit_id")
+            return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "unit_id": item.unit_id, "consumption_date_basis": item.consumption_date_basis, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
@@ -160,7 +164,7 @@ class MasterDataAPIView(APIView):
         "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
         "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
         "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
-        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
+        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot", "warranty_months", "consumption_date_basis"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
         "units": (Unit, ("code", "name"), ("name",)),
     }
@@ -179,10 +183,35 @@ class MasterDataAPIView(APIView):
         if kind in ("customers", "suppliers"):
             return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
         if kind == "items":
-            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot, "warranty_months": obj.warranty_months, "consumption_date_basis": obj.consumption_date_basis, "supplier_ids": list(obj.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))}
         if kind == "categories":
             return {"id": obj.pk, "name": obj.name}
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
+
+    def _item_details(self, data, values):
+        if "warranty_months" in values:
+            raw = values["warranty_months"]
+            if raw in (None, ""): values["warranty_months"] = None
+            else:
+                if isinstance(raw, bool) or not str(raw).isdigit() or not 1 <= int(raw) <= 36:
+                    raise ValueError("مدة الضمان يجب أن تكون من 1 إلى 36 شهرًا.")
+                values["warranty_months"] = int(raw)
+        if "consumption_date_basis" in values and values["consumption_date_basis"] not in ("invoice", "production"):
+            raise ValueError("أساس حساب الاستهلاك غير صحيح.")
+        if "supplier_ids" not in data: return None
+        ids = data["supplier_ids"]
+        if not isinstance(ids, list) or any(isinstance(x, bool) or not str(x).isdigit() for x in ids):
+            raise ValueError("قائمة الموردين غير صحيحة.")
+        ids = list(dict.fromkeys(int(x) for x in ids))
+        if Supplier.objects.filter(pk__in=ids, is_active=True).count() != len(ids):
+            raise ValueError("أحد الموردين غير موجود أو غير نشط.")
+        return ids
+
+    def _save_item_suppliers(self, item, ids):
+        if ids is None: return
+        item.supplier_links.exclude(supplier_id__in=ids).update(is_active=False, is_preferred=False)
+        for supplier_id in ids:
+            ItemSupplierLink.objects.update_or_create(item=item, supplier_id=supplier_id, defaults={"is_active": True})
 
     def get(self, request, kind):
         try:
@@ -214,6 +243,7 @@ class MasterDataAPIView(APIView):
             if missing:
                 return _error("الحقول المطلوبة: " + ", ".join(missing))
             values = {field: data[field] for field in fields if field in data}
+            supplier_ids = self._item_details(data, values) if kind == "items" else None
             code_field = "code" if "code" in fields else None
             if code_field and not str(values.get(code_field, "")).strip():
                 values[code_field] = _next_document_number(kind)
@@ -231,6 +261,7 @@ class MasterDataAPIView(APIView):
                 if values["opening_balance"] < 0:
                     return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
             obj = model.objects.create(**values)
+            if kind == "items": self._save_item_suppliers(obj, supplier_ids)
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
             return Response(self._serialize(kind, obj), status=201)
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
@@ -242,8 +273,9 @@ class MasterDataAPIView(APIView):
             model, fields, required = self._config(kind)
             obj = get_object_or_404(model.objects.select_for_update(), pk=object_id)
             values = {field: request.data[field] for field in fields if field in request.data}
-            if not values:
+            if not values and not (kind == "items" and "supplier_ids" in request.data):
                 return _error("لا توجد تغييرات لحفظها.")
+            supplier_ids = self._item_details(request.data, values) if kind == "items" else None
             if kind == "warehouses" and "branch_id" in values:
                 get_object_or_404(Branch, pk=values["branch_id"], is_active=True)
             if kind == "items":
@@ -254,7 +286,8 @@ class MasterDataAPIView(APIView):
                 if values["opening_balance"] < 0: return _error("الرصيد الافتتاحي لا يمكن أن يكون سالبًا.")
             for field, value in values.items():
                 setattr(obj, field, value)
-            obj.save(update_fields=list(values.keys()))
+            if values: obj.save(update_fields=list(values.keys()))
+            if kind == "items": self._save_item_suppliers(obj, supplier_ids)
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
             return Response(self._serialize(kind, obj))
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
@@ -442,7 +475,7 @@ class InvoiceLookupAPIView(APIView):
             return Response([{
                 "id": inv.id, "invoice_no": inv.invoice_no, "invoice_date": inv.invoice_date.isoformat(),
                 "branch_id": inv.branch_id, "supplier_id": inv.supplier_id,
-                "party_name": inv.supplier.name,
+                "party_name": inv.supplier.name, "party_id": inv.supplier_id,
                 "lines": [{
                     "source_line_id": line.id, "item_id": line.item_id,
                     "item_code": line.item.code, "item_name": line.item.name, "item_model": line.item.model,
@@ -561,6 +594,55 @@ class ConsumptionPolicyAPIView(APIView):
             return _error(getattr(exc, "message", str(exc)))
 
 
+def _prepare_return_pieces(raw, item_id, quantity, request_date):
+    pieces = raw.get("pieces")
+    item = Item.objects.get(pk=item_id)
+    if pieces is None:
+        if item.consumption_date_basis == "production":
+            raise ValueError(f"تسجيل القطع وتواريخ الإنتاج مطلوب للصنف {item.name}.")
+        return []
+    if not isinstance(pieces, list) or quantity != quantity.to_integral_value() or len(pieces) != int(quantity):
+        raise ValueError("يجب إدخال سجل مستقل لكل قطعة، بعدد يساوي الكمية الصحيحة.")
+    allowed_suppliers = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
+    result, codes = [], set()
+    import re
+    for piece in pieces:
+        if not isinstance(piece, dict): raise ValueError("بيانات القطعة غير صحيحة.")
+        code = str(piece.get("piece_code") or "").strip()
+        if code and (not re.fullmatch(r"\d{2}-\d{2}-\d{4}", code) or code[:5] != request_date.strftime("%y-%m")):
+            raise ValueError("كود القطعة يجب أن يكون بصيغة YY-MM-NNNN لنفس شهر الطلب.")
+        if code and code in codes: raise ValueError("كود القطعة مكرر.")
+        codes.add(code)
+        raw_date = piece.get("production_date")
+        production_date = date.fromisoformat(str(raw_date)) if raw_date else None
+        if production_date and production_date > request_date: raise ValueError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ الطلب.")
+        if item.consumption_date_basis == "production" and not production_date:
+            raise ValueError(f"تاريخ الإنتاج مطلوب للصنف {item.name}.")
+        supplier_id = piece.get("supplier_id") or None
+        if supplier_id:
+            supplier_id = int(supplier_id)
+            if supplier_id not in allowed_suppliers: raise ValueError("المورد غير مرتبط بالصنف.")
+        elif len(allowed_suppliers) == 1: supplier_id = next(iter(allowed_suppliers))
+        elif allowed_suppliers: raise ValueError("اختر المورد لكل قطعة.")
+        result.append({"piece_code": code, "production_date": production_date, "supplier_id": supplier_id})
+    if codes - {""} and ReturnPieceDetail.objects.filter(piece_code__in=codes - {""}).exists():
+        raise ValueError("أحد أكواد القطع مستخدم بالفعل.")
+    return result
+
+
+def _next_piece_code(request_date):
+    period = request_date.strftime("%y-%m")
+    with connection.cursor() as cursor:
+        while True:
+            cursor.execute("""INSERT INTO return_piece_code_sequences(period,last_number) VALUES (%s,1)
+                ON CONFLICT(period) DO UPDATE SET last_number=return_piece_code_sequences.last_number+1
+                WHERE return_piece_code_sequences.last_number < 9999 RETURNING last_number""", [period])
+            row = cursor.fetchone()
+            if not row: raise ValueError("تم استنفاد أكواد القطع لهذا الشهر.")
+            code = f"{period}-{row[0]:04d}"
+            if not ReturnPieceDetail.objects.filter(piece_code=code).exists(): return code
+
+
 class ReturnListCreateAPIView(APIView):
     permission_classes = [RMSRolePermission]
 
@@ -639,6 +721,7 @@ class ReturnListCreateAPIView(APIView):
             if not raw_lines:
                 return _error("يجب إضافة صنف واحد على الأقل.")
             prepared = []
+            customer_source = None
             seen = set()
             source_model = SalesInvoiceLine if kind == "sales" else PurchaseInvoiceLine
             for raw in raw_lines:
@@ -646,7 +729,7 @@ class ReturnListCreateAPIView(APIView):
                 if customer_source_id:
                     if kind != "purchase":
                         return _error("ربط مرتجع العميل متاح لمرتجع المشتريات فقط.")
-                    customer_source = get_object_or_404(ReturnLine, pk=customer_source_id, return_header__return_type="sales", return_header__status="posted")
+                    customer_source = get_object_or_404(ReturnLine.objects.select_for_update(), pk=customer_source_id, return_header__return_type="sales", return_header__status="posted")
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
                 if qty <= 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر.")
@@ -687,14 +770,25 @@ class ReturnListCreateAPIView(APIView):
 
             for prepared_line, raw_line in zip(prepared, raw_lines):
                 source_id = int(raw_line.get("source_customer_return_line_id") or 0)
+                if kind == "purchase" and not source_id:
+                    return _error("اختر البضاعة القادمة من مرتجع العميل لكل صنف.")
                 if source_id and customer_source is None:
                     return _error("مصدر مرتجع العميل غير صحيح.")
                 if source_id and not ReturnLine.objects.filter(pk=source_id, item_id=prepared_line["item_id"], return_header__warehouse_id=header_values["warehouse_id"]).exists():
                     return _error("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
+                if source_id:
+                    source = ReturnLine.objects.get(pk=source_id)
+                    if source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=header_values["supplier_id"]).exists():
+                        return _error("المورد غير مرتبط بالصنف القادم من العميل.")
+                    reserved = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__status__in=["received","inspecting","calculated","approved","posted"]).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+                    if prepared_line["quantity"] > source.accepted_quantity - reserved:
+                        return _error("الكمية تتجاوز المتاح من مرتجع العميل.")
                 prepared_line["customer_source_id"] = source_id or None
+            for line, raw in zip(prepared, raw_lines):
+                line["pieces"] = _prepare_return_pieces(raw, line["item_id"], line["quantity"], request_date)
             header = ReturnHeader.objects.create(**header_values)
             for line in prepared:
-                ReturnLine.objects.create(
+                created_line = ReturnLine.objects.create(
                     return_header=header, item_id=line["item_id"],
                     original_invoice_line_id=line["source_line_id"],
                     source_customer_return_line_id=line["customer_source_id"],
@@ -702,6 +796,8 @@ class ReturnListCreateAPIView(APIView):
                     original_unit_price=line["price"],
                     original_unit_cost=line["cost"],
                 )
+                for piece in line["pieces"]:
+                    ReturnPieceDetail.objects.create(return_line=created_line, original_invoice_line_id=line["source_line_id"], piece_code=piece["piece_code"] or _next_piece_code(request_date), production_date=piece["production_date"], supplier_id=piece["supplier_id"])
             AuditLog.objects.create(
                 entity_type="return", entity_id=header.pk, action="received",
                 details={
@@ -733,6 +829,11 @@ class ReturnActionAPIView(APIView):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
             if action == "inspect":
+                if "pieces" in request.data:
+                    line = inspect_return_pieces(return_id=header.pk, line_id=int(request.data["line_id"]), pieces=request.data["pieces"])
+                    return Response({"line_id": line.pk, "accepted_quantity": str(line.accepted_quantity), "rejected_quantity": str(line.rejected_quantity)})
+                if ReturnPieceDetail.objects.filter(return_line_id=int(request.data["line_id"]), return_line__return_header=header).exists():
+                    return _error("يجب فحص القطع المسجلة فرديًا.")
                 line = inspect_return_line(
                     return_id=header.pk, line_id=int(request.data["line_id"]),
                     accepted_quantity=_decimal(request.data["accepted_quantity"], "الكمية المقبولة"),
