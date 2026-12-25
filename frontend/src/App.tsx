@@ -30,7 +30,7 @@ type Supplier = { id: number; code: string; name: string; phone: string | null }
 type Item = { id: number; code: string; name: string; model?: string; unit_id: number; consumption_date_basis?: string; supplier_ids?: number[] };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
-type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; production_date: string | null; supplier_id: number | null; supplier_name: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_name: string; item_model?: string; item_code: string; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
+type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; production_date: string | null; supplier_id: number | null; supplier_name: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; lines: ReturnLine[] };
 type ManualReturnLine = { rowId: number; invoiceGroup?: number; item_id: string; quantity: string; unit_price: string; unit_cost: string; external_invoice_no?: string; original_invoice_date?: string };
 
@@ -183,6 +183,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [pieceInspection, setPieceInspection] = useState<Record<number, { inspection_status: string; rejection_reason: string }>>({});
+  const [pieceEditDrafts, setPieceEditDrafts] = useState<Record<number, { piece_code: string; production_date: string; supplier_id: string }>>({});
+  const [lineEditDrafts, setLineEditDrafts] = useState<Record<number, { item_id: string; original_unit_price: string; original_unit_cost: string }>>({});
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementRow[]>([]);
   const [stockSearch, setStockSearch] = useState("");
@@ -372,6 +374,33 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       await openReturn(selected.id); await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعديل أمر المرتجع."); }
     finally { setBusy(false); }
+  };
+
+  const savePieceDetails = async (line: ReturnLine, piece: NonNullable<ReturnLine["pieces"]>[number]) => {
+    const draft = pieceEditDrafts[piece.id] || {
+      piece_code: piece.piece_code,
+      production_date: piece.production_date || "",
+      supplier_id: piece.supplier_id ? String(piece.supplier_id) : "",
+    };
+    await editReturn({
+      action: "update_piece", line_id: line.id, piece_id: piece.id,
+      piece_code: draft.piece_code, production_date: draft.production_date,
+      supplier_id: draft.supplier_id || null,
+    });
+    setPieceEditDrafts(current => { const next = {...current}; delete next[piece.id]; return next; });
+  };
+
+  const saveExternalLine = async (line: ReturnLine) => {
+    const draft = lineEditDrafts[line.id] || {
+      item_id: String(line.item_id),
+      original_unit_price: line.original_unit_price,
+      original_unit_cost: line.original_unit_cost || "",
+    };
+    await editReturn({
+      action: "update_external_line", line_id: line.id, item_id: Number(draft.item_id),
+      original_unit_price: draft.original_unit_price, original_unit_cost: draft.original_unit_cost || null,
+    });
+    setLineEditDrafts(current => { const next = {...current}; delete next[line.id]; return next; });
   };
 
   const removeReturnLine = (line: ReturnLine) => {
