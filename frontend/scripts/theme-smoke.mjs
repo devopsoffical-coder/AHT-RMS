@@ -26,6 +26,8 @@ try{
   await page.evaluate(()=>localStorage.setItem("aht-rms-ui-theme","sand"));
   await page.reload();
   await page.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
+  const loginColors=await page.locator("main").evaluate(el=>({bg:getComputedStyle(el).backgroundColor,expected:getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()}));
+  assert.equal(loginColors.bg,"rgb(244, 238, 228)");
   // Simulate a successful authenticated session in a separate page.
   await page.close();
   const auth=await browser.newPage({viewport:{width:1280,height:900}});
@@ -50,9 +52,15 @@ try{
     assert.equal(await auth.evaluate(()=>localStorage.getItem("aht-rms-ui-theme")),ids[i]);
     const colors=await auth.locator(".panel").first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,fg:getComputedStyle(el).color}));
     assert.notEqual(colors.bg,colors.fg);
+    const primary=await auth.locator(".primary").first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,fg:getComputedStyle(el).color}));
+    const lum=v=>{const a=v.match(/\\d+/g).slice(0,3).map(x=>Number(x)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+    const ratio=(Math.max(lum(primary.bg),lum(primary.fg))+.05)/(Math.min(lum(primary.bg),lum(primary.fg))+.05);
+    assert.ok(ratio>=4.5,"Primary button contrast for "+ids[i]+": "+ratio);
   }
   await auth.reload();
   await auth.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
+  await auth.setViewportSize({width:390,height:844});
+  assert.ok(await auth.locator(".theme-picker").evaluate(el=>el.scrollWidth<=el.clientWidth));
   assert.deepEqual(errors,[]);
   console.log("Theme smoke test passed");
 }finally{await browser?.close();server.kill();}
