@@ -21,7 +21,7 @@ type ReportSummary = { total_returns: number; accepted_quantity: string; rejecte
 type ReportRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; party_name: string; branch_name: string; accepted_quantity: string; rejected_quantity: string; customer_due: string; consumption_total: string; supplier_credit_total: string };
 type ReturnRow = { id: number; return_no: string; return_type: "sales" | "purchase"; status: string; request_date: string; customer: string | null; supplier: string | null; branch: string; source_type?: "invoice" | "manual" };
 type InvoiceLine = { source_line_id: number; item_id: number; item_code: string; item_name: string; item_model?: string; quantity: string; unit_price: string; available_quantity: string };
-type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_name: string; lines: InvoiceLine[] };
+type Invoice = { id: number; invoice_no: string; invoice_date: string; branch_id: number; party_id?: number; party_name: string; lines: InvoiceLine[] };
 type Branch = { id: number; code: string; name: string };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
@@ -174,7 +174,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [warehouseId, setWarehouseId] = useState("");
   const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string}[]>([]);
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
-  useEffect(() => { setSelectedSources({}); if (returnType === "purchase" && warehouseId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}`).then(setCustomerSources).catch(() => setCustomerSources([])); } else setCustomerSources([]); }, [returnType, warehouseId]);
+  const selectedSupplierId = returnType === "purchase" ? (sourceMode === "invoice" ? invoice?.party_id : manualPartyId) : undefined;
+  useEffect(() => { setSelectedSources({}); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(setCustomerSources).catch(() => setCustomerSources([])); } else setCustomerSources([]); }, [returnType, warehouseId, selectedSupplierId]);
   const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>setSelectedSources(p=>({...p,[itemId]:e.target.value}))}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
@@ -322,6 +323,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         no_invoice_reason: sourceMode === "none" ? manualReason : "فاتورة خارجية غير مسجلة داخل النظام", lines
       };
     }
+    if (returnType === "purchase" && (payload.lines as {source_customer_return_line_id?: string | null}[]).some(line => !line.source_customer_return_line_id)) { setError("اختر مصدر مرتجع العميل لكل صنف؛ لا يمكن إرجاع بضاعة عامة للمورد."); return; }
     for (const line of (payload.lines as {item_id?: number; source_line_id?: number; requested_quantity: string; pieces?: PieceInput[]}[])) {
       const itemId = line.item_id || invoice?.lines.find(x => x.source_line_id === line.source_line_id)?.item_id;
       const item = items.find(x => x.id === itemId);
