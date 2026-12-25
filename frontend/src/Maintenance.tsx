@@ -103,7 +103,7 @@ export default function Maintenance() {
 
   const startRestore = () => {
     if (!selected) { setError("اختر نسخة احتياطية أولًا."); return; }
-    if (!window.confirm("سيتم إنشاء نسخة أمان من قاعدة البيانات الحالية ثم استبدال بياناتها بالنسخة المختارة. هل تريد المتابعة؟")) return;
+    if (!window.confirm("سيتم إنشاء نسخة أمان من قاعدة البيانات الحالية ثم استبدالها. لن يتم استعادة المرفقات أو الصور، وقد لا تتطابق مع البيانات المستعادة. هل تريد المتابعة؟")) return;
     void start("restore");
   };
 
@@ -111,7 +111,7 @@ export default function Maintenance() {
     <section className="panel">
       <div className="panel-head">
         <div><span className="eyebrow">BACKUP & RECOVERY</span><h2>النسخ الاحتياطي والاستعادة</h2>
-          <p>العمليات متاحة لمدير النظام فقط. كل نسخة تُفحص باستخدام SHA-256 ويفحص PostgreSQL إمكانية قراءتها قبل اعتمادها.</p>
+          <p>العمليات متاحة لمدير النظام فقط. كل نسخة قاعدة بيانات تُفحص باستخدام SHA-256 ويفحص PostgreSQL إمكانية قراءتها قبل اعتمادها. المرفقات ليست ضمن هذه النسخ.</p>
         </div>
         <button className="secondary" disabled={busy} onClick={() => void load().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث النسخ."))}>تحديث القائمة ↻</button>
       </div>
@@ -121,12 +121,12 @@ export default function Maintenance() {
       <div className="settings-grid">
         <div className="settings-card">
           <strong>إنشاء نسخة احتياطية</strong>
-          <span>نسخة PostgreSQL كاملة بصيغة قابلة للاستعادة، محفوظة في مساحة مستقلة عن بيانات البرنامج.</span>
+          <span>نسخة قاعدة البيانات فقط بصيغة قابلة للاستعادة. لا تشمل المرفقات والصور؛ استخدم أداة النسخ الاحتياطي الكاملة على الخادم لحفظها.</span>
           <button className="primary" disabled={busy} onClick={() => void start("backup")}>إنشاء نسخة الآن</button>
         </div>
         <div className="settings-card">
           <strong>استعادة نسخة محفوظة</strong>
-          <span>يتم التحقق من النسخة المختارة، ثم حفظ نسخة أمان من الوضع الحالي قبل الاستعادة.</span>
+          <span>تستعيد قاعدة البيانات فقط، ولا تستعيد المرفقات أو الصور. يتم حفظ نسخة أمان من قاعدة البيانات الحالية قبل الاستعادة.</span>
           <select value={selected} onChange={e => setSelected(e.target.value)} disabled={busy}>
             <option value="">اختر نسخة احتياطية</option>
             {backups.map(item => <option key={item.id} value={item.id}>{new Date(item.created_at).toLocaleString("ar-EG")} · {item.label} · {formatSize(item.size_bytes)}</option>)}
@@ -135,7 +135,7 @@ export default function Maintenance() {
         </div>
         <div className="settings-card">
           <strong>إعادة ضبط البرنامج بالكامل</strong>
-          <span>ينشئ النظام نسخة احتياطية ويتحقق منها أولًا، ثم يمسح بيانات الشركة والمستخدمين والعمليات. بعد ذلك تظهر صفحة إنشاء أول مستخدم وشركة.</span>
+          <span>ينشئ النظام نسخة احتياطية لقاعدة البيانات فقط ثم يمسح بيانات الشركة والمستخدمين والعمليات. لا تشمل النسخة المرفقات، ولا تحذف العملية ملفات المرفقات من القرص. بعد ذلك تظهر صفحة إنشاء أول مستخدم وشركة.</span>
           <label>اكتب عبارة التأكيد: إعادة ضبط البرنامج
             <input value={confirmation} onChange={e => setConfirmation(e.target.value)} disabled={busy} placeholder="إعادة ضبط البرنامج" />
           </label>
@@ -145,7 +145,7 @@ export default function Maintenance() {
 
       <h3>النسخ الاحتياطية المتاحة ({backups.length})</h3>
       <div className="table-wrap"><table><thead><tr><th>تاريخ النسخة</th><th>الوصف</th><th>الحجم</th><th>التحقق</th><th>معرف النسخة</th><th>تنزيل</th></tr></thead><tbody>
-        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? "سليمة" : "غير معتمدة"}</td><td><code>{item.id}</code></td><td><a className="backup-download" href={`/api/maintenance/backups/${item.id}/download/`}>تنزيل النسخة</a></td></tr>)}
+        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? "سليمة (قاعدة البيانات)" : "غير معتمدة"}</td><td><code>{item.id}</code></td><td><a className="backup-download" href={`/api/maintenance/backups/${item.id}/download/`}>تنزيل النسخة</a></td></tr>)}
         {!backups.length && <tr><td colSpan={6} className="empty">لا توجد نسخ احتياطية حتى الآن.</td></tr>}
       </tbody></table></div>
 
