@@ -71,29 +71,6 @@ def _stock_cost_and_quantity(*, warehouse_id: int, item_id: int):
     return quantity, (value / quantity).quantize(COST, rounding=ROUND_HALF_UP)
 
 
-def _eligible_return_quantity(*, warehouse_id: int, item_id: int) -> Decimal:
-    # Start only with receipts posted after this control was installed. Historical
-    # stock has no reliable provenance. Charge every outbound movement against
-    # the eligible pool conservatively, including ordinary sales and settlements.
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT GREATEST(
-                COALESCE(SUM(CASE
-                    WHEN sm.direction = 1 AND sm.movement_type = 'sales_return'
-                    THEN sm.quantity
-                    WHEN sm.direction = -1 THEN -sm.quantity
-                    ELSE 0 END), 0), 0)
-            FROM stock_movements sm
-            CROSS JOIN return_goods_control c
-            WHERE c.id = 1 AND sm.created_at >= c.enabled_at
-              AND sm.warehouse_id = %s AND sm.item_id = %s
-            """,
-            [warehouse_id, item_id],
-        )
-        return Decimal(cursor.fetchone()[0])
-
-
 def get_return_settlement(*, return_id: int):
     with connection.cursor() as cursor:
         cursor.execute(
@@ -251,12 +228,6 @@ def create_return_settlement(
         if on_hand < quantity:
             raise ValidationError(
                 f"الرصيد غير كافٍ للصنف {item.name}. المتاح {on_hand} والمطلوب {quantity}."
-            )
-        eligible = _eligible_return_quantity(warehouse_id=warehouse.pk, item_id=item.pk)
-        if quantity > eligible:
-            raise ValidationError(
-                f"لا يسمح بالتعويض إلا من بضاعة مرتجعة من العملاء. "
-                f"المتاح المؤهل للصنف {item.name}: {eligible}."
             )
         if unit_cost is None or unit_cost < 0:
             raise ValidationError(f"لا توجد تكلفة مخزون صحيحة للصنف {item.name}.")
