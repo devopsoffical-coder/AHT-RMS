@@ -704,20 +704,35 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
 
-    def test_customer_credit_api_supports_partial_use_and_refund(self):
+    def test_customer_credit_api_supports_partial_use_and_financially_recorded_refund(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_accounts
+                  (code, name, account_type, currency_code, opening_balance, is_active)
+                VALUES (%s, %s, 'cash', 'EGP', 100.00, TRUE)
+                RETURNING id
+                """,
+                [f"API-CA-{self.token}", "Customer Refund Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
         used = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
             "operation": "use", "amount": "30.00",
             "document_reference": "POS-INV-01", "idempotency_key": f"api-use-{self.token}",
         }, format="json")
         self.assertEqual(used.status_code, 200, used.data)
-        refunded = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
+        refund_payload = {
             "operation": "refund", "amount": "20.00",
             "refund_no": f"API-RF-{self.token}", "payment_method": "cash",
+            "financial_account_id": account_id,
             "idempotency_key": f"api-refund-{self.token}",
-        }, format="json")
+        }
+        refunded = self.client.post(f"/api/customers/{self.customer.pk}/credit/", refund_payload, format="json")
         self.assertEqual(refunded.status_code, 200, refunded.data)
+        repeated = self.client.post(f"/api/customers/{self.customer.pk}/credit/", refund_payload, format="json")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
         balance = self.client.get(f"/api/customers/{self.customer.pk}/credit/")
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "50.00")
@@ -733,6 +748,45 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(second_movement["balance_after"], "50.00")
         self.assertEqual(second_movement["refund_no"], f"API-RF-{self.token}")
         self.assertEqual(second_movement["payment_method"], "cash")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT account_id, amount, direction, transaction_type, reference_no "
+                "FROM financial_account_transactions WHERE idempotency_key = %s",
+                [f"customer-credit-cash:api-refund-{self.token}"],
+            )
+            cash_movement = cursor.fetchone()
+            self.assertEqual(cash_movement, (account_id, Decimal("20.00"), -1, "adjustment", f"API-RF-{self.token}"))
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id = %s", [account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("80.00"))
+
+    def test_customer_cash_refund_is_rejected_when_financial_account_balance_is_insufficient(self):
+        self.customer.opening_balance = Decimal("100.00")
+        self.customer.save(update_fields=["opening_balance"])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO financial_accounts
+                  (code, name, account_type, currency_code, opening_balance, is_active)
+                VALUES (%s, %s, 'cash', 'EGP', 5.00, TRUE)
+                RETURNING id
+                """,
+                [f"API-LOW-{self.token}", "Insufficient Refund Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
+        response = self.client.post(f"/api/customers/{self.customer.pk}/credit/", {
+            "operation": "refund", "amount": "20.00",
+            "refund_no": f"API-LOW-RF-{self.token}", "payment_method": "cash",
+            "financial_account_id": account_id,
+            "idempotency_key": f"api-low-refund-{self.token}",
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(CustomerBalanceTransaction.objects.filter(
+            customer=self.customer, transaction_type="cash_refund"
+        ).exists())
+        self.assertEqual(customer_available_credit(customer_id=self.customer.pk), Decimal("100.00"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id = %s", [account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("5.00"))
 
     def test_dashboard_includes_supplier_credit_total(self):
         supplier = Supplier.objects.create(code=f"DASH-S-{self.token}", name="Dashboard Supplier")
