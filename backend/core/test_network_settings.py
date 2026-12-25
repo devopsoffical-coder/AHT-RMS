@@ -1,9 +1,13 @@
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.http import HttpResponse
+from django.test import RequestFactory
 from rest_framework.test import APIClient, APITestCase
 
 from .models import AuditLog
+from .network_middleware import NetworkConfigurationMiddleware
 
 
 class NetworkSettingsApiTests(APITestCase):
@@ -47,6 +51,24 @@ class NetworkSettingsApiTests(APITestCase):
         self.assertTrue(AuditLog.objects.filter(
             entity_type="network_configuration", entity_id=1, action="updated",
         ).exists())
+
+    def test_middleware_loads_database_hosts_before_django_host_validation(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE network_configurations
+                SET allowed_hosts = %s::jsonb, trusted_origins = %s::jsonb
+                WHERE id = 1
+                """,
+                ['["192.168.1.110"]', '["http://192.168.1.110:8081"]'],
+            )
+        NetworkConfigurationMiddleware.invalidate_cache()
+        request = RequestFactory().get("/", HTTP_HOST="192.168.1.110")
+        middleware = NetworkConfigurationMiddleware(lambda req: HttpResponse(req.get_host()))
+        response = middleware(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content.decode(), "192.168.1.110")
+        NetworkConfigurationMiddleware.invalidate_cache()
 
     def test_non_superuser_cannot_read_or_change_network_settings(self):
         read_response = self.operator_client.get("/api/system/network-settings/")
