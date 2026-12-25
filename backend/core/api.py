@@ -128,6 +128,18 @@ class LookupAPIView(APIView):
             rows = Customer.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "suppliers":
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
+        elif kind == "customer-return-stock":
+            warehouse_id = request.query_params.get("warehouse_id")
+            if not warehouse_id:
+                return Response([])
+            sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
+            rows = []
+            for source in sources:
+                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status="posted", return_header__return_type="purchase").aggregate(total=Sum("accepted_quantity"))["total"] or 0
+                remaining = source.accepted_quantity - used
+                if remaining > 0:
+                    rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
+            return Response(rows)
         elif kind == "items":
             rows = Item.objects.filter(is_active=True).values("id", "code", "name", "model", "unit_id")
         else:

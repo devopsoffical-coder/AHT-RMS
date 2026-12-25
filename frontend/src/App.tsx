@@ -24,7 +24,7 @@ type Supplier = { id: number; code: string; name: string; phone: string | null }
 type Item = { id: number; code: string; name: string; model?: string; unit_id: number };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
-type ReturnLine = { id: number; item_name: string; item_model?: string; item_code: string; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
+type ReturnLine = { id: number; item_name: string; item_model?: string; item_code: string; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; lines: ReturnLine[] };
 type ManualReturnLine = { item_id: string; quantity: string; unit_price: string; unit_cost: string };
 
@@ -93,6 +93,10 @@ function DashboardApp() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [warehouseId, setWarehouseId] = useState("");
+  const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string}[]>([]);
+  const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
+  useEffect(() => { setSelectedSources({}); if (returnType === "purchase" && warehouseId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}`).then(setCustomerSources).catch(() => setCustomerSources([])); } else setCustomerSources([]); }, [returnType, warehouseId]);
+  const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>setSelectedSources(p=>({...p,[itemId]:e.target.value}))}><option value="">مرتجع مورد عادي</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
@@ -188,7 +192,7 @@ function DashboardApp() {
     if (sourceMode === "invoice") {
       if (!invoice) { setError("ابحث عن الفاتورة واخترها، أو غيّر مصدر المرتجع إلى بدون فاتورة."); return; }
       const lines = invoice.lines.filter(x => Number(quantities[x.source_line_id] || 0) > 0)
-        .map(x => ({ source_line_id: x.source_line_id, requested_quantity: quantities[x.source_line_id] }));
+        .map(x => ({ source_line_id: x.source_line_id, requested_quantity: quantities[x.source_line_id], source_customer_return_line_id: selectedSources[x.item_id] || null }));
       if (!lines.length) { setError("حدد كمية مرتجع لصنف واحد على الأقل."); return; }
       payload = {
         return_type: returnType, invoice_id: invoice.id, request_date: localDate(),
@@ -200,7 +204,7 @@ function DashboardApp() {
       }
       const lines = manualLines.filter(x => x.item_id && Number(x.quantity) > 0).map(x => ({
         item_id: Number(x.item_id), requested_quantity: x.quantity,
-        unit_price: x.unit_price, unit_cost: x.unit_cost || null
+        unit_price: x.unit_price, unit_cost: x.unit_cost || null, source_customer_return_line_id: selectedSources[Number(x.item_id)] || null
       }));
       if (!lines.length) { setError("أضف صنفًا واحدًا على الأقل وحدد الكمية."); return; }
       if (returnType === "sales" && lines.some(x => !x.unit_cost || Number(x.unit_cost) < 0)) {
@@ -375,7 +379,7 @@ function DashboardApp() {
             <div className="detail-grid"><div><small>نوع المرتجع</small><b>{selected.return_type === "sales" ? "مرتجع مبيعات" : "مرتجع مشتريات"}</b></div><div><small>عدد الأصناف</small><b>{selected.lines.length}</b></div><div><small>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}</small><b>{money(totalDue)}</b></div></div>
             <h3>الأصناف والفحص</h3>
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
-              {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small></td><td>{line.requested_quantity}</td>
+              {selected.lines.map(line => <tr key={line.id}><td><b>{line.item_name}</b><small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small></td><td>{line.requested_quantity}{line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}</td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
                 <td><input disabled={!["received", "inspecting"].includes(selected.status)} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
@@ -418,7 +422,7 @@ function DashboardApp() {
                   </select>
                 </label>
                 <div className="field-hint">{busy ? "جارٍ تحميل الفواتير السابقة..." : invoices.length ? `تم تحميل ${invoices.length} فاتورة مرحلة. اختر الفاتورة لعرض أصنافها.` : "لا توجد فواتير مرحلة من هذا النوع حتى الآن."}</div>
-                {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small></td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
+                {invoice && <><h4>أصناف الفاتورة {invoice.invoice_no}</h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th></tr></thead><tbody>{invoice.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{sourceSelect(line.item_id)}</td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="0.001" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td></tr>)}</tbody></table></div><button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button></>}
               </> : <>
                 <div className="form-grid">
                   <label>{returnType === "sales" ? "العميل" : "المورد"}<select value={manualPartyId} onChange={e => setManualPartyId(e.target.value)}><option value="">اختر {returnType === "sales" ? "العميل" : "المورد"}</option>{(returnType === "sales" ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
