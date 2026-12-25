@@ -847,6 +847,9 @@ class ReturnListCreateAPIView(APIView):
             )
             return Response(_return_data(header), status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            # The exception is converted to an API response inside atomic(); explicitly
+            # roll back header, lines, pieces, sequences and audit writes as one unit.
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", str(exc)))
 
 
