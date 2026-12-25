@@ -235,7 +235,7 @@ class MasterDataAPIView(APIView):
         ).first()
         if rule is None:
             rule = ItemConsumptionRule.objects.create(
-                item=item, effective_from=date.today(), after_month_12_mode="manual"
+                item=item, effective_from=timezone.localdate(), after_month_12_mode="manual"
             )
         existing = set(rule.tiers.values_list("month_number", flat=True))
         ItemConsumptionTier.objects.bulk_create([
@@ -295,7 +295,10 @@ class MasterDataAPIView(APIView):
             if kind == "items":
                 self._save_item_suppliers(obj, supplier_ids)
                 self._ensure_item_consumption_rule(obj)
-            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": {k: str(v) for k, v in values.items()}})
+            audit_values = {k: str(v) for k, v in values.items()}
+            if kind == "items" and supplier_ids is not None:
+                audit_values["supplier_ids"] = supplier_ids
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="created", details={"values": audit_values})
             return Response(self._serialize(kind, obj), status=201)
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
             transaction.set_rollback(True)
@@ -324,7 +327,10 @@ class MasterDataAPIView(APIView):
             if kind == "items":
                 self._save_item_suppliers(obj, supplier_ids)
                 self._ensure_item_consumption_rule(obj)
-            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": list(values.keys())})
+            changed_fields = list(values.keys())
+            if kind == "items" and "supplier_ids" in request.data:
+                changed_fields.append("supplier_ids")
+            AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="updated", details={"fields": changed_fields})
             return Response(self._serialize(kind, obj))
         except (ValueError, TypeError, ValidationError, IntegrityError) as exc:
             transaction.set_rollback(True)
@@ -342,6 +348,7 @@ class MasterDataAPIView(APIView):
             AuditLog.objects.create(entity_type=kind, entity_id=obj.pk, action="deactivated", details={})
             return Response({"deactivated": True})
         except (ValueError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return _error(getattr(exc, "message", "تعذر إيقاف السجل."))
 
 
