@@ -98,6 +98,8 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             return_no=f"RET-{self.token}", return_type="sales",
             customer=self.customer, branch=self.branch, warehouse=self.warehouse,
             request_date=date(2098, 7, 1),
+            original_invoice_date=date(2098, 6, 1),
+            no_invoice_reason="اختبار فاتورة خارجية",
         )
         line = ReturnLine.objects.create(
             return_header=header, item=self.item, requested_quantity=Decimal("1"),
@@ -1033,10 +1035,10 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             "no_invoice_reason": "External invoices",
             "lines": [
                 {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "20",
-                 "unit_cost": "7", "external_invoice_no": "EXT-001",
+                 "unit_cost": "7", "pieces": [{}], "external_invoice_no": "EXT-001",
                  "original_invoice_date": "2026-01-10"},
                 {"item_id": other.pk, "requested_quantity": "1", "unit_price": "30",
-                 "unit_cost": "9", "external_invoice_no": "EXT-002",
+                 "unit_cost": "9", "pieces": [{}], "external_invoice_no": "EXT-002",
                  "original_invoice_date": "2026-01-20"},
             ],
         }, format="json")
