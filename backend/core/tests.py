@@ -175,6 +175,47 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             [1, 2, 3, 4, 5, 6],
         )
 
+    def test_item_master_data_saves_optional_category_and_company_links(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import MasterDataAPIView
+        from .models import ItemSupplierLink
+
+        supplier = Supplier.objects.create(code=f"SUP-{self.token}", name="Linked Company")
+        user = get_user_model().objects.create_superuser(
+            username="item-company-" + self.token, email="", password="test-password"
+        )
+        factory = APIRequestFactory()
+        create = factory.post(
+            "/api/master-data/items/",
+            {
+                "name": "Optional Category Item",
+                "unit_id": self.item.unit_id,
+                "category_id": "",
+                "warranty_months": 6,
+                "consumption_date_basis": "invoice",
+                "supplier_ids": [supplier.pk],
+            },
+            format="json",
+        )
+        force_authenticate(create, user=user)
+        response = MasterDataAPIView.as_view()(create, kind="items")
+        self.assertEqual(response.status_code, 201, response.data)
+        item = Item.objects.get(pk=response.data["id"])
+        self.assertIsNone(item.category_id)
+        self.assertEqual(list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True)), [supplier.pk])
+        rule = ItemConsumptionRule.objects.get(item=item, is_active=True)
+        self.assertEqual(list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)), [1, 2, 3, 4, 5, 6])
+
+        update = factory.patch(
+            f"/api/master-data/items/{item.pk}/", {"supplier_ids": []}, format="json"
+        )
+        force_authenticate(update, user=user)
+        updated = MasterDataAPIView.as_view()(update, kind="items", object_id=item.pk)
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(ItemSupplierLink.objects.filter(item=item, is_active=True).count(), 0)
+        self.assertEqual(ItemSupplierLink.objects.filter(item=item, supplier=supplier, is_active=False).count(), 1)
+
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
