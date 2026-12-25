@@ -58,6 +58,8 @@ def _normalize_origin(value, allowed_hosts):
         port = parsed.port
     except ValueError as exc:
         raise ValueError(str(exc)) from exc
+    if port == 0:
+        raise ValueError("رقم المنفذ يجب أن يكون بين 1 و65535.")
     if host not in allowed_hosts:
         raise ValueError(f"أضف العنوان {host} إلى قائمة الأجهزة المسموح بها أولًا.")
     netloc = f"[{host}]" if ":" in host else host
