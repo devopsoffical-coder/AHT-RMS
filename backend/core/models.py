@@ -416,6 +416,10 @@ class ReturnPieceDetail(TimeStampedModel):
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id", blank=True, null=True)
     inspection_status = models.CharField(max_length=12, choices=INSPECTION_CHOICES, default="pending")
     rejection_reason = models.TextField(blank=True, null=True)
+    elapsed_months = models.IntegerField(blank=True, null=True)
+    consumption_type = models.CharField(max_length=10, blank=True, null=True)
+    consumption_amount = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True)
+    manual_reason = models.TextField(blank=True, null=True)
 
     class Meta:
         managed = False
