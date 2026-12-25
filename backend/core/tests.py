@@ -62,6 +62,24 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_piece_codes_increment_to_six_digits(self):
+        from .api import _next_piece_code
+        first = _next_piece_code(date(2098, 7, 1))
+        second = _next_piece_code(date(2098, 7, 1))
+        self.assertRegex(first, r"^98-07-\\d{6}$")
+        self.assertEqual(int(second[-6:]), int(first[-6:]) + 1)
+
+    def test_manual_piece_code_validation(self):
+        from .api import _prepare_return_pieces
+        pieces = _prepare_return_pieces(
+            [{"piece_code": "98-07-000150"}], self.item.pk, Decimal("1"), date(2098, 7, 1)
+        )
+        self.assertEqual(pieces[0]["piece_code"], "98-07-000150")
+        with self.assertRaises(ValueError):
+            _prepare_return_pieces(
+                [{"piece_code": "98-07-150"}], self.item.pk, Decimal("1"), date(2098, 7, 1)
+            )
+
     def test_item_model_is_optional_persistent_and_searchable(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
