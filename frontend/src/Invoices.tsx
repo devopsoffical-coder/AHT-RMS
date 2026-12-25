@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-type Option = { id: number; code: string; name: string; branch_id?: number };
+type Option = { id: number; code: string; name: string; branch_id?: number  model?: string };
 type InvoiceRow = { id: number; invoice_no: string; invoice_type: "sales" | "purchase"; invoice_date: string; status: string; party_name: string; branch_name: string; total_amount: string; line_count: number };
 type Line = { item_id: string; quantity: string; price: string };
 function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
@@ -96,7 +96,7 @@ export default function Invoices() {
     <h3>إنشاء فاتورة جديدة</h3>
     <p className="muted">رقم الفاتورة يتم إنشاؤه تلقائيًا عند الحفظ.</p>
     <div className="form-grid">
-      <label>{kind==="sales"?"العميل":"المورد"}<select value={partyId} onChange={e=>setPartyId(e.target.value)}><option value="">— اختر —</option>{(kind==="sales"?customers:suppliers).map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
+      <label>{kind==="sales"?"العميل":"المورد"}<select value={partyId} onChange={e=>setPartyId(e.target.value)}><option value="">— اختر —</option>{(kind==="sales"?customers:suppliers).map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}{"model" in x && x.model ? ` · ${x.model}` : ""}</option>)}</select></label>
       <label>الفرع<select value={branchId} onChange={e=>setBranchId(e.target.value)}><option value="">— اختر —</option>{branches.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
       <label>{kind==="purchase"?"مخزن الاستلام":"مخزن الصرف"}<select value={warehouseId} onChange={e=>setWarehouseId(e.target.value)}><option value="">— اختر —</option>{warehouses.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
       <label>تاريخ الفاتورة<input type="date" value={invoiceDate} onChange={e=>setInvoiceDate(e.target.value)}/></label>
