@@ -589,7 +589,8 @@ def refund_supplier_credit(
 @transaction.atomic
 def receive_supplier_credit_settlement(
     *, supplier_id: int, cash_amount: Decimal, payment_method: str,
-    document_reference: str, goods_lines: list[dict], idempotency_key: str,
+    financial_account_id: int | None, document_reference: str,
+    goods_lines: list[dict], idempotency_key: str,
 ):
     """Receive replacement goods and/or cash against an existing supplier credit."""
     if not idempotency_key or len(idempotency_key) > 70:
@@ -601,8 +602,10 @@ def receive_supplier_credit_settlement(
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
     if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
         raise ValidationError("طريقة استلام النقد غير صحيحة.")
-    if cash == ZERO and payment_method:
-        raise ValidationError("لا تحدد طريقة دفع عند عدم وجود مبلغ نقدي.")
+    if cash > ZERO and not financial_account_id:
+        raise ValidationError("اختر حساب الخزينة أو البنك الذي استلم النقدية.")
+    if cash == ZERO and (payment_method or financial_account_id):
+        raise ValidationError("لا تحدد حسابًا أو طريقة دفع عند عدم وجود مبلغ نقدي.")
 
     if not isinstance(goods_lines, list):
         raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
