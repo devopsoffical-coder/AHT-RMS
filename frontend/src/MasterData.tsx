@@ -70,6 +70,39 @@ function ItemConsumptionEditor({ itemId, warranty }: { itemId: number; warranty:
     {policy && <p className="muted">الإعداد الحالي يبدأ من {policy.effective_from}</p>}
   </div>;
 }
+function ItemCompanies({ suppliers, selected, onChange }: { suppliers: Row[]; selected: number[]; onChange: (ids: number[]) => void }) {
+  const [query, setQuery] = useState("");
+  const [choice, setChoice] = useState("");
+  const available = suppliers.filter(s => !selected.includes(Number(s.id)) && String(s.name).toLowerCase().includes(query.trim().toLowerCase()));
+  const names = new Map(suppliers.map(s => [Number(s.id), String(s.name)]));
+  const add = () => {
+    const id = Number(choice);
+    if (choice && available.some(s => Number(s.id) === id)) {
+      onChange([...selected, id]);
+      setChoice("");
+      setQuery("");
+    }
+  };
+  return <div role="group" aria-label="الشركات المرتبطة بالصنف" style={{border:"1px solid #7776",borderRadius:8,padding:12,display:"grid",gap:8,alignContent:"start"}}>
+    <div style={{display:"flex",justifyContent:"space-between",gap:8}}><strong>الشركات المرتبطة</strong><span className="muted">{selected.length} شركات</span></div>
+    <input aria-label="بحث عن شركة" placeholder="ابحث عن شركة..." value={query} onChange={e=>{setQuery(e.target.value);setChoice("");}}/>
+    <div style={{display:"flex",gap:8}}>
+      <select aria-label="اختر شركة" value={choice} onChange={e=>setChoice(e.target.value)} style={{minWidth:0,flex:1}}>
+        <option value="">{available.length ? "اختر الشركة" : "لا توجد شركات متاحة"}</option>
+        {available.map(s=><option key={String(s.id)} value={String(s.id)}>{String(s.name)}</option>)}
+      </select>
+      <button type="button" className="secondary" disabled={!choice} onClick={add}>+ إضافة</button>
+    </div>
+    <div style={{maxHeight:160,overflowY:"auto",border:"1px solid #7774",borderRadius:6}}>
+      {!selected.length && <p className="muted" style={{padding:8,margin:0}}>لم تتم إضافة شركات.</p>}
+      {selected.map(id=><div key={id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:8,borderBottom:"1px solid #7773"}}>
+        <span>{names.get(id) || "شركة غير نشطة (#"+id+")"}</span>
+        <button type="button" className="secondary" aria-label={"إزالة "+(names.get(id)||id)} onClick={()=>onChange(selected.filter(x=>x!==id))}>إزالة</button>
+      </div>)}
+    </div>
+    {!suppliers.length && <span className="muted">أضف شركة من البيانات الأساسية أولًا.</span>}
+  </div>;
+}
 export default function MasterData() {
   const [kind, setKind] = useState<Kind>("items");
   const [rows, setRows] = useState<Row[]>([]);
@@ -150,8 +183,8 @@ export default function MasterData() {
     <h3>{editing === null ? "إضافة سجل جديد" : `تعديل السجل رقم ${editing}`}</h3>
     {kind !== "categories" && <p className="muted">سيتم إنشاء الكود تلقائيًا عند الحفظ، ولا تحتاج إلى إدخاله يدويًا.</p>}
     <div className="form-grid">
-      {fields[kind].map(field => <label key={field.key}>{field.label}
-        {field.type === "suppliers" ? <div role="group" aria-label="الشركات المرتبطة">{suppliers.length === 0 && <span className="muted">لا توجد شركات نشطة. أضف شركة من البيانات الأساسية أولًا.</span>}{suppliers.map(option => { const id = Number(option.id); const selected = (Array.isArray(form[field.key]) ? form[field.key] as number[] : []).map(Number); return <label key={String(option.id)}><input type="checkbox" checked={selected.includes(id)} onChange={e => setForm(p => { const current = (Array.isArray(p[field.key]) ? p[field.key] as number[] : []).map(Number); return {...p,[field.key]:e.target.checked ? [...new Set([...current,id])] : current.filter(value=>value!==id)}; })}/>{String(option.name)}</label>; })}</div>
+      {fields[kind].map(field => <div key={field.key}><span>{field.label}</span>
+        {field.type === "suppliers" ? <ItemCompanies suppliers={suppliers} selected={Array.isArray(form[field.key]) ? (form[field.key] as number[]).map(Number) : []} onChange={ids=>setForm(p=>({...p,[field.key]:ids}))}/>
         : field.type === "basis" ? <select value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
         : field.type === "checkbox" ? <input type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
@@ -159,7 +192,7 @@ export default function MasterData() {
             <option value="">— اختر —</option>{(field.type === "category" ? categories : field.type === "unit" ? units : branches).map(option => <option key={String(option.id)} value={String(option.id)}>{String(option.code ? String(option.code) + " · " : "")}{String(option.name)}</option>)}
           </select>
         : <input required={field.required} type={field.type || "text"} step={field.key === "warranty_months" ? "1" : field.type === "number" ? "0.01" : undefined} min={field.key === "warranty_months" ? "1" : undefined} max={field.key === "warranty_months" ? "36" : undefined} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}/>}
-      </label>)}
+      </div>)}
     </div>
     <div className="quick-actions"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? "جارٍ الحفظ..." : editing === null ? "حفظ وإضافة" : "حفظ التعديلات"}</button>
       {editing !== null && <button className="secondary" onClick={() => {setEditing(null);setForm(empty(kind));}}>إلغاء التعديل</button>}</div>
