@@ -18,12 +18,10 @@ class RMSRolePermission(BasePermission):
         if path.startswith("/api/dashboard/") or path.startswith("/api/reports/"):
             required = "core.view_returnheader"
         elif path.startswith("/api/returns/"):
-            required = {
-                "GET": "core.view_returnheader",
-                "POST": "core.add_returnheader",
-                "PATCH": "core.change_returnheader",
-                "PUT": "core.change_returnheader",
-            }.get(method)
+            if path.rstrip("/") == "/api/returns" and method == "POST":
+                required = "core.add_returnheader"
+            else:
+                required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
         elif path.startswith("/api/invoices/") or path.startswith("/api/invoice-management/"):
             choices = ["core.view_salesinvoice", "core.view_purchaseinvoice"] if method == "GET" else ["core.add_salesinvoice", "core.add_purchaseinvoice", "core.change_salesinvoice", "core.change_purchaseinvoice"]
             return any(user.has_perm(code) for code in choices)
