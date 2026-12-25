@@ -625,8 +625,8 @@ function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
   };
 
   return (
-    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
-      <form onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
+    <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
           <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT RMS</h1>
@@ -709,8 +709,8 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
-      <form onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
+    <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
         <div style={{ textAlign: "center", marginBottom: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
           <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT RMS</h1>
@@ -760,7 +760,7 @@ export default function App() {
   useEffect(() => { void checkSession(); }, [checkSession]);
 
   if (authenticated === null || setupRequired === null) {
-    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
+    return <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
   }
   if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
