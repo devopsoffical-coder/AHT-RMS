@@ -142,7 +142,7 @@ class MasterDataAPIView(APIView):
         "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
         "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
         "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
-        "items": (Item, ("code", "barcode", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
+        "items": (Item, ("code", "barcode", "model", "name", "category_id", "unit_id", "is_active", "track_lot"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
         "units": (Unit, ("code", "name"), ("name",)),
     }
@@ -161,7 +161,7 @@ class MasterDataAPIView(APIView):
         if kind in ("customers", "suppliers"):
             return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
         if kind == "items":
-            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot}
         if kind == "categories":
             return {"id": obj.pk, "name": obj.name}
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
@@ -176,7 +176,7 @@ class MasterDataAPIView(APIView):
                 rows = rows.filter(branch_id=request.query_params["branch_id"])
             if kind == "items" and request.query_params.get("search"):
                 term = request.query_params["search"].strip()
-                rows = rows.filter(models.Q(code__icontains=term) | models.Q(name__icontains=term) | models.Q(barcode__icontains=term))
+                rows = rows.filter(models.Q(code__icontains=term) | models.Q(name__icontains=term) | models.Q(barcode__icontains=term) | models.Q(model__icontains=term))
             if kind == "warehouses":
                 rows = rows.select_related("branch")
             if kind == "items":
@@ -205,6 +205,9 @@ class MasterDataAPIView(APIView):
                 get_object_or_404(Unit, pk=values["unit_id"])
                 if values.get("category_id"):
                     get_object_or_404(ItemCategory, pk=values["category_id"])
+            if kind == "items" and "model" in values:
+                values["model"] = str(values["model"] or "").strip()
+                if len(values["model"]) > 100: return _error("الطراز يجب ألا يتجاوز 100 حرف.")
             if "opening_balance" in values:
                 values["opening_balance"] = _decimal(values["opening_balance"], "الرصيد الافتتاحي")
                 if values["opening_balance"] < 0:
