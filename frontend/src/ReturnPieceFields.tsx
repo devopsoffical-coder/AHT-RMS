@@ -7,6 +7,8 @@ export default function ReturnPieceFields({ item, quantity, pieces, onChange, su
   item?: PieceItem; quantity: string; pieces?: PieceInput[]; onChange: (pieces: PieceInput[] | undefined) => void; suppliers: PieceSupplier[];
 }) {
   const count = Number(quantity);
+  const now = new Date();
+  const prefix = `${String(now.getFullYear()).slice(-2)}-${String(now.getMonth()+1).padStart(2,"0")}-`;
   const valid = Number.isInteger(count) && count > 0 && count <= 100;
   const required = item?.consumption_date_basis === "production";
   const enabled = required || pieces !== undefined;
@@ -19,7 +21,7 @@ export default function ReturnPieceFields({ item, quantity, pieces, onChange, su
     {enabled && valid && <>
       {Array.from({length: count}, (_,i) => pieces?.[i] || emptyPiece()).map((piece,i) => <div className="form-grid" key={i}>
         <strong>القطعة {i+1}</strong>
-        <label>كود القطعة<input value={piece.piece_code} placeholder="تلقائي أو يدوي: 26-01-000001" maxLength={12} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,piece_code:e.target.value};onChange(next);}}/></label>
+        <label>كود القطعة — {prefix}<input inputMode="numeric" pattern="[0-9]{6}" value={piece.piece_code.startsWith(prefix) ? piece.piece_code.slice(6) : ""} placeholder="000001 أو تلقائي" maxLength={6} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());const suffix=e.target.value.replace(/[^0-9]/g,"").slice(0,6);next[i]={...piece,piece_code:suffix ? prefix+suffix.padStart(6,"0") : ""};onChange(next);}}/></label>
         <label>تاريخ الإنتاج<input type="date" required={required} value={piece.production_date} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,production_date:e.target.value};onChange(next);}}/></label>
         {options.length > 0 && <label>المورد<select value={piece.supplier_id} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,supplier_id:e.target.value};onChange(next);}}><option value="">اختر المورد</option>{options.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
       </div>)}
