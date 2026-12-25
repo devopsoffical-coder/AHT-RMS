@@ -7,6 +7,7 @@ import FinancialAccounts from "./FinancialAccounts";
 import Maintenance from "./Maintenance";
 import AIAssistant from "./AIAssistant";
 import ReturnSettlements from "./ReturnSettlements";
+import { themes, readTheme, applyTheme } from "./themes";
 
 type Summary = { received_returns: number; inspecting_returns: number; pending_customer_due: string; customer_credit_total: string; supplier_credit_total: string };
 type StockRow = { branch_id: number; branch_name: string; warehouse_id: number; warehouse_name: string; item_id: number; item_code: string; item_name: string; on_hand_quantity: string };
@@ -52,6 +53,7 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 function DashboardApp() {
+  const [theme, setTheme] = useState(readTheme);
   const [tab, setTab] = useState("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [returns, setReturns] = useState<ReturnRow[]>([]);
@@ -503,6 +505,7 @@ function DashboardApp() {
         ) : tab === "settings" ? (
           <section className="panel settings-hub">
             <div className="panel-head"><div><span className="eyebrow">SYSTEM SETTINGS</span><h2>إعدادات النظام</h2><p>الوصول إلى البيانات والسياسات التي تتحكم في تشغيل نظام المرتجعات.</p></div></div>
+            <div className="theme-settings"><h3>ثيم الواجهة</h3><p className="muted">اختر ألوان الواجهة بالكامل. يتم حفظ اختيارك على هذا المتصفح.</p><div className="theme-picker">{themes.map(t => <button key={t.id} type="button" className="theme-option" aria-pressed={theme === t.id} onClick={() => { setTheme(t.id); applyTheme(t.id); }}><span className="theme-swatch" style={{background:t.color}}/><span><strong>{t.name}</strong><small>{t.description}</small></span></button>)}</div></div>
             <div className="settings-grid">
               <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>
               <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>
@@ -622,8 +625,8 @@ function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
   };
 
   return (
-    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
-      <form onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
+    <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
           <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT RMS</h1>
@@ -706,8 +709,8 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
-      <form onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
+    <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "linear-gradient(135deg,#101b32,#172b49)", direction: "rtl" }}>
+      <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
         <div style={{ textAlign: "center", marginBottom: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
           <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT RMS</h1>
@@ -732,6 +735,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 }
 
 export default function App() {
+  useEffect(() => { applyTheme(readTheme()); }, []);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
@@ -756,14 +760,14 @@ export default function App() {
   useEffect(() => { void checkSession(); }, [checkSession]);
 
   if (authenticated === null || setupRequired === null) {
-    return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
+    return <main className="auth-screen" style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#64748b" }}>جارٍ التحقق من حالة البرنامج...</main>;
   }
   if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
 
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, alignItems: "center", padding: "8px 24px", background: "#10243b", color: "#fff", direction: "rtl" }}>
+      <div className="session-bar">
         <span style={{ fontSize: 13 }}>تم تسجيل الدخول</span>
         <button onClick={async () => {
           const token = readCsrfToken();
