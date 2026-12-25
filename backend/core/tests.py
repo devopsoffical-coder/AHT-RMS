@@ -1241,6 +1241,24 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(first.original_invoice_date, date(2026, 1, 3))
         self.assertEqual(header.external_invoice_no, "EXT-NEW")
         self.assertEqual(header.original_invoice_date, date(2026, 1, 3))
+        line_update = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"update_external_line", "line_id":first.pk, "item_id":second_item.pk,
+            "original_unit_price":"21.00", "original_unit_cost":"8.0000",
+        }, format="json")
+        self.assertEqual(line_update.status_code, 200, line_update.data)
+        first.refresh_from_db()
+        self.assertEqual(first.item_id, second_item.pk)
+        self.assertEqual(first.original_unit_price, Decimal("21.00"))
+        self.assertEqual(first.original_unit_cost, Decimal("8.0000"))
+        piece = first.pieces.get()
+        piece_update = self.client.patch(f"/api/returns/{header.pk}/", {
+            "action":"update_piece", "line_id":first.pk, "piece_id":piece.pk,
+            "piece_code":"26-02-123456", "production_date":"2026-01-02",
+        }, format="json")
+        self.assertEqual(piece_update.status_code, 200, piece_update.data)
+        piece.refresh_from_db()
+        self.assertEqual(piece.piece_code, "26-02-123456")
+        self.assertEqual(piece.production_date, date(2026, 1, 2))
         removed = self.client.patch(f"/api/returns/{header.pk}/", {
             "action":"remove_invoice", "external_invoice_no":"EXT-NEW",
             "original_invoice_date":"2026-01-03",
