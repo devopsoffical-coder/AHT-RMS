@@ -1003,6 +1003,23 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("مرتجع العميل", response.data["error"])
 
+    def test_return_creation_rolls_back_header_lines_and_pieces_on_late_failure(self):
+        from unittest.mock import patch
+        from .models import ReturnPieceDetail
+        return_no = f"ROLLBACK-{self.token}"
+        with patch("core.api.AuditLog.objects.create", side_effect=ValueError("simulated audit failure")):
+            response = self.client.post("/api/returns/", {
+                "return_type": "sales", "invoice_id": self.invoice.pk,
+                "return_no": return_no, "request_date": "2026-02-10",
+                "warehouse_id": self.warehouse.pk,
+                "lines": [{"source_line_id": self.invoice_line.pk,
+                           "requested_quantity": "1", "pieces": [{}]}],
+            }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ReturnHeader.objects.filter(return_no=return_no).exists())
+        self.assertFalse(ReturnLine.objects.filter(return_header__return_no=return_no).exists())
+        self.assertFalse(ReturnPieceDetail.objects.filter(return_line__return_header__return_no=return_no).exists())
+
     def test_invalid_return_quantity_does_not_leave_a_header(self):
         return_no = f"API-BAD-{self.token}"
         response = self.client.post("/api/returns/", {
