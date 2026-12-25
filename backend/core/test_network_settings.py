@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.http import HttpResponse
@@ -68,6 +69,7 @@ class NetworkSettingsApiTests(APITestCase):
         response = middleware(request)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content.decode(), "192.168.1.110")
+        self.assertIn("http://192.168.1.110:8081", settings.CSRF_TRUSTED_ORIGINS)
         NetworkConfigurationMiddleware.invalidate_cache()
 
     def test_non_superuser_cannot_read_or_change_network_settings(self):
