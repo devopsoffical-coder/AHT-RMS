@@ -269,7 +269,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       });
       setManualInputs(initialManual); setPieceManualInputs({});
       setInspection(initialInspection);
-      setPieceInspection(Object.fromEntries(data.lines.flatMap(line => (line.pieces || []).map(piece => [piece.id, { inspection_status: piece.inspection_status, rejection_reason: piece.rejection_reason || "" }])));
+      setPieceInspection(Object.fromEntries(data.lines.flatMap(line => (line.pieces || []).map(piece => [piece.id, { inspection_status: piece.inspection_status, rejection_reason: piece.rejection_reason || "" }]))));
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
   };
 
