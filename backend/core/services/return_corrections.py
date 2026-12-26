@@ -230,10 +230,22 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
         if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0:
             restore_zero_quantity_policy(line=line, calculation=calc)
-        pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
-            return_line=line, inspection_status="accepted").order_by("pk"))
-        if pieces and Decimal(len(pieces)) != line.accepted_quantity:
-            raise ValidationError("عدد القطع المقبولة لا يطابق الكمية.")
+        all_pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
+            return_line=line).order_by("pk"))
+        pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
+        if all_pieces:
+            rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
+            pending_pieces = [piece for piece in all_pieces if piece.inspection_status == "pending"]
+            if pending_pieces:
+                raise ValidationError("لا يمكن تصحيح سطر يحتوي على قطع لم يكتمل فحصها.")
+            if Decimal(len(all_pieces)) != line.requested_quantity:
+                raise ValidationError("عدد سجلات القطع لا يطابق الكمية المطلوبة في السطر.")
+            if Decimal(len(pieces)) != line.accepted_quantity:
+                raise ValidationError("عدد القطع المقبولة لا يطابق الكمية المقبولة في السطر.")
+            if Decimal(len(rejected_pieces)) != line.rejected_quantity:
+                raise ValidationError("عدد القطع المرفوضة لا يطابق الكمية المرفوضة في السطر.")
+            if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
+                raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
         gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
             price=price, calculation=calc, pieces=pieces)
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
