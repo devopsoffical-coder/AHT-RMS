@@ -107,22 +107,24 @@ def maintenance_start(request):
 
     job_id = uuid.uuid4().hex
     job_path = JOB_DIR / f"{job_id}.json"
-    job_path.write_text(json.dumps({
-        "job_id": job_id, "action": action, "status": "queued",
-        "message": "تم إرسال العملية إلى الخادم."
-    }, ensure_ascii=False), encoding="utf-8")
     args = [sys.executable, "manage.py", "rms_maintenance", action, "--job-id", job_id]
     if action == "restore":
         args.extend(["--backup-id", payload["backup_id"]])
     try:
+        # Publish a complete JSON document before starting the worker.
+        temp_path = JOB_DIR / f"{job_id}.tmp"
+        temp_path.write_text(json.dumps({
+            "job_id": job_id, "action": action, "status": "queued",
+            "message": "تم إرسال العملية إلى الخادم."
+        }, ensure_ascii=False), encoding="utf-8")
+        temp_path.replace(job_path)
         subprocess.Popen(args, cwd=Path(__file__).resolve().parents[1], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception as exc:
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return JsonResponse({"error": f"تعذر بدء العملية: {exc}"}, status=500)
+    except (OSError, ValueError) as exc:
+        lock_path.unlink(missing_ok=True)
+        job_path.unlink(missing_ok=True)
+        (JOB_DIR / f"{job_id}.tmp").unlink(missing_ok=True)
+        return JsonResponse({"error": "تعذر بدء عملية الصيانة. راجع إعدادات مجلد النسخ وسجل الخادم."}, status=500)
     return JsonResponse({"job_id": job_id, "status": "queued"}, status=202)
 
 
