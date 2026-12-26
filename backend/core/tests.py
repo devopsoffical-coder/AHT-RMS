@@ -87,6 +87,37 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_admin_external_reference_correction_targets_only_matching_date(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnDetailAPIView
+        header = ReturnHeader.objects.create(return_no=f"REF-{self.token}", return_type="sales",
+            customer=self.customer, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 3, 1), original_invoice_date=date(2026, 1, 1),
+            external_invoice_no="EXT-SAME", no_invoice_reason="خارجي")
+        first = ReturnLine.objects.create(return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, original_invoice_date=date(2026, 1, 1), external_invoice_no="EXT-SAME")
+        second = ReturnLine.objects.create(return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, original_invoice_date=date(2026, 2, 1), external_invoice_no="EXT-SAME")
+        factory = APIRequestFactory()
+        payload = {"action": "admin_correct_external_reference", "old_external_invoice_no": "EXT-SAME",
+            "original_invoice_date": "2026-02-01", "external_invoice_no": "EXT-NEW", "reason": "تصحيح"}
+        ordinary = MagicMock(is_authenticated=True, is_superuser=False)
+        ordinary.has_perm.return_value = True
+        request = factory.patch("/", payload, format="json")
+        force_authenticate(request, user=ordinary)
+        self.assertEqual(ReturnDetailAPIView.as_view()(request, return_id=header.pk).status_code, 403)
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        request = factory.patch("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        self.assertEqual(ReturnDetailAPIView.as_view()(request, return_id=header.pk).status_code, 200)
+        first.refresh_from_db(); second.refresh_from_db(); header.refresh_from_db()
+        self.assertEqual(first.external_invoice_no, "EXT-SAME")
+        self.assertEqual(second.external_invoice_no, "EXT-NEW")
+        self.assertEqual(header.external_invoice_no, "EXT-SAME")
+        audit = AuditLog.objects.get(entity_type="return", entity_id=header.pk, action="admin_external_reference_corrected")
+        self.assertEqual(audit.details["line_ids"], [second.pk])
+        self.assertEqual(audit.details["original_invoice_date"], "2026-02-01")
+
     def test_admin_notes_correction_records_old_new_reason_and_rejects_non_admin(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ReturnDetailAPIView
