@@ -117,8 +117,6 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
                 piece.supplier_id = next(iter(active_suppliers))
             else:
                 raise ValidationError(f"القطعة {piece.piece_code}: اختر الشركة المسؤولة عن القطعة.")
-        if status == "accepted" and line.item.consumption_date_basis == "production" and not piece.production_date:
-            raise ValidationError(f"القطعة {piece.piece_code}: تاريخ الإنتاج مطلوب قبل قبول القطعة.")
         piece.inspection_status = status
         piece.rejection_reason = reason if status == "rejected" else None
         piece.save(update_fields=["inspection_status", "rejection_reason", "supplier"])
@@ -145,6 +143,8 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, in
         start_date = piece.production_date if basis == "production" else invoice_date
         if not start_date:
             raise ValidationError(f"القطعة {piece.piece_code}: تاريخ الإنتاج مطلوب.")
+        if start_date > calculation_date:
+            raise ValidationError(f"القطعة {piece.piece_code}: تاريخ بداية الاستهلاك بعد تاريخ الحساب.")
         elapsed = _months_elapsed(start_date, calculation_date)
         elapsed_values.append(elapsed)
         if elapsed > 12:
