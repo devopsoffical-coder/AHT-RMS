@@ -23,6 +23,7 @@ from .models import (
 )
 from .services.invoices import post_invoice
 from .services.returns import (
+    _months_elapsed, money,
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
@@ -105,7 +106,7 @@ def _return_data(header):
             "original_unit_price": str(line.original_unit_price),
             "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
-            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason} for p in line.pieces.select_related("supplier").all().order_by("id")],
+            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason, "consumption_date_basis": p.consumption_date_basis or line.item.consumption_date_basis, "consumption_amount": str(p.consumption_amount) if p.consumption_amount is not None else None} for p in line.pieces.select_related("supplier").all().order_by("id")],
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
@@ -917,6 +918,37 @@ class ReturnDetailAPIView(APIView):
     def get(self, request, return_id):
         header = get_object_or_404(ReturnHeader, pk=return_id)
         return Response(_return_data(header))
+
+    def post(self, request, return_id):
+        header = get_object_or_404(ReturnHeader, pk=return_id)
+        if header.status != "inspecting" or header.return_type != "sales":
+            return _error("المعاينة متاحة أثناء فحص مرتجع المبيعات فقط.")
+        try:
+            piece = get_object_or_404(ReturnPieceDetail.objects.select_related("return_line__item"), pk=int(request.data["piece_id"]), return_line__return_header=header)
+            line = piece.return_line
+            basis = request.data.get("date_basis")
+            if basis not in ("invoice", "production"):
+                raise ValueError("نوع تاريخ الاستهلاك غير صحيح.")
+            calc_date = date.fromisoformat(str(request.data["calculation_date"]))
+            invoice_date = line.original_invoice_date or header.original_invoice_date or header.request_date
+            if line.original_invoice_line_id:
+                invoice_date = SalesInvoiceLine.objects.get(pk=line.original_invoice_line_id).invoice.invoice_date
+            start = piece.production_date if basis == "production" else invoice_date
+            if not start:
+                raise ValueError("تاريخ الإنتاج غير مسجل للقطعة.")
+            if start > calc_date:
+                raise ValueError("تاريخ البداية بعد تاريخ الحساب.")
+            rule = ItemConsumptionRule.objects.filter(item=line.item, effective_from__lte=invoice_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice_date)).order_by("-effective_from").first()
+            if not rule:
+                raise ValueError("لا توجد سياسة استهلاك سارية.")
+            months = _months_elapsed(start, calc_date)
+            if months > 12:
+                return Response({"manual": True, "amount": None, "months": months})
+            tier = ItemConsumptionTier.objects.get(rule=rule, month_number=min(12, max(1, months)))
+            amount = money(line.original_unit_price * tier.value / Decimal("100")) if tier.value_type == "percent" else min(money(tier.value), money(line.original_unit_price))
+            return Response({"manual": False, "amount": str(amount), "months": months})
+        except (ValueError, KeyError, ItemConsumptionTier.DoesNotExist) as exc:
+            return _error(str(exc) or "لا توجد شريحة استهلاك لهذا الشهر.")
 
     @transaction.atomic
     def patch(self, request, return_id):
