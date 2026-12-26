@@ -34,9 +34,14 @@ def _money(value: Decimal) -> Decimal:
 
 def _positive_decimal(value, label: str, places: Decimal) -> Decimal:
     try:
+        if isinstance(value, bool):
+            raise ValidationError(f"قيمة {label} غير صحيحة.")
         result = Decimal(str(value))
-        if not result.is_finite() or result < 0:
-            raise ValidationError(f"قيمة {label} يجب ألا تكون سالبة.")
+        limit = Decimal("100000000000") if places == QUANTITY else Decimal("1000000000000")
+        if not result.is_finite() or result < 0 or result >= limit:
+            raise ValidationError(f"قيمة {label} خارج حدود قاعدة البيانات.")
+        if result.as_tuple().exponent < places.as_tuple().exponent:
+            raise ValidationError(f"قيمة {label} تتجاوز الدقة المسموحة.")
         # Decimal.quantize can itself raise InvalidOperation for extreme exponents
         # or precision. Convert that into a field validation error, not a 500.
         normalized = result.quantize(places, rounding=ROUND_HALF_UP)
@@ -55,6 +60,8 @@ def _positive_id(value, label: str) -> int:
     if isinstance(value, int):
         result = value
     elif isinstance(value, str) and value.isascii() and value.isdigit():
+        if len(value.lstrip("0")) > 19:
+            raise ValidationError(f"معرّف {label} يتجاوز الحد المسموح.")
         result = int(value)
     else:
         raise ValidationError(f"معرّف {label} غير صحيح.")
