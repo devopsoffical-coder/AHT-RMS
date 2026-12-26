@@ -436,8 +436,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       const next = pieceCorrectionDrafts[piece.id];
       return next && (next.status !== piece.inspection_status || next.reason !== (piece.rejection_reason || "")) ? [{id:piece.id,status:next.status,reason:next.reason}] : [];
     });
-    const accepted = line.pieces?.length && selected.return_type === "sales" ? line.pieces.filter(piece => (pieceCorrectionDrafts[piece.id]?.status || piece.inspection_status) === "accepted").length : Number(draft.accepted);
-    const rejected = line.pieces?.length && selected.return_type === "sales" ? line.pieces.length - accepted : Number(draft.rejected);
+    const accepted = line.pieces?.length ? line.pieces.filter(piece => (pieceCorrectionDrafts[piece.id]?.status || piece.inspection_status) === "accepted").length : Number(draft.accepted);
+    const rejected = line.pieces?.length ? line.pieces.length - accepted : Number(draft.rejected);
     const price = Number(draft.price);
     const requested = Number(line.requested_quantity);
     if (![accepted, rejected, price, requested].every(Number.isFinite) ||
@@ -446,7 +446,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       setError("راجع الكميات والسعر: يجب أن تكون القيم غير سالبة ومجموع المقبول والمرفوض مساويًا للكمية المطلوبة.");
       return;
     }
-    const rejectionReason = line.pieces?.length && selected.return_type === "sales" ? (line.pieces.map(piece => pieceCorrectionDrafts[piece.id]?.status === "rejected" ? pieceCorrectionDrafts[piece.id].reason : pieceCorrectionDrafts[piece.id]?.status === "accepted" ? "" : piece.rejection_reason || "").filter(Boolean).join("؛ ").slice(0,500)) : draft.rejectionReason;
+    const rejectionReason = line.pieces?.length ? (line.pieces.map(piece => pieceCorrectionDrafts[piece.id]?.status === "rejected" ? pieceCorrectionDrafts[piece.id].reason : pieceCorrectionDrafts[piece.id]?.status === "accepted" ? "" : piece.rejection_reason || "").filter(Boolean).join("؛ ").slice(0,500)) : draft.rejectionReason;
     if (rejected > 0 && !rejectionReason.trim()) {
       setError("اكتب سبب رفض الكمية المرفوضة قبل حفظ التصحيح.");
       return;
@@ -455,7 +455,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       setError("لا يمكن تعديل كميات الصنف المسلسل من شاشة تصحيح السطر؛ صحح بيانات القطع أولًا.");
       return;
     }
-    if (selected.return_type === "purchase" &&
+    if (selected.return_type === "purchase" && !pieceChanges.length &&
         (accepted !== Number(line.accepted_quantity) || rejected !== Number(line.rejected_quantity))) {
       setError("تعديل كمية مرتجع المورد يتطلب تحديد قطع العميل المصدر.");
       return;
@@ -821,7 +821,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     {canEdit ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button>
                       {!line.source_invoice_id && <button className="secondary" disabled={busy || !canEditLine} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
                       <button className="secondary" disabled={busy || !canEditLine} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
-                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : postedEdit ? <><input aria-label="سبب التصحيح" maxLength={500} placeholder="سبب التصحيح" value={correction.reason} onChange={e=>updateCorrection("reason",e.target.value)}/>{line.pieces?.length ? <small>{selected.return_type==="purchase" ? "يمكن تصحيح السعر فقط؛ تعديل كميات القطع المسلسلة وربطها بقطع مرتجع العميل المصدر غير متاح حاليًا." : "عدّل حالة القطعة وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح."}</small> : selected.return_type==="purchase" ? <small>يمكن تصحيح السعر وسبب الرفض فقط؛ تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر.</small> : null}<button className="secondary" disabled={busy || !correction.reason.trim() || (correction.price===line.original_unit_price && correction.accepted===line.accepted_quantity && correction.rejected===line.rejected_quantity && correction.rejectionReason===(line.rejection_reason || "") && !hasPieceCorrections)} onClick={()=>void correctLine(line)}>حفظ التصحيح</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
+                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : postedEdit ? <><input aria-label="سبب التصحيح" maxLength={500} placeholder="سبب التصحيح" value={correction.reason} onChange={e=>updateCorrection("reason",e.target.value)}/>{line.pieces?.length ? <small>{selected.return_type==="purchase" ? "عدّل حالة القطع المرتبطة بمرتجع العميل وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح. لا يمكن إضافة قطعة مصدر جديدة من هذه الشاشة." : "عدّل حالة القطعة وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح."}</small> : selected.return_type==="purchase" ? <small>يمكن تصحيح السعر وسبب الرفض فقط؛ تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر.</small> : null}<button className="secondary" disabled={busy || !correction.reason.trim() || (correction.price===line.original_unit_price && correction.accepted===line.accepted_quantity && correction.rejected===line.rejected_quantity && correction.rejectionReason===(line.rejection_reason || "") && !hasPieceCorrections)} onClick={()=>void correctLine(line)}>حفظ التصحيح</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
                   </td>
                 </tr>;
               })}
@@ -831,7 +831,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               const activeItem = items.find(item=>item.id===line.item_id);
               const companyOptions = suppliers.filter(supplier=>(activeItem?.supplier_ids || []).includes(supplier.id));
               const canEditPiece = ["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && piece.inspection_status === "pending";
-              const postedPieceEdit = selected.status === "posted" && isSuperuser && selected.return_type === "sales";
+              const postedPieceEdit = selected.status === "posted" && isSuperuser;
               const correctedPiece = pieceCorrectionDrafts[piece.id] || {status:piece.inspection_status,reason:piece.rejection_reason || ""};
               return <tr key={piece.id}>
                 <td>{piece.source_piece_code && <small>قطعة العميل الأصلية: {piece.source_piece_code}</small>}<input disabled={!canEditPiece} value={draft.piece_code} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,piece_code:e.target.value}}))}/></td>
