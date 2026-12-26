@@ -170,6 +170,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             [supplier.pk],
         )
         self.assertEqual(response.data["supplier_ids"], [supplier.pk])
+        self.assertNotIn("consumption_date_basis", response.data)
         rule = ItemConsumptionRule.objects.get(item=created, is_active=True)
         self.assertEqual(
             list(rule.tiers.order_by("month_number").values_list("month_number", flat=True)),
@@ -1165,6 +1166,19 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             [(line["external_invoice_no"], line["original_invoice_date"]) for line in detail.data["lines"]],
             [("EXT-001", "2026-01-10"), ("EXT-002", "2026-01-20")],
         )
+
+    def test_new_return_piece_does_not_require_item_level_consumption_basis(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_id": self.invoice.pk,
+            "return_no": f"NO-BASIS-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [{"source_line_id": self.invoice_line.pk, "requested_quantity": "1",
+                       "pieces": [{}]}],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        piece = response.data["lines"][0]["pieces"][0]
+        self.assertIsNone(piece["production_date"])
+        self.assertEqual(piece["consumption_date_basis"], "invoice")
 
     def test_piece_inspection_and_production_date_consumption(self):
         from .models import ReturnPieceDetail
