@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { matchesSearch } from "./search";
 
 type LedgerRow = { id: number; transaction_type: string; debit: string; credit: string; reference_no: string; created_at: string; invoice_no: string | null };
 type BalanceRow = {
@@ -23,6 +24,8 @@ export default function PartyBalances({ allowedTypes = ["customers", "suppliers"
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<{ id: number; name: string } | null>(null);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [query,setQuery] = useState("");
+  const [ledgerQuery,setLedgerQuery] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     setBusy(true); setError("");
@@ -48,9 +51,10 @@ export default function PartyBalances({ allowedTypes = ["customers", "suppliers"
     </div>}
     {error && <div className="alert">{error}</div>}
     <div className="stats"><article><span>{customer ? "إجمالي مديونية العملاء" : "إجمالي مستحقات الموردين"}</span><strong>{money(String(total))}</strong><small>{rows.length} طرف</small></article></div>
-    {selected && <section className="panel"><div className="panel-head"><div><h3>كشف حساب: {selected.name}</h3><p>الحركات المرحلة المرتبطة بالفواتير.</p></div><button className="secondary" onClick={() => setSelected(null)}>رجوع للأرصدة</button></div><div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>المرجع</th><th>مدين</th><th>دائن</th></tr></thead><tbody>{ledger.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.transaction_type}</td><td>{row.invoice_no || "—"}</td><td>{row.reference_no}</td><td>{money(row.debit)}</td><td>{money(row.credit)}</td></tr>)}{!ledger.length && <tr><td colSpan={6} className="empty">لا توجد حركات.</td></tr>}</tbody></table></div></section>}
+    {selected && <section className="panel"><div className="panel-head"><div><h3>كشف حساب: {selected.name}</h3><p>الحركات المرحلة المرتبطة بالفواتير.</p></div><button className="secondary" onClick={() => setSelected(null)}>رجوع للأرصدة</button></div><input aria-label="بحث في كشف الحساب" placeholder="بحث في كشف الحساب..." value={ledgerQuery} onChange={e=>setLedgerQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>المرجع</th><th>مدين</th><th>دائن</th></tr></thead><tbody>{ledger.filter(row=>matchesSearch(row,ledgerQuery)).map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString("ar-EG")}</td><td>{row.transaction_type}</td><td>{row.invoice_no || "—"}</td><td>{row.reference_no}</td><td>{money(row.debit)}</td><td>{money(row.credit)}</td></tr>)}{!ledger.length && <tr><td colSpan={6} className="empty">لا توجد حركات.</td></tr>}</tbody></table></div></section>}
+<input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className="table-wrap"><table><thead><tr><th>الكود</th><th>{customer ? "العميل" : "المورد"}</th><th>الرصيد المستحق</th></tr></thead><tbody>
-      {rows.map(row => <tr key={customer ? row.customer_id : row.supplier_id}><td>{customer ? row.customer_code : row.supplier_code}</td><td>{customer ? row.customer_name : row.supplier_name}</td><td><b>{money(row.balance_due)}</b> <button className="small-primary" onClick={() => void openStatement(row)}>كشف الحساب</button></td></tr>)}
+      {rows.filter(row=>matchesSearch(row,query)).map(row => <tr key={customer ? row.customer_id : row.supplier_id}><td>{customer ? row.customer_code : row.supplier_code}</td><td>{customer ? row.customer_name : row.supplier_name}</td><td><b>{money(row.balance_due)}</b> <button className="small-primary" onClick={() => void openStatement(row)}>كشف الحساب</button></td></tr>)}
       {!rows.length && <tr><td colSpan={3} className="empty">{busy ? "جارٍ التحميل..." : "لا توجد أرصدة مسجلة."}</td></tr>}
     </tbody></table></div>
   </section>;
