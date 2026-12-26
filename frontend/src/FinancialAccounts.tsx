@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { matchesSearch } from "./search";
 
 type Account = { id:number; code:string; name:string; account_type:"cash"|"bank"; currency_code:string; balance:string; is_active:boolean };
 const csrf = () => document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || "";
@@ -20,6 +21,7 @@ export default function FinancialAccounts(){
   const [opening,setOpening]=useState("0");
   const [includeInactive,setIncludeInactive]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [query,setQuery] = useState("");
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const load=useCallback(async()=>{try{setRows(await api<Account[]>(`/api/financial-accounts/${includeInactive?"?include_inactive=1":""}`));}catch(e){setError(e instanceof Error?e.message:"تعذر تحميل الحسابات.");}},[includeInactive]);
@@ -49,8 +51,9 @@ export default function FinancialAccounts(){
     </div>
     <button className="primary" disabled={busy||!name.trim()||Number(opening)<0} onClick={()=>void save()}>{busy?"جارٍ الحفظ...":"إنشاء الحساب"}</button>
     <div className="panel-head"><div><h3>الحسابات المسجلة</h3><p>الأرصدة الحالية بالجنيه المصري.</p></div><label className="inline-check"><input type="checkbox" checked={includeInactive} onChange={e=>setIncludeInactive(e.target.checked)}/> إظهار الحسابات المتوقفة</label></div>
+<input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className="table-wrap"><table><thead><tr><th>الكود</th><th>اسم الحساب</th><th>النوع</th><th>العملة</th><th>الرصيد الحالي</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
-      {rows.map(row=><tr key={row.id}><td>{row.code}</td><td>{row.name}</td><td>{row.account_type==="cash"?"خزينة":"بنك"}</td><td>{row.currency_code}</td><td><b>{money(row.balance)}</b></td><td>{row.is_active?"نشط":"متوقف"}</td><td><button className="secondary" disabled={busy} onClick={()=>void toggle(row)}>{row.is_active?"إيقاف":"تنشيط"}</button></td></tr>)}
+      {rows.filter(row=>matchesSearch(row,query)).map(row=><tr key={row.id}><td>{row.code}</td><td>{row.name}</td><td>{row.account_type==="cash"?"خزينة":"بنك"}</td><td>{row.currency_code}</td><td><b>{money(row.balance)}</b></td><td>{row.is_active?"نشط":"متوقف"}</td><td><button className="secondary" disabled={busy} onClick={()=>void toggle(row)}>{row.is_active?"إيقاف":"تنشيط"}</button></td></tr>)}
       {!rows.length&&<tr><td colSpan={7} className="empty">لا توجد حسابات مالية مسجلة.</td></tr>}
     </tbody></table></div>
   </section>;
