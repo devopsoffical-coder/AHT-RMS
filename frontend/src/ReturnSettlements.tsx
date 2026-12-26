@@ -165,8 +165,8 @@ export default function ReturnSettlements() {
       </div>
       {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
       {notice && <div className="notice"><span>{notice}</span></div>}
+      <input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
       <div className="table-wrap">
-<input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
         <table>
           <thead><tr><th>رقم المرتجع</th><th>العميل</th><th>المستحق بعد الاستهلاك</th><th>النقدي</th><th>البضاعة</th><th>الرصيد المتبقي</th><th>الحالة</th><th>الإجراء</th></tr></thead>
           <tbody>
