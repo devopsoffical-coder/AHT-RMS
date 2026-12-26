@@ -107,6 +107,8 @@ class Item(TimeStampedModel):
     is_active = models.BooleanField(default=True)
     track_lot = models.BooleanField(default=False)
     warranty_months = models.PositiveSmallIntegerField(blank=True, null=True)
+    default_sale_price = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
+    default_cost_price = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
     consumption_date_basis = models.CharField(max_length=16, choices=[("invoice", "تاريخ الفاتورة"), ("production", "تاريخ الإنتاج")], default="invoice")
 
     class Meta:
