@@ -7,6 +7,7 @@ type Kind = "customers" | "suppliers";
 type FinancialAccount = { id:number; code:string; name:string; account_type:"cash"|"bank"; currency_code:string; balance:string; is_active:boolean };
 type SettlementRow = { id:number; voucher_no:string; settlement_date:string; amount:string; payment_method:string; reference_no:string|null; allocated_amount:string; unallocated_amount:string; party_code:string; party_name:string; status:string; account_code:string|null; account_name:string|null };
 const localDate = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); };
+function newIdempotencyToken() { return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
 const csrf = () => document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || "";
 async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
@@ -31,7 +32,7 @@ export default function PartySettlements({ allowedTypes = ["customers", "supplie
   const [history,setHistory] = useState<SettlementRow[]>([]);
   const [allocations,setAllocations] = useState<Record<number,string>>({});
   const [amount,setAmount] = useState("");
-  const [idempotencyKey,setIdempotencyKey] = useState(()=>crypto.randomUUID());
+  const [idempotencyKey,setIdempotencyKey] = useState(()=>newIdempotencyToken());
   const [settlementDate,setSettlementDate] = useState(localDate());
   const [paymentMethod,setPaymentMethod] = useState("cash");
   const [reference,setReference] = useState("");
@@ -94,7 +95,7 @@ export default function PartySettlements({ allowedTypes = ["customers", "supplie
         }),
       });
       setSuccess(`تم تسجيل السند ${voucher.voucher_no}. الموزع: ${money(voucher.allocated_amount)}، غير الموزع كرصيد مقدم: ${money(voucher.unallocated_amount)}.`);
-      setAmount(""); setAllocations({}); setReference(""); setNotes(""); setIdempotencyKey(crypto.randomUUID());
+      setAmount(""); setAllocations({}); setReference(""); setNotes(""); setIdempotencyKey(newIdempotencyToken());
       try {
         const refreshed = await api<OpenInvoice[]>(`/api/party-open-invoices/?type=${kind}&party_id=${partyId}`);
         setInvoices(refreshed);
