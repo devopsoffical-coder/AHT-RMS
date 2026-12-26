@@ -2047,3 +2047,22 @@ class PostedReturnCorrectionValidationTests(SimpleTestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ValidationError):
                 validate_correction(self.lines, change)
+
+
+class PostedReturnCorrectionPriceTests(SimpleTestCase):
+    def test_percentage_reprices_consumption(self):
+        from .services.return_corrections import corrected_price_amounts
+        calc = SimpleNamespace(manual_reason=None, consumption_type="percent",
+            consumption_rate_or_unit=Decimal("10"), consumption_amount=Decimal("20"))
+        self.assertEqual(corrected_price_amounts(quantity=Decimal("2"),
+            price=Decimal("150"), calculation=calc),
+            (Decimal("300.00"), Decimal("30.00"), Decimal("270.00")))
+
+    def test_manual_consumption_is_preserved(self):
+        from .services.return_corrections import corrected_price_amounts
+        calc = SimpleNamespace(manual_reason="reviewed", consumption_type="manual",
+            consumption_rate_or_unit=Decimal("20"), consumption_amount=Decimal("20"))
+        self.assertEqual(corrected_price_amounts(quantity=Decimal("2"),
+            price=Decimal("150"), calculation=calc)[2], Decimal("280.00"))
+        with self.assertRaises(ValidationError):
+            corrected_price_amounts(quantity=Decimal("2"), price=Decimal("5"), calculation=calc)
