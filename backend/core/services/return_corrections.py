@@ -51,6 +51,10 @@ def validate_correction(lines, changes):
             raise ValidationError("سبب الرفض غير صالح.")
         if rejected > 0 and "rejection_reason" in change and not (rejection_reason or "").strip():
             raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
+        if isinstance(rejection_reason, str) and len(rejection_reason.strip()) > 500:
+            raise ValidationError("سبب الرفض لا يتجاوز 500 حرف.")
+        if rejected == 0 and rejection_reason:
+            raise ValidationError("لا يمكن تسجيل سبب رفض دون كمية مرفوضة.")
         result[line_id] = {
             "accepted_quantity": accepted, "rejected_quantity": rejected,
             "original_unit_price": price,
