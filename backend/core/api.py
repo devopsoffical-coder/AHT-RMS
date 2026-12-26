@@ -1056,6 +1056,8 @@ class ReturnDetailAPIView(APIView):
                     supplier_ids = set(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
                     raw_supplier_id = request.data.get("supplier_id") or None
                     supplier_id = int(raw_supplier_id) if raw_supplier_id else None
+                    if line.source_customer_return_line_id:
+                        supplier_id = header.supplier_id
                     if supplier_id and supplier_id not in supplier_ids:
                         raise ValueError("الشركة غير مرتبطة بالصنف.")
                     if not supplier_id and len(supplier_ids) == 1:
