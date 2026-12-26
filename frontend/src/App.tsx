@@ -351,6 +351,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         unit_price: x.unit_price, unit_cost: x.unit_cost || null, source_customer_return_line_id: selectedSources[Number(x.item_id)] || null
       }));
       if (!lines.length) { setError("أضف صنفًا واحدًا على الأقل وحدد الكمية."); return; }
+      if (lines.some(x => !x.unit_price.trim() || !Number.isFinite(Number(x.unit_price)) || Number(x.unit_price) < 0)) {
+        setError("أدخل سعر الوحدة لكل صنف؛ يمكن إدخال صفر صراحةً."); return;
+      }
       if (returnType === "sales" && lines.some(x => !x.unit_cost || Number(x.unit_cost) < 0)) {
         setError("في مرتجع المبيعات بدون فاتورة، أدخل تكلفة المخزون لكل صنف."); return;
       }
@@ -879,7 +882,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">CONSUMPTION POLICY</span><h2>سياسة استهلاك الأصناف</h2><p>12 شريحة مستقلة؛ يمكن تحديد كل شهر كنسبة مئوية أو مبلغ ثابت للوحدة.</p></div></div>
             <div className="form-grid">
-              <label>الصنف<select value={policyItemId} onChange={e => selectPolicyItem(e.target.value)}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""} · {(item.default_cost_price != null ? money(item.default_cost_price) : "السعر غير محدد")}</option>)}</select></label>
+              <label>الصنف<select value={policyItemId} onChange={e => selectPolicyItem(e.target.value)}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}</select></label>
               <label>تاريخ سريان السياسة<input type="date" value={policyEffectiveFrom} onChange={e => setPolicyEffectiveFrom(e.target.value)}/></label>
             </div>
             {policyItemId && <div className="table-wrap"><table><thead><tr><th>الشهر</th><th>نوع الاستهلاك</th><th>القيمة</th></tr></thead><tbody>
