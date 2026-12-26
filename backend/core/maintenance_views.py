@@ -171,6 +171,27 @@ def maintenance_download(request, backup_id):
 
 
 @login_required
+@require_GET
+def maintenance_media_download(request, backup_id):
+    if not _admin(request):
+        return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
+    try:
+        manifest, _ = verified_backup(backup_id)
+        if not manifest.get("media_file"):
+            return JsonResponse({"error": "هذه النسخة لا تحتوي على المرفقات."}, status=404)
+        media_path = BACKUP_DIR / manifest["media_file"]
+        response = FileResponse(media_path.open("rb"), as_attachment=True,
+                                filename=f"AHT-RMS-{backup_id}-media.tar.gz")
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+    except CommandError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except OSError:
+        logger.exception("Failed to download backup attachments %s", backup_id)
+        return JsonResponse({"error": "تعذر قراءة أرشيف المرفقات."}, status=500)
+
+
+@login_required
 @csrf_protect
 @require_POST
 def maintenance_delete(request, backup_id):
