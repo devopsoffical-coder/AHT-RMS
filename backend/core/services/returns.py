@@ -420,7 +420,9 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
                 continue
             if not line.source_customer_return_line_id:
                 raise ValidationError("لا يمكن ترحيل مرتجع المشتريات إلا من بضاعة مستلمة من مرتجع عميل مرحّل.")
-            source = sources[line.source_customer_return_line_id]
+            source = sources.get(line.source_customer_return_line_id)
+            if source is None:
+                raise ValidationError("مصدر مرتجع العميل غير موجود أو لم يعد متاحًا.")
             source_header = ReturnHeader.objects.get(pk=source.return_header_id)
             if source_header.return_type != "sales" or source_header.status != "posted":
                 raise ValidationError("مصدر البضاعة يجب أن يكون مرتجع مبيعات مرحّل.")
