@@ -95,7 +95,7 @@ def _return_data(header):
             "original_unit_price": str(line.original_unit_price),
             "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
-            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason, "consumption_date_basis": p.consumption_date_basis or line.item.consumption_date_basis, "consumption_amount": str(p.consumption_amount) if p.consumption_amount is not None else None} for p in line.pieces.select_related("supplier").all().order_by("id")],
+            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason, "consumption_date_basis": p.consumption_date_basis or "invoice", "consumption_amount": str(p.consumption_amount) if p.consumption_amount is not None else None} for p in line.pieces.select_related("supplier").all().order_by("id")],
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
@@ -161,7 +161,7 @@ class LookupAPIView(APIView):
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining), "eligible_piece_codes": list(source.pieces.filter(inspection_status="accepted", supplier_id=supplier_id).order_by("id").values_list("piece_code", flat=True))})
             return Response(rows)
         elif kind == "items":
-            return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "item_type": item.item_type, "unit_id": item.unit_id, "warranty_months": item.warranty_months, "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None, "default_cost_price": str(item.default_cost_price) if item.default_cost_price is not None else None, "consumption_date_basis": item.consumption_date_basis, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
+            return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "item_type": item.item_type, "unit_id": item.unit_id, "warranty_months": item.warranty_months, "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None, "default_cost_price": str(item.default_cost_price) if item.default_cost_price is not None else None, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
         else:
             return _error("نوع البيانات المطلوبة غير معروف.")
         return Response(list(rows))
@@ -175,7 +175,7 @@ class MasterDataAPIView(APIView):
         "warehouses": (Warehouse, ("branch_id", "code", "name", "is_active"), ("branch_id", "name")),
         "customers": (Customer, ("code", "name", "phone", "address", "opening_balance", "is_active"), ("name",)),
         "suppliers": (Supplier, ("code", "name", "phone", "address", "is_active"), ("name",)),
-        "items": (Item, ("code", "barcode", "model", "name", "item_type", "category_id", "unit_id", "is_active", "track_lot", "warranty_months", "default_sale_price", "default_cost_price", "consumption_date_basis"), ("name", "unit_id")),
+        "items": (Item, ("code", "barcode", "model", "name", "item_type", "category_id", "unit_id", "is_active", "track_lot", "warranty_months", "default_sale_price", "default_cost_price"), ("name", "unit_id")),
         "categories": (ItemCategory, ("name",), ("name",)),
         "units": (Unit, ("code", "name"), ("name",)),
     }
@@ -194,7 +194,7 @@ class MasterDataAPIView(APIView):
         if kind in ("customers", "suppliers"):
             return {"id": obj.pk, "code": obj.code, "name": obj.name, "phone": obj.phone, "address": obj.address, "opening_balance": str(getattr(obj, "opening_balance", 0)), "is_active": obj.is_active}
         if kind == "items":
-            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "item_type": obj.item_type, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot, "warranty_months": obj.warranty_months, "default_sale_price": str(obj.default_sale_price) if obj.default_sale_price is not None else None, "default_cost_price": str(obj.default_cost_price) if obj.default_cost_price is not None else None, "consumption_date_basis": obj.consumption_date_basis, "supplier_ids": list(obj.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))}
+            return {"id": obj.pk, "code": obj.code, "barcode": obj.barcode, "model": obj.model, "name": obj.name, "item_type": obj.item_type, "category_id": obj.category_id, "category_name": obj.category.name if obj.category_id else "", "unit_id": obj.unit_id, "unit_name": obj.unit.name, "is_active": obj.is_active, "track_lot": obj.track_lot, "warranty_months": obj.warranty_months, "default_sale_price": str(obj.default_sale_price) if obj.default_sale_price is not None else None, "default_cost_price": str(obj.default_cost_price) if obj.default_cost_price is not None else None, "supplier_ids": list(obj.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))}
         if kind == "categories":
             return {"id": obj.pk, "name": obj.name}
         return {"id": obj.pk, "code": obj.code, "name": obj.name}
@@ -219,8 +219,6 @@ class MasterDataAPIView(APIView):
                 if isinstance(raw, bool) or not str(raw).isdigit() or not 1 <= int(raw) <= 36:
                     raise ValueError("مدة الضمان يجب أن تكون من 1 إلى 36 شهرًا.")
                 values["warranty_months"] = int(raw)
-        if "consumption_date_basis" in values and values["consumption_date_basis"] not in ("invoice", "production"):
-            raise ValueError("أساس حساب الاستهلاك غير صحيح.")
         if "supplier_ids" not in data: return None
         ids = data["supplier_ids"]
         if not isinstance(ids, list) or any(isinstance(x, bool) or not str(x).isdigit() for x in ids):
@@ -669,8 +667,6 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
         raw_date = piece.get("production_date")
         production_date = date.fromisoformat(str(raw_date)) if raw_date else None
         if production_date and production_date > request_date: raise ValueError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ الطلب.")
-        if item.consumption_date_basis == "production" and not production_date:
-            raise ValueError(f"تاريخ الإنتاج مطلوب للصنف {item.name}.")
         supplier_id = piece.get("supplier_id") or None
         if supplier_id:
             supplier_id = int(supplier_id)
