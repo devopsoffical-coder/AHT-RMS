@@ -169,6 +169,24 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             calc.save(update_fields=["accepted_gross", "consumption_amount", "customer_due"])
     if not snapshots:
         raise ValidationError("لم تتغير أي بيانات.")
+    stock_ids = []
+    for item_id, quantity_delta in sorted(stock_deltas.items()):
+        current_stock = sum((m.quantity * m.direction for m in StockMovement.objects.filter(
+            warehouse_id=header.warehouse_id, item_id=item_id)), Decimal("0"))
+        corrected_stock_delta(return_type=header.return_type, old_quantity=Decimal("0"),
+            new_quantity=quantity_delta, current_stock=current_stock)
+    for snapshot in snapshots:
+        quantity_delta = Decimal(snapshot["new_quantity"]) - Decimal(snapshot["old_quantity"])
+        if not quantity_delta:
+            continue
+        line = lines[snapshot["line_id"]]
+        signed = quantity_delta if header.return_type == "sales" else -quantity_delta
+        movement = StockMovement.objects.create(
+            warehouse_id=header.warehouse_id, item_id=line.item_id, return_header=header,
+            movement_type="adjustment", quantity=abs(signed), direction=1 if signed > 0 else -1,
+            unit_cost=line.original_unit_cost or 0, reference_no=header.return_no,
+            idempotency_key=f"correction:{header.pk}:{request_key}:stock:{line.pk}")
+        stock_ids.append(movement.pk)
     if delta:
         ledger.objects.create(**{field: party, "return_header": header,
             "transaction_type": "adjustment", "amount": abs(delta),
@@ -177,7 +195,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             "idempotency_key": f"correction:{header.pk}:{request_key}"})
     AuditLog.objects.create(entity_type="return", entity_id=header.pk,
         action="price_corrected", details={"request_key": request_key, "actor_id": actor_id,
-        "reason": reason.strip(), "delta": str(delta), "lines": snapshots})
+        "reason": reason.strip(), "delta": str(delta), "stock_ids": stock_ids, "lines": snapshots})
     return header
 
 
