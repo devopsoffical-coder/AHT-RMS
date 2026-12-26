@@ -941,6 +941,14 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         first = receive_supplier_credit_settlement(**payload)
         retry = receive_supplier_credit_settlement(**payload)
         self.assertEqual(first, retry)
+        self.assertEqual(AuditLog.objects.filter(entity_type="supplier", entity_id=supplier.pk,
+            action="credit_settlement_received", details__idempotency_key=payload["idempotency_key"]).count(), 1)
+        with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
+            receive_supplier_credit_settlement(**{**payload, "document_reference": f"OTHER-{self.token}"})
+        other_item = Item.objects.create(code=f"COMBO-OTHER-{self.token}", name="Other barter item", unit=self.item.unit)
+        with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
+            receive_supplier_credit_settlement(**{**payload, "goods_lines": [{**payload["goods_lines"][0], "item_id": other_item.pk}]})
+        self.assertFalse(StockMovement.objects.filter(item=other_item).exists())
         self.assertEqual(Decimal(first["goods_amount"]), Decimal("30.00"))
         self.assertEqual(Decimal(first["cash_amount"]), Decimal("20.00"))
         self.assertEqual(Decimal(first["remaining_credit"]), Decimal("50.00"))
