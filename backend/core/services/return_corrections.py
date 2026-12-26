@@ -45,3 +45,114 @@ def validate_correction(lines, changes):
             "original_unit_price": price,
         }
     return result
+
+from django.db import connection, transaction
+from .returns import money
+from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
+    ReturnCalculation, ReturnPieceDetail, ItemConsumptionTier,
+    CustomerBalanceTransaction, SupplierBalanceTransaction)
+
+
+def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
+    gross = money(quantity * price)
+    if calculation is None:
+        return gross, Decimal("0.00"), gross
+    if pieces:
+        consumption = Decimal("0.00")
+        for piece in pieces:
+            if piece.consumption_type == "manual":
+                amount = piece.consumption_amount
+            else:
+                month = min(12, max(1, piece.elapsed_months))
+                tier = ItemConsumptionTier.objects.filter(
+                    rule_id=calculation.policy_rule_id, month_number=month).first()
+                if not tier or tier.value_type != piece.consumption_type:
+                    raise ValidationError("تعذر استعادة سياسة استهلاك القطعة.")
+                amount = (money(price * tier.value / Decimal("100"))
+                          if tier.value_type == "percent" else min(money(tier.value), money(price)))
+            if amount is None or amount > price:
+                raise ValidationError("استهلاك القطعة يتجاوز السعر المصحح.")
+            consumption += amount
+    elif calculation.consumption_type == "manual":
+        consumption = calculation.consumption_amount
+    elif calculation.consumption_type == "percent":
+        consumption = money(gross * calculation.consumption_rate_or_unit / Decimal("100"))
+    elif calculation.consumption_type == "fixed":
+        consumption = min(gross, money(quantity * calculation.consumption_rate_or_unit))
+    elif calculation.consumption_type is None and calculation.consumption_amount == 0:
+        consumption = Decimal("0.00")
+    else:
+        raise ValidationError("نوع الاستهلاك غير قابل لإعادة الحساب تلقائيًا.")
+    if consumption > gross:
+        raise ValidationError("الاستهلاك يتجاوز السعر المصحح.")
+    return gross, consumption, gross - consumption
+
+
+@transaction.atomic
+def correct_posted_return_prices(*, return_id, changes, reason, actor_id, request_key):
+    """Atomic price-only correction; quantity changes are deliberately not supported yet."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
+    if not isinstance(request_key, str) or not request_key or len(request_key) > 50:
+        raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا.")
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    prior = AuditLog.objects.filter(entity_type="return", entity_id=return_id,
+        action="price_corrected", details__request_key=request_key).first()
+    if prior:
+        raise ValidationError("مفتاح التصحيح مستخدم بالفعل؛ لا تعيد إرسال العملية.")
+    if header.status != "posted":
+        raise ValidationError("المرتجع غير مرحّل.")
+    lines = {line.pk: line for line in ReturnLine.objects.select_for_update()
+             .filter(return_header=header).order_by("pk")}
+    normalized = validate_correction({k: (v.requested_quantity, v.accepted_quantity,
+        v.rejected_quantity, v.original_unit_price) for k, v in lines.items()}, changes)
+    if any(v["accepted_quantity"] != lines[k].accepted_quantity or
+           v["rejected_quantity"] != lines[k].rejected_quantity for k, v in normalized.items()):
+        raise ValidationError("تصحيح الكميات غير متاح في خدمة تصحيح الأسعار.")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [return_id])
+        if cursor.fetchone():
+            raise ValidationError("راجع سند التسوية قبل تصحيح السعر.")
+    if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exclude(
+            return_header__status__in=("cancelled", "rejected")).exists():
+        raise ValidationError("راجع المرتجعات التابعة قبل تصحيح السعر.")
+    party = Customer.objects.select_for_update().get(pk=header.customer_id) if header.return_type == "sales" else Supplier.objects.select_for_update().get(pk=header.supplier_id)
+    ledger = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
+    field = "customer" if header.return_type == "sales" else "supplier"
+    delta = Decimal("0.00")
+    snapshots = []
+    for line_id, values in normalized.items():
+        line = lines[line_id]
+        price = values["original_unit_price"]
+        if price == line.original_unit_price:
+            continue
+        calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
+        if header.return_type == "sales" and not calc:
+            raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
+        pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
+            return_line=line, inspection_status="accepted").order_by("pk"))
+        if pieces and Decimal(len(pieces)) != line.accepted_quantity:
+            raise ValidationError("عدد القطع المقبولة لا يطابق الكمية.")
+        gross, consumption, due = corrected_price_amounts(quantity=line.accepted_quantity,
+            price=price, calculation=calc, pieces=pieces)
+        old_due = calc.customer_due if calc else money(line.accepted_quantity * line.original_unit_price)
+        delta += due - old_due
+        snapshots.append({"line_id": line_id, "old_price": str(line.original_unit_price),
+            "new_price": str(price), "old_due": str(old_due), "new_due": str(due)})
+        line.original_unit_price = price
+        line.save(update_fields=["original_unit_price"])
+        if calc:
+            calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
+            calc.save(update_fields=["accepted_gross", "consumption_amount", "customer_due"])
+    if not snapshots:
+        raise ValidationError("لم يتغير أي سعر.")
+    if delta:
+        ledger.objects.create(**{field: party, "return_header": header,
+            "transaction_type": "adjustment", "amount": abs(delta),
+            "direction": 1 if delta > 0 else -1,
+            "reference_no": header.return_no, "notes": reason.strip(),
+            "idempotency_key": f"correction:{header.pk}:{request_key}"})
+    AuditLog.objects.create(entity_type="return", entity_id=header.pk,
+        action="price_corrected", details={"request_key": request_key, "actor_id": actor_id,
+        "reason": reason.strip(), "delta": str(delta), "lines": snapshots})
+    return header
