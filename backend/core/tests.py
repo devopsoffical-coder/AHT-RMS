@@ -2018,3 +2018,32 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.data["summary"]["total_returns"], 1)
         self.assertEqual(report.data["summary"]["accepted_quantity"], "1.000")
         self.assertEqual(report.data["summary"]["customer_due"], "18.00")
+
+
+class PostedReturnCorrectionValidationTests(SimpleTestCase):
+    def setUp(self):
+        self.lines = {1: (Decimal("3.000"), Decimal("2.000"),
+                          Decimal("1.000"), Decimal("100.00"))}
+
+    def test_valid_quantity_and_price_change(self):
+        from .services.return_corrections import validate_correction
+        result = validate_correction(self.lines, {1: {
+            "accepted_quantity": "1", "rejected_quantity": "2",
+            "original_unit_price": "125.50",
+        }})
+        self.assertEqual(result[1]["accepted_quantity"], Decimal("1.000"))
+        self.assertEqual(result[1]["original_unit_price"], Decimal("125.50"))
+
+    def test_rejects_wrong_total_unknown_line_and_invalid_numbers(self):
+        from .services.return_corrections import validate_correction
+        for change in (
+            {2: {"original_unit_price": "1"}},
+            {1: {"accepted_quantity": "1"}},
+            {1: {"original_unit_price": "NaN"}},
+            {1: {"original_unit_price": "-1"}},
+            {1: {"accepted_quantity": "2.0001"}},
+            {1: {"unexpected": "1"}},
+            {},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValidationError):
+                validate_correction(self.lines, change)
