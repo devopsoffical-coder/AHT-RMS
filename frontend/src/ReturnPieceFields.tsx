@@ -1,5 +1,5 @@
 export type PieceInput = { piece_code: string; production_date: string; supplier_id: string };
-export type PieceItem = { id: number; name: string; consumption_date_basis?: string; supplier_ids?: number[] };
+export type PieceItem = { id: number; name: string; supplier_ids?: number[] };
 export type PieceSupplier = { id: number; name: string };
 export const emptyPiece = (): PieceInput => ({ piece_code: "", production_date: "", supplier_id: "" });
 
@@ -10,7 +10,6 @@ export default function ReturnPieceFields({ item, quantity, requestDate, pieces,
   const [year, month] = requestDate.split("-");
   const prefix = `${year?.slice(-2) || ""}-${month || ""}-`;
   const valid = Number.isInteger(count) && count > 0 && count <= 100;
-  const required = item?.consumption_date_basis === "production";
   const enabled = valid;
   const supplierIds = item?.supplier_ids || [];
   const options = suppliers.filter(s => supplierIds.includes(s.id));
@@ -22,7 +21,7 @@ export default function ReturnPieceFields({ item, quantity, requestDate, pieces,
       {Array.from({length: count}, (_,i) => pieces?.[i] || emptyPiece()).map((piece,i) => <div className="form-grid" key={i} style={{gridTemplateColumns: options.length > 0 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))"}}>
         
         <label>القطعة {i+1} · كود القطعة — {prefix}<input inputMode="numeric" pattern="[0-9]{6}" value={piece.piece_code.startsWith(prefix) ? piece.piece_code.slice(6) : ""} placeholder="اتركه فارغًا للتوليد التلقائي" maxLength={6} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());const suffix=e.target.value.replace(/[^0-9]/g,"").slice(0,6);next[i]={...piece,piece_code:suffix ? prefix+suffix : ""};onChange(next);}} onBlur={() => {const suffix=piece.piece_code.startsWith(prefix) ? piece.piece_code.slice(6) : "";if(suffix){const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,piece_code:prefix+suffix.padStart(6,"0")};onChange(next);}}}/></label>
-        <label>تاريخ الإنتاج<input type="date" required={required} value={piece.production_date} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,production_date:e.target.value};onChange(next);}}/></label>
+        <label>تاريخ الإنتاج<input type="date" value={piece.production_date} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,production_date:e.target.value};onChange(next);}}/></label>
         {options.length > 0 && <label>الشركة<select value={piece.supplier_id} onChange={e => {const next=Array.from({length:count},(_,j)=>pieces?.[j] || emptyPiece());next[i]={...piece,supplier_id:e.target.value};onChange(next);}}><option value="">اختر الشركة</option>{options.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
       </div>)}
     </>}
