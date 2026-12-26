@@ -15,11 +15,12 @@ NEW = """  IF v_return_status = 'posted' AND TG_OP = 'UPDATE' THEN
            AND details->>'request_key' = current_setting('aht_rms.correction_key', true)
            AND details->'line_ids' @> jsonb_build_array(NEW.id)
        )
-       AND (to_jsonb(NEW) - ARRAY['accepted_quantity','rejected_quantity','original_unit_price'])
+       AND (to_jsonb(NEW) - ARRAY['accepted_quantity','rejected_quantity','original_unit_price','rejection_reason'])
            = (to_jsonb(OLD) - ARRAY['accepted_quantity','rejected_quantity','original_unit_price'])
        AND NEW.accepted_quantity >= 0 AND NEW.rejected_quantity >= 0
        AND NEW.original_unit_price >= 0
        AND NEW.accepted_quantity + NEW.rejected_quantity = NEW.requested_quantity
+       AND (NEW.rejected_quantity = 0 OR length(trim(COALESCE(NEW.rejection_reason, ''))) > 0)
     THEN
       RETURN NEW;
     END IF;
