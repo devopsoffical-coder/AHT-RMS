@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import date
+import hashlib
+import json
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Mapping
 
@@ -949,6 +951,23 @@ def receive_supplier_credit_settlement(
         total_goods = money(total_goods + line_amount)
         prepared.append((item, warehouse, quantity, unit_cost, line_amount))
 
+    fingerprint_data = {
+        "supplier_id": supplier.pk, "cash_amount": str(cash),
+        "payment_method": payment_method, "financial_account_id": financial_account_id,
+        "document_reference": document_reference,
+        "goods_lines": [[item.pk, warehouse.pk, str(quantity), str(unit_cost)]
+                        for item, warehouse, quantity, unit_cost, _ in prepared],
+    }
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    prior_audit = AuditLog.objects.filter(
+        entity_type="supplier", entity_id=supplier.pk, action="credit_settlement_received",
+        details__idempotency_key=idempotency_key,
+    ).first()
+    if prior_audit:
+        if prior_audit.details.get("request_fingerprint") != fingerprint:
+            raise ValidationError("مفتاح منع التكرار أُعيد استخدامه ببيانات تسوية مختلفة.")
+        if prior_audit.details.get("response"):
+            return prior_audit.details["response"]
     if cash == ZERO and total_goods == ZERO:
         raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
     total = money(cash + total_goods)
@@ -1011,15 +1030,7 @@ def receive_supplier_credit_settlement(
                     raise ValidationError("مفتاح التسوية النقدية مستخدم في حركة خزينة أو بنك مختلفة.")
             else:
                 cursor.execute("INSERT INTO financial_account_transactions (account_id, settlement_id, transaction_type, direction, amount, reference_no, idempotency_key) VALUES (%s, NULL, %s, %s, %s, %s, %s)", [financial_account_id, "adjustment", 1, cash, f"{document_reference}-CASH", cash_transaction_key])
-    _audit("supplier", supplier.pk, "credit_settlement_received", {
-        "document_reference": document_reference,
-        "goods_amount": str(total_goods), "cash_amount": str(cash),
-        "total_amount": str(total), "goods_lines": len(prepared),
-        "financial_account_id": financial_account_id if cash > ZERO else None,
-        "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
-        "cash_refund_id": cash_refund.pk if cash_refund else None,
-    })
-    return {
+    response = {
         "supplier_id": supplier.pk, "document_reference": document_reference,
         "goods_amount": str(total_goods), "cash_amount": str(cash),
         "total_amount": str(total),
@@ -1028,3 +1039,8 @@ def receive_supplier_credit_settlement(
         "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
         "cash_refund_id": cash_refund.pk if cash_refund else None,
     }
+    _audit("supplier", supplier.pk, "credit_settlement_received", {
+        **response, "goods_lines": len(prepared), "idempotency_key": idempotency_key,
+        "request_fingerprint": fingerprint, "response": response,
+    })
+    return response
