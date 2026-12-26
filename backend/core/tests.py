@@ -365,6 +365,32 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
 
  
 class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
+
+    def _posted_customer_source(self, supplier, quantity):
+        from .api import _next_piece_code
+        from .models import ItemSupplierLink, ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        ItemSupplierLink.objects.create(item=self.item, supplier=supplier)
+        rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10.0000")
+        header = ReturnHeader.objects.create(
+            return_no=f"SR-SUP-{self.token}", return_type="sales", customer=self.customer,
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity=quantity, original_unit_price=20, original_unit_cost=Decimal("7.5000"),
+        )
+        pieces = [ReturnPieceDetail.objects.create(return_line=line, supplier=supplier,
+                  piece_code=_next_piece_code(date(2026,2,1))) for _ in range(quantity)]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id":p.pk,"inspection_status":"accepted"} for p in pieces])
+        calculate_return(return_id=header.pk, calculation_date=date(2026,2,10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"sup-source-{self.token}")
+        return line, pieces
+
     def test_partial_inspection_consumption_snapshot_and_idempotent_posting(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2026, 1, 1), is_active=True,
@@ -844,52 +870,38 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
         approve_return(return_id=header.pk)
-        with self.assertRaisesMessage(ValidationError, "فاتورة مشتريات أصلية أو بمرتجع عميل مرحّل"):
+        with self.assertRaisesMessage(ValidationError, "بضاعة مستلمة من مرتجع عميل مرحّل"):
             post_return(return_id=header.pk, idempotency_key=f"source-required-{self.token}")
 
     def test_supplier_return_cannot_reuse_customer_return_quantity(self):
-        rule = ItemConsumptionRule.objects.create(
-            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
-        )
-        ItemConsumptionTier.objects.create(
-            rule=rule, month_number=1, value_type="percent", value="10.0000",
-        )
-        customer = self.customer
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
         supplier = Supplier.objects.create(code=f"SS-{self.token}", name="Source supplier")
-        customer_return = ReturnHeader.objects.create(
-            return_no=f"SR-SOURCE-{self.token}", return_type="sales", customer=customer,
-            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
-            request_date=date(2026, 2, 10),
-        )
-        source = ReturnLine.objects.create(
-            return_header=customer_return, item=self.item, requested_quantity="2",
-            original_invoice_line_id=self.invoice_line.pk, original_unit_price="20", original_unit_cost="7.5000",
-        )
-        inspect_return_line(return_id=customer_return.pk, line_id=source.pk, accepted_quantity="2", rejected_quantity="0")
-        calculate_return(return_id=customer_return.pk, calculation_date=date(2026, 2, 10))
-        approve_return(return_id=customer_return.pk)
-        post_return(return_id=customer_return.pk, idempotency_key=f"customer-source-{self.token}")
-        def make_return(number, qty):
+        source, source_pieces = self._posted_customer_source(supplier, 2)
+        def make_return(number, source_piece):
             header = ReturnHeader.objects.create(
                 return_no=f"PR-SOURCE-{number}-{self.token}", return_type="purchase",
                 supplier=supplier, branch=self.branch, warehouse=self.warehouse,
-                request_date=date(2026, 2, 10), original_invoice_date=date(2026, 1, 10),
-                no_invoice_reason="إرجاع بضاعة سبق استلامها من العميل وإعادة توريدها للمورد",
+                request_date=date(2026, 2, 10),
             )
             line = ReturnLine.objects.create(
-                return_header=header, item=self.item, requested_quantity=qty,
-                original_unit_price="20", source_customer_return_line=source,
+                return_header=header, item=self.item, requested_quantity=1,
+                original_unit_price=20, source_customer_return_line=source,
             )
-            inspect_return_line(return_id=header.pk, line_id=line.pk, accepted_quantity=qty, rejected_quantity="0")
+            piece = ReturnPieceDetail.objects.create(return_line=line, supplier=supplier,
+                piece_code=_next_piece_code(date(2026,2,1)), source_customer_piece=source_piece)
+            inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+                pieces=[{"id":piece.pk,"inspection_status":"accepted"}])
             calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
             approve_return(return_id=header.pk)
             return header
-        first = make_return(1, "1.5")
+        first = make_return(1, source_pieces[0])
         post_return(return_id=first.pk, idempotency_key=f"source-first-{self.token}")
-        second = make_return(2, "1")
+        second = make_return(2, source_pieces[0])
         with self.assertRaises(ValidationError):
             post_return(return_id=second.pk, idempotency_key=f"source-second-{self.token}")
-        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("30.00"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
 
     def test_purchase_return_locks_supplier_before_warehouse(self):
         supplier = Supplier.objects.create(
@@ -925,7 +937,14 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
         approve_return(return_id=header.pk)
 
-        with CaptureQueriesContext(connection) as captured:
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        source, pieces = self._posted_customer_source(supplier, 1)
+        line.source_customer_return_line = source
+        # Link before approval: the line is immutable after calculation.
+        # This fixture is rebuilt below in the dedicated source-linked test.
+        with self.assertRaises(ValidationError):
             post_return(return_id=header.pk, idempotency_key=f"lock-post-{self.token}")
 
         sql = [query["sql"].lower() for query in captured]
