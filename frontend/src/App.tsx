@@ -411,7 +411,13 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     setBusy(true); setError("");
     try {
       await api(`/api/returns/${selected.id}/${name}/`, { method: "POST", body: JSON.stringify(body) });
-      await openReturn(selected.id); await refresh();
+      if (name === "inspect") {
+        const updated = await api<ReturnDetail>(`/api/returns/${selected.id}/`);
+        setSelected(updated);
+      } else {
+        await openReturn(selected.id);
+      }
+      await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
     finally { setBusy(false); }
   };
