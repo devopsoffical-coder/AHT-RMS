@@ -82,7 +82,7 @@ export default function Invoices() {
       };
       const created=await api<{invoice_no:string;total_amount:string}>("/api/invoice-management/",{method:"POST",body:JSON.stringify(payload)});
       setNotice(`تم إنشاء المسودة ${created.invoice_no} بنجاح. الإجمالي ${money(created.total_amount)}`);
-      setPartyId("");setBranchId("");setWarehouseId("");setInvoiceDate(today());setLines([{item_id:"",quantity:"1",price:"0"}]);
+      setPartyId("");setBranchId("");setWarehouseId("");setInvoiceDate(today());setLines([{item_id:"",quantity:"1",price:""}]);
       await load();
     } catch(e){setError(e instanceof Error?e.message:"تعذر حفظ الفاتورة.");}
     finally{setBusy(false);}
@@ -110,7 +110,7 @@ export default function Invoices() {
       <label>{kind==="sales"?"سعر البيع":"تكلفة الوحدة"}<input type="number" min="0" step="0.01" value={line.price} onChange={e=>setLines(p=>p.map((x,i)=>i===index?{...x,price:e.target.value}:x))}/></label>
       <button className="secondary" disabled={lines.length===1} onClick={()=>setLines(p=>p.filter((_,i)=>i!==index))}>حذف السطر</button>
     </div>)}
-    <div className="quick-actions"><button className="secondary" onClick={()=>setLines(p=>[...p,{item_id:"",quantity:"1",price:"0"}])}>إضافة صنف</button><strong>الإجمالي: {money(String(total))}</strong><button className="primary" disabled={busy||!partyId||!branchId||!warehouseId||lines.some(x=>!x.item_id||Number(x.quantity)<=0||x.price.trim()===""||!Number.isFinite(Number(x.price))||Number(x.price)<0)} onClick={()=>void save()}>{busy?"جارٍ الحفظ...":"حفظ كمسودة"}</button></div>
+    <div className="quick-actions"><button className="secondary" onClick={()=>setLines(p=>[...p,{item_id:"",quantity:"1",price:""}])}>إضافة صنف</button><strong>الإجمالي: {money(String(total))}</strong><button className="primary" disabled={busy||!partyId||!branchId||!warehouseId||lines.some(x=>!x.item_id||Number(x.quantity)<=0||x.price.trim()===""||!Number.isFinite(Number(x.price))||Number(x.price)<0)} onClick={()=>void save()}>{busy?"جارٍ الحفظ...":"حفظ كمسودة"}</button></div>
     <div className="panel-head"><div><h3>الفواتير المسجلة</h3><p>{rows.length} فاتورة</p></div></div>
 <input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>{kind==="sales"?"العميل":"المورد"}</th><th>الفرع</th><th>التاريخ</th><th>عدد الأصناف</th><th>الإجمالي</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
