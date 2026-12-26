@@ -25,6 +25,8 @@ class MaintenanceModeMiddleware:
         fd = None
         try:
             self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+            if (self.lock_path.parent / ".restore-pending").exists():
+                return JsonResponse({"error": "استعادة غير مكتملة؛ راجع مدير النظام قبل متابعة العمل."}, status=503)
             fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError:
