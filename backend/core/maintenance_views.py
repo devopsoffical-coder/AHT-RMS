@@ -11,7 +11,7 @@ from django.http import FileResponse, JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
 
-from .management.commands.rms_maintenance import verified_backup
+from .management.commands.rms_maintenance import sha256_file, verified_backup
 
 
 BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
@@ -34,9 +34,29 @@ def maintenance_backups(request):
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("format") == "postgres-custom" and data.get("verified") is True:
-                rows.append(data)
-        except (OSError, ValueError):
+            if not isinstance(data, dict):
+                continue
+            if (
+                data.get("id") != path.stem
+                or data.get("format") != "postgres-custom"
+                or data.get("verified") is not True
+                or not re.fullmatch(r"[a-f0-9]{64}", str(data.get("sha256", "")))
+                or not isinstance(data.get("size_bytes"), int)
+                or data.get("size_bytes", 0) <= 0
+            ):
+                continue
+            filename = data.get("file")
+            if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".dump"):
+                continue
+            dump_path = (BACKUP_DIR / filename).resolve()
+            if dump_path.parent != BACKUP_DIR or not dump_path.is_file():
+                continue
+            if dump_path.stat().st_size != data["size_bytes"]:
+                continue
+            if sha256_file(dump_path) != data["sha256"]:
+                continue
+            rows.append(data)
+        except (OSError, ValueError, TypeError):
             continue
     rows.sort(key=lambda row: row.get("created_at", ""), reverse=True)
     return JsonResponse({"backups": rows[:200]})
