@@ -388,8 +388,13 @@ def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
 
 @transaction.atomic
 def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
-    if not idempotency_key or len(idempotency_key) > 100:
-        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
+    if (
+        not isinstance(idempotency_key, str)
+        or not idempotency_key.strip()
+        or len(idempotency_key) > 100
+        or idempotency_key != idempotency_key.strip()
+    ):
+        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف دون مسافات محيطة.")
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
 
     if header.status == "posted":
