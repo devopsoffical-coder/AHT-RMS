@@ -414,6 +414,8 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
                 raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
+        # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
+        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
         selected_piece_ids = set()
         for line in lines:
             if line.accepted_quantity <= 0:
@@ -429,8 +431,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
                 if not source_piece_id or source_piece_id not in available_ids or source_piece_id in selected_piece_ids:
                     raise ValidationError("قطعة مرتجع العميل الأصلية غير متاحة أو مستخدمة بالفعل.")
                 selected_piece_ids.add(source_piece_id)
-        # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
-        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
         for source_id, requested_qty in requested_sources.items():
             source = sources[source_id]
             used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__supplier_id=header.supplier_id, return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
