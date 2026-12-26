@@ -9,14 +9,14 @@ const sections: { id: Kind; label: string }[] = [
   { id: "warehouses", label: "المخازن" }, { id: "categories", label: "تصنيفات الأصناف" },
   { id: "units", label: "الوحدات" },
 ];
-const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", model: "", name: "", category_id: "", unit_id: "", track_lot: false, warranty_months: "", default_sale_price: "", default_cost_price: "", consumption_date_basis: "invoice", supplier_ids: [] }
+const empty = (kind: Kind): Row => kind === "items" ? { code: "", barcode: "", model: "", name: "", category_id: "", unit_id: "", track_lot: false, warranty_months: "", default_sale_price: "", default_cost_price: "", supplier_ids: [] }
   : kind === "customers" ? { code: "", name: "", phone: "", address: "", opening_balance: "0" }
   : kind === "suppliers" ? { code: "", name: "", phone: "", address: "" }
   : kind === "branches" ? { code: "", name: "" }
   : kind === "warehouses" ? { branch_id: "", code: "", name: "" }
   : kind === "categories" ? { name: "" } : { code: "", name: "" };
 const fields: Record<Kind, { key: string; label: string; type?: string; required?: boolean }[]> = {
-  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"default_sale_price",label:"سعر البيع الافتراضي",type:"number"},{key:"default_cost_price",label:"سعر التكلفة المرجعي",type:"number"},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"consumption_date_basis",label:"حساب الاستهلاك من",type:"basis"},{key:"supplier_ids",label:"الشركات المرتبطة",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
+  items: [{key:"name",label:"اسم الصنف",required:true},{key:"barcode",label:"الباركود"},{key:"model",label:"الطراز"},{key:"category_id",label:"التصنيف",type:"category"},{key:"unit_id",label:"وحدة القياس",type:"unit",required:true},{key:"default_sale_price",label:"سعر البيع الافتراضي",type:"number"},{key:"default_cost_price",label:"سعر التكلفة المرجعي",type:"number"},{key:"warranty_months",label:"مدة الضمان (1–36 شهرًا)",type:"number"},{key:"supplier_ids",label:"الشركات المرتبطة",type:"suppliers"},{key:"track_lot",label:"تتبع التشغيلة",type:"checkbox"}],
   customers: [{key:"name",label:"اسم العميل",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"},{key:"opening_balance",label:"مديونية افتتاحية (مستحق على العميل)",type:"number"}],
   suppliers: [{key:"name",label:"اسم المورد",required:true},{key:"phone",label:"رقم الهاتف"},{key:"address",label:"العنوان"}],
   branches: [{key:"name",label:"اسم الفرع",required:true}],
@@ -173,7 +173,6 @@ export default function MasterData() {
     : key === "category_id" ? (row.category_name || categories.find(x => x.id === row.category_id)?.name || "—")
     : key === "unit_id" ? (row.unit_name || units.find(x => x.id === row.unit_id)?.name || "—")
     : key === "supplier_ids" ? (Array.isArray(row[key]) ? (row[key] as number[]).map(id => String(suppliers.find(s => Number(s.id) === id)?.name || id)).join("، ") || "—" : "—")
-    : key === "consumption_date_basis" ? (row[key] === "production" ? "تاريخ الإنتاج" : "تاريخ الفاتورة")
     : key === "is_active" ? (row.is_active ? "نشط" : "متوقف")
     : key === "track_lot" ? (row.track_lot ? "نعم" : "لا") : String(row[key] ?? "—");
   return <section className="panel">
@@ -186,7 +185,6 @@ export default function MasterData() {
     <div className="form-grid">
       {fields[kind].map(field => <div key={field.key} style={{display:"grid",gap:7,color:"#9eafc3",fontSize:11}}><label htmlFor={field.key}>{field.label}</label>
         {field.type === "suppliers" ? <ItemCompanies suppliers={suppliers} selected={Array.isArray(form[field.key]) ? (form[field.key] as number[]).map(Number) : []} onChange={ids=>setForm(p=>({...p,[field.key]:ids}))}/>
-        : field.type === "basis" ? <select id={field.key} value={String(form[field.key] ?? "invoice")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select>
         : field.type === "checkbox" ? <input id={field.key} type="checkbox" checked={Boolean(form[field.key])} onChange={e => setForm(p => ({...p,[field.key]:e.target.checked}))}/>
         : field.type === "category" || field.type === "unit" || field.type === "branch" ?
           <select id={field.key} required={field.required} value={String(form[field.key] ?? "")} onChange={e => setForm(p => ({...p,[field.key]:e.target.value}))}>
