@@ -616,6 +616,15 @@ def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> Retu
                 warehouse_id=warehouse_id, item_id=item_id)), ZERO)
             if balance < quantity:
                 raise ValidationError("الرصيد الحالي لا يسمح بعكس المرتجع دون رصيد مخزون سالب.")
+    # Never create compensating movements with missing or invalid historical costs.
+    # Zero remains valid when it was actually recorded on the original movement.
+    if any(
+        movement.unit_cost is None
+        or not movement.unit_cost.is_finite()
+        or movement.unit_cost < ZERO
+        for movement in movements
+    ):
+        raise ValidationError("لا يمكن عكس المرتجع دون تكلفة مخزون تاريخية صالحة لكل حركة.")
     stock_ids = []
     for movement in movements:
         reversal = StockMovement.objects.create(
