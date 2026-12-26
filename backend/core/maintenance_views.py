@@ -72,6 +72,12 @@ def maintenance_backups(request):
                 continue
             if sha256_file(dump_path) != data["sha256"]:
                 continue
+            if data.get('media_file') is not None:
+                media_path = BACKUP_DIR / (path.stem + '.media.tar.gz')
+                if (data['media_file'] != media_path.name or not media_path.is_file()
+                        or media_path.stat().st_size != data.get('media_size_bytes')
+                        or sha256_file(media_path) != data.get('media_sha256')):
+                    continue
             rows.append(data)
         except (OSError, ValueError, TypeError):
             continue
@@ -194,6 +200,9 @@ def maintenance_delete(request, backup_id):
         # Remove the dump first; an interrupted deletion must never leave a listed
         # backup that points to a missing or incomplete dump.
         dump_path.unlink()
+        media_path = BACKUP_DIR / (backup_id + '.media.tar.gz')
+        if media_path.exists():
+            media_path.unlink()
         manifest_path.unlink()
     except OSError:
         logger.exception("Failed to delete backup %s", backup_id)
