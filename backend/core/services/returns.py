@@ -588,12 +588,13 @@ def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> Retu
                   "idempotency_key": f"return-reversal:{header.pk}:ledger:{original.pk}"}
         ledger_ids.append(ledger_model.objects.create(**values).pk)
     previous = header.status
-    header.status = "cancelled"
-    header.save(update_fields=["status"])
+    # The database transition guard requires the reversal audit in the same transaction.
     AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="reversed", details={
         "actor_id": actor_id, "reason": reason.strip(), "old_status": previous,
-        "new_status": header.status, "stock_reversal_ids": stock_ids, "ledger_reversal_ids": ledger_ids,
+        "new_status": "cancelled", "stock_reversal_ids": stock_ids, "ledger_reversal_ids": ledger_ids,
     })
+    header.status = "cancelled"
+    header.save(update_fields=["status"])
     return header
 
 
