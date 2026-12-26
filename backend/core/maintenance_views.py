@@ -1,3 +1,4 @@
+import fcntl
 import json
 import logging
 import os
@@ -19,6 +20,17 @@ from .management.commands.rms_maintenance import sha256_file, verified_backup
 BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
 JOB_DIR = BACKUP_DIR / "jobs"
 logger = logging.getLogger(__name__)
+
+
+def acquire_maintenance_lock():
+    fd = os.open(BACKUP_DIR / '.maintenance.lock', os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
 
 
 def _admin(request):
@@ -104,19 +116,12 @@ def maintenance_start(request):
     # A single lock prevents overlapping destructive operations.
     lock_path = BACKUP_DIR / ".maintenance.lock"
     try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
+        fd = acquire_maintenance_lock()
+    except BlockingIOError:
         return JsonResponse({"error": "هناك عملية صيانة أخرى قيد التنفيذ."}, status=409)
     except OSError:
         logger.exception("Failed to acquire maintenance lock")
         return JsonResponse({"error": "تعذر حجز عملية الصيانة."}, status=500)
-    try:
-        os.close(fd)
-    except OSError:
-        lock_path.unlink(missing_ok=True)
-        logger.exception("Failed to close maintenance lock")
-        return JsonResponse({"error": "تعذر بدء عملية الصيانة."}, status=500)
-
     job_id = uuid.uuid4().hex
     job_path = JOB_DIR / f"{job_id}.json"
     args = [sys.executable, "manage.py", "rms_maintenance", action, "--job-id", job_id]
@@ -131,13 +136,14 @@ def maintenance_start(request):
         }, ensure_ascii=False), encoding="utf-8")
         temp_path.replace(job_path)
         subprocess.Popen(args, cwd=Path(__file__).resolve().parents[1], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(fd,))
     except (OSError, ValueError):
         logger.exception("Failed to start maintenance job %s", job_id)
-        lock_path.unlink(missing_ok=True)
+        os.close(fd)
         job_path.unlink(missing_ok=True)
         (JOB_DIR / f"{job_id}.tmp").unlink(missing_ok=True)
         return JsonResponse({"error": "تعذر بدء عملية الصيانة. راجع إعدادات مجلد النسخ وسجل الخادم."}, status=500)
+    os.close(fd)
     return JsonResponse({"job_id": job_id, "status": "queued"}, status=202)
 
 
@@ -174,14 +180,13 @@ def maintenance_delete(request, backup_id):
         return JsonResponse({"error": "تأكيد حذف النسخة غير صحيح."}, status=400)
     lock_path = BACKUP_DIR / ".maintenance.lock"
     try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
+        fd = acquire_maintenance_lock()
+    except BlockingIOError:
         return JsonResponse({"error": "هناك عملية صيانة أخرى قيد التنفيذ."}, status=409)
     except OSError:
         logger.exception("Failed to acquire maintenance lock")
         return JsonResponse({"error": "تعذر حجز عملية الحذف."}, status=500)
     try:
-        os.close(fd)
         manifest_path = BACKUP_DIR / f"{backup_id}.json"
         dump_path = BACKUP_DIR / f"{backup_id}.dump"
         if not manifest_path.is_file() or not dump_path.is_file():
@@ -195,7 +200,7 @@ def maintenance_delete(request, backup_id):
         return JsonResponse({"error": "تعذر حذف النسخة بالكامل. حدّث القائمة."}, status=500)
     finally:
         try:
-            lock_path.unlink(missing_ok=True)
+            os.close(fd)
         except OSError:
             logger.exception("Failed to release maintenance lock")
     return JsonResponse({"deleted": backup_id})
