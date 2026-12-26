@@ -2,7 +2,7 @@ from datetime import date, timedelta
 import hashlib
 import re
 import json
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 
 from django.conf import settings
@@ -445,8 +445,13 @@ class InvoiceManagementAPIView(APIView):
                 price = _decimal(entry.get(price_key), "سعر الوحدة")
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+                if quantity != quantity.quantize(Decimal("0.001")) or price != price.quantize(Decimal("0.01")):
+                    return _error("الكمية تقبل حتى 3 منازل عشرية والسعر حتى منزلتين عشريتين.")
                 total += quantity * price
                 prepared.append((item, quantity, price))
+            total = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if total >= Decimal("1000000000000"):
+                return _error("إجمالي الفاتورة يتجاوز الحد المسموح.")
             values = {
                 "invoice_no": _next_document_number(number_key),
                 "branch": branch, "invoice_date": invoice_date,
