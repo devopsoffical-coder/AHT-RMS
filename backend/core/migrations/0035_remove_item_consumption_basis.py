@@ -16,7 +16,8 @@ class Migration(migrations.Migration):
             """,
             reverse_sql="""
                 ALTER TABLE items ADD COLUMN consumption_date_basis varchar(16)
-                    NOT NULL DEFAULT 'invoice'
+                    NOT NULL DEFAULT 'invoice';
+                ALTER TABLE items ADD CONSTRAINT ck_items_consumption_basis
                     CHECK (consumption_date_basis IN ('invoice', 'production'));
             """,
         ),
