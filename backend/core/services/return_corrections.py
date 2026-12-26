@@ -24,6 +24,8 @@ def validate_correction(lines, changes):
         raise ValidationError("لا يمكن تصحيح أكثر من 200 صنف في العملية الواحدة.")
     result = {}
     for line_id, change in changes.items():
+        if isinstance(line_id, bool) or not isinstance(line_id, int) or line_id <= 0:
+            raise ValidationError("معرّف صنف التصحيح غير صالح.")
         if line_id not in lines:
             raise ValidationError("صنف التصحيح لا يتبع المرتجع.")
         if not isinstance(change, dict) or not change or set(change) - {
