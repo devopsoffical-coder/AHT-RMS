@@ -1328,8 +1328,11 @@ class ReturnActionAPIView(APIView):
                 changes = request.data.get("changes")
                 if not isinstance(changes, dict):
                     return _error("بيانات التصحيح غير صالحة.")
-                changes = {int(line_id): values for line_id, values in changes.items()}
-                result = correct_posted_return_prices(
+                try:
+                    changes = {int(line_id): values for line_id, values in changes.items()}
+                except (TypeError, ValueError):
+                    return _error("معرّف صنف التصحيح غير صالح.")
+                result = correct_posted_return(
                     return_id=header.pk, changes=changes,
                     reason=request.data.get("reason"), actor_id=request.user.pk,
                     request_key=request.data.get("request_key"),
