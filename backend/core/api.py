@@ -25,7 +25,7 @@ from .services.invoices import post_invoice
 from .services.returns import (
     _months_elapsed, money, supplier_source_quantity, available_supplier_source_pieces,
     approve_return, calculate_return, customer_available_credit,
-    inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
+    inspect_return_line, inspect_return_pieces, post_return, reverse_posted_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
@@ -1267,6 +1267,11 @@ class ReturnActionAPIView(APIView):
     def post(self, request, return_id, action):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
+            if action == "reverse":
+                if not request.user.is_superuser:
+                    return _error("عكس المرتجع المرحّل متاح لمدير النظام فقط.", 403)
+                result = reverse_posted_return(return_id=header.pk, reason=request.data.get("reason"), actor_id=request.user.pk)
+                return Response({"status": result.status})
             if action == "inspect":
                 if "pieces" in request.data:
                     line = inspect_return_pieces(return_id=header.pk, line_id=int(request.data["line_id"]), pieces=request.data["pieces"])
