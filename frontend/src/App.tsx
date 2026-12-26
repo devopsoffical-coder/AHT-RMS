@@ -32,7 +32,7 @@ type Item = { id: number; code: string; name: string; model?: string; unit_id: n
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
 type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; source_piece_code?: string | null; source_customer_piece_id?: number | null; production_date: string | null; supplier_id: number | null; supplier_name: string | null; consumption_date_basis?: string; consumption_amount?: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
-type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; lines: ReturnLine[] };
+type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; warehouse_id?: number | null; supplier_id?: number | null; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; lines: ReturnLine[] };
 type ManualReturnLine = { rowId: number; invoiceGroup?: number; item_id: string; quantity: string; unit_price: string; unit_cost: string; external_invoice_no?: string; original_invoice_date?: string };
 
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
@@ -188,6 +188,18 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
   const selectedSupplierId = returnType === "purchase" ? (sourceMode === "invoice" ? invoice?.party_id : manualPartyId) : undefined;
   useEffect(() => { let active = true; setSelectedSources({}); setCustomerSources([]); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(rows => { if (active) setCustomerSources(rows); }).catch(() => { if (active) setCustomerSources([]); }); } return () => { active = false; }; }, [returnType, warehouseId, selectedSupplierId]);
+  const [correctionSources, setCorrectionSources] = useState<typeof customerSources>([]);
+  useEffect(() => {
+    let active = true;
+    setCorrectionSources([]);
+    if (selected?.status === "posted" && selected.return_type === "purchase" && selected.warehouse_id && selected.supplier_id) {
+      const params = new URLSearchParams({kind:"customer-return-stock",warehouse_id:String(selected.warehouse_id),supplier_id:String(selected.supplier_id)});
+      void api<typeof customerSources>(`/api/lookups/?${params}`).then(rows => {
+        if (active) setCorrectionSources(rows);
+      }).catch(() => { if (active) setCorrectionSources([]); });
+    }
+    return () => { active = false; };
+  }, [selected?.id, selected?.status, selected?.return_type, selected?.warehouse_id, selected?.supplier_id]);
   const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>{const value=e.target.value;setSelectedSources(p=>({...p,[itemId]:value}));setPieceInputs(p=>Object.fromEntries(Object.entries(p).map(([key,rows])=>[key,rows?.map(piece=>({...piece,source_customer_piece_id:undefined}))])));}}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity} · أكواد مؤهلة: {x.eligible_piece_codes.join("، ")}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [pieceCorrectionDrafts, setPieceCorrectionDrafts] = useState<Record<number, {status:string; reason:string; sourceId?:number}>>({});
@@ -833,7 +845,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               const canEditPiece = ["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && piece.inspection_status === "pending";
               const postedPieceEdit = selected.status === "posted" && isSuperuser;
               const correctedPiece = pieceCorrectionDrafts[piece.id] || {status:piece.inspection_status,reason:piece.rejection_reason || "",sourceId:piece.source_customer_piece_id || undefined};
-              const sourceOptions = customerSources.find(source=>source.id===line.source_customer_return_line_id)?.available_pieces || [];
+              const sourceOptions = correctionSources.find(source=>source.id===line.source_customer_return_line_id)?.available_pieces || [];
               return <tr key={piece.id}>
                 <td>{piece.source_piece_code && <small>قطعة العميل الأصلية: {piece.source_piece_code}</small>}{postedPieceEdit && selected.return_type==="purchase" && piece.inspection_status==="rejected" && correctedPiece.status==="rejected" && <select aria-label="تصحيح قطعة العميل المصدر" value={correctedPiece.sourceId || piece.source_customer_piece_id || ""} onChange={e=>setPieceCorrectionDrafts(p=>({...p,[piece.id]:{...correctedPiece,sourceId:Number(e.target.value)}}))}><option value={piece.source_customer_piece_id || ""}>{piece.source_piece_code || "المصدر الحالي"}</option>{sourceOptions.filter(source=>source.id!==piece.source_customer_piece_id).map(source=><option key={source.id} value={source.id}>{source.piece_code}</option>)}</select>}<input disabled={!canEditPiece} value={draft.piece_code} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,piece_code:e.target.value}}))}/></td>
                 <td><input type="date" disabled={!canEditPiece} value={draft.production_date} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,production_date:e.target.value}}))}/></td>
