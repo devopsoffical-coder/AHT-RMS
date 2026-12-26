@@ -228,6 +228,12 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 if not line.source_customer_return_line_id:
                     raise ValidationError("مصدر مرتجع المورد غير موجود.")
                 source = ReturnLine.objects.select_for_update().select_related("return_header", "item").get(pk=line.source_customer_return_line_id)
+                if (source.original_unit_cost is None
+                        or not source.original_unit_cost.is_finite()
+                        or source.original_unit_cost < 0):
+                    raise ValidationError(
+                        "لا يمكن تصحيح كمية مرتجع المورد دون تكلفة مخزون أصلية صالحة من مرتجع العميل."
+                    )
                 eligible = supplier_source_quantity(source, header.supplier_id)
                 other_used = ReturnLine.objects.filter(source_customer_return_line_id=source.pk, return_header__return_type="purchase", return_header__supplier_id=header.supplier_id, return_header__status="posted").exclude(pk=line.pk).aggregate(total=Sum("accepted_quantity"))["total"] or Decimal("0")
                 if new_quantity + other_used > eligible:
@@ -300,8 +306,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         movement = StockMovement.objects.create(
             warehouse_id=header.warehouse_id, item_id=line.item_id, return_header=header,
             movement_type="adjustment", quantity=abs(signed), direction=1 if signed > 0 else -1,
-            unit_cost=(line.source_customer_return_line.original_unit_cost or 0)
-                if header.return_type == "purchase" else (line.original_unit_cost or 0),
+            unit_cost=line.source_customer_return_line.original_unit_cost
+                if header.return_type == "purchase" else line.original_unit_cost,
             reference_no=header.return_no,
             idempotency_key=f"correction:{header.pk}:{request_key}:stock:{line.pk}")
         stock_ids.append(movement.pk)
