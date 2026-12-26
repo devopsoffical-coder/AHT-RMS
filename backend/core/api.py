@@ -1219,7 +1219,8 @@ class ReturnActionAPIView(APIView):
                                  "rejected_quantity": str(line.rejected_quantity)})
             if action == "calculate":
                 manual = request.data.get("manual_inputs", {})
-                results = calculate_return(return_id=header.pk, manual_inputs=manual)
+                calculation_date = date.fromisoformat(str(request.data["calculation_date"])) if request.data.get("calculation_date") else None
+                results = calculate_return(return_id=header.pk, manual_inputs=manual, calculation_date=calculation_date)
                 return Response({"status": "calculated", "lines": [{
                     "return_line_id": x.return_line_id, "accepted_gross": str(x.accepted_gross),
                     "consumption_amount": str(x.consumption_amount), "customer_due": str(x.customer_due),
