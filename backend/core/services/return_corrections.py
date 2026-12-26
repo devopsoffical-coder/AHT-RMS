@@ -65,9 +65,9 @@ def validate_correction(lines, changes):
                 raise ValidationError("بيانات تصحيح القطع غير صالحة.")
             seen = set()
             for entry in piece_changes:
-                if (not isinstance(entry, dict) or set(entry) != {"id", "status", "reason"}
+                if (not isinstance(entry, dict) or not {"id", "status", "reason"}.issubset(entry) or set(entry) - {"id", "status", "reason", "source_customer_piece_id"}
                         or isinstance(entry["id"], bool) or not isinstance(entry["id"], int) or entry["id"] <= 0
-                        or entry["id"] in seen or not isinstance(entry["status"], str) or entry["status"] not in ("accepted", "rejected")
+                        or entry["id"] in seen or ("source_customer_piece_id" in entry and (isinstance(entry["source_customer_piece_id"], bool) or not isinstance(entry["source_customer_piece_id"], int) or entry["source_customer_piece_id"] <= 0)) or not isinstance(entry["status"], str) or entry["status"] not in ("accepted", "rejected")
                         or not isinstance(entry["reason"], str) or len(entry["reason"].strip()) > 500
                         or (entry["status"] == "rejected" and not entry["reason"].strip())
                         or (entry["status"] == "accepted" and entry["reason"].strip())):
@@ -377,13 +377,24 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 if piece is None:
                     raise ValidationError("قطعة التصحيح لا تتبع السطر.")
                 old_status, old_reason = piece.inspection_status, piece.rejection_reason
+                old_source_id = piece.source_customer_piece_id
+                new_source_id = entry.get("source_customer_piece_id", old_source_id)
+                if "source_customer_piece_id" in entry:
+                    if header.return_type != "purchase" or old_status != "rejected" or entry["status"] != "rejected":
+                        raise ValidationError("تغيير المصدر متاح فقط لقطعة مورد مرفوضة وتظل مرفوضة أثناء تغيير المصدر.")
+                    if any(other.pk != piece.pk and other.source_customer_piece_id == new_source_id for other in all_pieces):
+                        raise ValidationError("قطعة العميل المصدر مرتبطة بالفعل بقطعة أخرى في السطر.")
                 new_status = entry["status"]
                 new_piece_reason = entry["reason"].strip() or None
-                if old_status == new_status and old_reason == new_piece_reason:
+                if old_status == new_status and old_reason == new_piece_reason and old_source_id == new_source_id:
                     continue
                 if header.return_type == "purchase":
-                    if not line.source_customer_return_line_id or not piece.source_customer_piece_id:
+                    if not line.source_customer_return_line_id or not new_source_id:
                         raise ValidationError("مصدر قطعة المورد غير صالح.")
+                    if new_source_id != old_source_id:
+                        source = ReturnLine.objects.get(pk=line.source_customer_return_line_id)
+                        if not available_supplier_source_pieces(source, header.supplier_id, exclude_line_id=line.pk).filter(pk=new_source_id).exists():
+                            raise ValidationError("قطعة العميل المصدر البديلة غير متاحة لهذا المورد.")
                     if new_status == "accepted" and old_status != "accepted":
                         source = ReturnLine.objects.get(pk=line.source_customer_return_line_id)
                         if not available_supplier_source_pieces(source, header.supplier_id, exclude_line_id=line.pk).filter(pk=piece.source_customer_piece_id).exists():
@@ -394,8 +405,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     newly_accepted.add(piece.pk)
                 piece.inspection_status = new_status
                 piece.rejection_reason = new_piece_reason
-                piece.save(update_fields=["inspection_status", "rejection_reason"])
+                piece.source_customer_piece_id = new_source_id
+                piece.save(update_fields=["inspection_status", "rejection_reason", "source_customer_piece"])
                 piece_audit.append({"id": piece.pk,
+                                    "old_source_customer_piece_id": old_source_id,
                                     "source_customer_piece_id": piece.source_customer_piece_id,
                                     "old_status": old_status, "new_status": new_status,
                                     "old_reason": old_reason, "new_reason": new_piece_reason})
