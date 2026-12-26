@@ -58,6 +58,15 @@ def make_backup(label):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_id = f"{stamp}-{uuid.uuid4().hex[:8]}"
     dump_path = BACKUP_DIR / f"{backup_id}.dump"
+    try:
+        return _write_backup(backup_id, dump_path, label)
+    except Exception:
+        dump_path.unlink(missing_ok=True)
+        (BACKUP_DIR / f"{backup_id}.json").unlink(missing_ok=True)
+        raise
+
+
+def _write_backup(backup_id, dump_path, label):
     run_checked(["pg_dump", "--format=custom", "--no-owner", "--no-privileges", "--file", str(dump_path)])
     run_checked(["pg_restore", "--list", str(dump_path)])
     checksum = sha256_file(dump_path)
@@ -67,7 +76,12 @@ def make_backup(label):
         "sha256": checksum, "format": "postgres-custom", "verified": True,
     }
     manifest_path = BACKUP_DIR / f"{backup_id}.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp_path = manifest_path.with_suffix(".tmp")
+    try:
+        temp_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp_path.replace(manifest_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
     return manifest
 
 
@@ -92,7 +106,7 @@ def verified_backup(backup_id):
     ):
         raise CommandError("بيانات النسخة الاحتياطية غير مكتملة أو غير معتمدة.")
     filename = manifest.get("file")
-    if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".dump"):
+    if not isinstance(filename, str) or filename != f"{backup_id}.dump":
         raise CommandError("اسم ملف النسخة الاحتياطية غير صالح.")
     dump_path = (BACKUP_DIR / filename).resolve()
     if dump_path.parent != BACKUP_DIR or not dump_path.is_file():
@@ -118,8 +132,8 @@ class Command(BaseCommand):
         if not re.fullmatch(r"[a-f0-9]{32}", job_id):
             raise CommandError("معرف المهمة غير صالح.")
         JOB_DIR.mkdir(parents=True, exist_ok=True)
-        write_job(job_id, status="running", action=action, message="بدأ تنفيذ العملية.")
         try:
+            write_job(job_id, status="running", action=action, message="بدأ تنفيذ العملية.")
             if action == "backup":
                 manifest = make_backup("نسخة احتياطية يدوية")
                 write_job(job_id, status="success", message="تم إنشاء نسخة احتياطية والتحقق منها.", backup=manifest)
