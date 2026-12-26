@@ -300,9 +300,18 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if (source.return_header.return_type != "sales" or source.return_header.status != "posted"
                     or source.item_id != line.item_id or source.return_header.warehouse_id != header.warehouse_id):
                 raise ValidationError("Supplier return source item or warehouse mismatch.")
-            valid_sources = set(ReturnPieceDetail.objects.filter(pk__in=source_ids, return_line=source, supplier_id=header.supplier_id).values_list("pk", flat=True))
-            if valid_sources != set(source_ids):
-                raise ValidationError("Supplier pieces do not match their customer return source.")
+            # Lock original customer pieces so concurrent customer corrections cannot
+            # invalidate an accepted supplier allocation while this transaction is prepared.
+            locked_sources = list(ReturnPieceDetail.objects.select_for_update().filter(
+                pk__in=source_ids, return_line=source, supplier_id=header.supplier_id
+            ).order_by("pk"))
+            if {piece.pk for piece in locked_sources} != set(source_ids):
+                raise ValidationError("قطع المورد لا تطابق مصدر مرتجع العميل.")
+            source_by_id = {piece.pk: piece for piece in locked_sources}
+            if any(piece.inspection_status == "accepted"
+                   and source_by_id[piece.source_customer_piece_id].inspection_status != "accepted"
+                   for piece in all_pieces):
+                raise ValidationError("لا يمكن اعتماد قطعة مورد إذا كانت قطعة العميل المصدر غير مقبولة.")
         piece_audit = []
         newly_accepted = set()
         if piece_changes:
