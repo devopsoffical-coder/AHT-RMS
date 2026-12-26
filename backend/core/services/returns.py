@@ -332,7 +332,7 @@ def supplier_source_quantity(source, supplier_id):
     """Only fully inspected customer-return lines assigned to this supplier are eligible."""
     if source.return_header.return_type != "sales" or source.return_header.status != "posted":
         return ZERO
-    pieces = source.pieces.filter(inspection_status="accepted")
+    pieces = source.pieces.select_for_update().filter(inspection_status="accepted")
     if Decimal(pieces.count()) != source.accepted_quantity:
         return ZERO
     if not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
