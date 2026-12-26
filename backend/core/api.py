@@ -145,24 +145,42 @@ class LookupAPIView(APIView):
         elif kind == "suppliers":
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "customer-return-stock":
-            warehouse_id = request.query_params.get("warehouse_id")
-            supplier_id = request.query_params.get("supplier_id")
-            if not warehouse_id:
+            try:
+                warehouse_id = _query_int(request, "warehouse_id")
+                supplier_id = _query_int(request, "supplier_id")
+            except ValidationError as exc:
+                return _error(getattr(exc, "message", str(exc)))
+            if not warehouse_id or not supplier_id:
                 return Response([])
-            sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
+            sources = ReturnLine.objects.filter(
+                return_header__return_type="sales",
+                return_header__status="posted",
+                return_header__warehouse_id=warehouse_id,
+                accepted_quantity__gt=0,
+            ).select_related("return_header", "item").order_by("id")
             rows = []
             for source in sources:
-                if not supplier_id:
-                    continue
                 eligible = supplier_source_quantity(source, supplier_id)
                 if not eligible:
                     continue
-                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase", return_header__supplier_id=supplier_id).aggregate(total=Sum(models.F("requested_quantity") - models.F("rejected_quantity"), output_field=models.DecimalField()))["total"] or 0
-                remaining = eligible - used
-                available_pieces = list(available_supplier_source_pieces(source, supplier_id).values("id", "piece_code", "production_date"))
-                remaining = min(remaining, Decimal(len(available_pieces)))
+                # The exact unreserved source-piece list is authoritative. Avoid a
+                # second quantity aggregate that can drift from piece reservations.
+                available_pieces = list(
+                    available_supplier_source_pieces(source, supplier_id).values(
+                        "id", "piece_code", "production_date"
+                    )
+                )
+                remaining = Decimal(len(available_pieces))
                 if remaining > 0:
-                    rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining), "eligible_piece_codes": [piece["piece_code"] for piece in available_pieces], "available_pieces": available_pieces})
+                    rows.append({
+                        "id": source.pk,
+                        "item_id": source.item_id,
+                        "return_no": source.return_header.return_no,
+                        "item_name": source.item.name,
+                        "available_quantity": str(remaining),
+                        "eligible_piece_codes": [piece["piece_code"] for piece in available_pieces],
+                        "available_pieces": available_pieces,
+                    })
             return Response(rows)
         elif kind == "items":
             return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "item_type": item.item_type, "unit_id": item.unit_id, "warranty_months": item.warranty_months, "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None, "default_cost_price": str(item.default_cost_price) if item.default_cost_price is not None else None, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
