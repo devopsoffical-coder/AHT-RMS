@@ -87,6 +87,29 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_admin_notes_correction_records_old_new_reason_and_rejects_non_admin(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnDetailAPIView
+        header = ReturnHeader.objects.create(return_no=f"NOTE-{self.token}", return_type="sales",
+            customer=self.customer, original_sales_invoice=self.invoice, branch=self.branch,
+            warehouse=self.warehouse, request_date=date(2026, 2, 10), notes="قديم")
+        factory = APIRequestFactory()
+        payload = {"action": "admin_correct_notes", "notes": "جديد", "reason": "تصحيح"}
+        ordinary = MagicMock(is_authenticated=True, is_superuser=False)
+        ordinary.has_perm.return_value = True
+        request = factory.patch("/", payload, format="json")
+        force_authenticate(request, user=ordinary)
+        self.assertEqual(ReturnDetailAPIView.as_view()(request, return_id=header.pk).status_code, 403)
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        request = factory.patch("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        response = ReturnDetailAPIView.as_view()(request, return_id=header.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["notes"], "جديد")
+        header.refresh_from_db()
+        self.assertEqual(header.notes, "جديد")
+        audit = AuditLog.objects.get(entity_type="return", entity_id=header.pk, action="admin_notes_corrected")
+        self.assertEqual(audit.details, {"actor_id": 123, "reason": "تصحيح", "old_value": "قديم", "new_value": "جديد"})
     def test_non_admin_cannot_reverse_even_with_return_change_permission(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ReturnActionAPIView
