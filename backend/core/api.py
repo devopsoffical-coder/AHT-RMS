@@ -2005,7 +2005,8 @@ class PartySettlementsAPIView(APIView):
             amount = _decimal(data.get("amount"), "المبلغ").quantize(Decimal("0.01"))
             settlement_date = date.fromisoformat(str(data.get("settlement_date") or date.today().isoformat()))
             payment_method = str(data.get("payment_method", ""))
-            idempotency_key = str(data.get("idempotency_key", "")).strip()
+            raw_idempotency_key = str(data.get("idempotency_key", ""))
+            idempotency_key = raw_idempotency_key.strip()
             allocations = data.get("allocations", [])
             if party_type not in ("customers", "suppliers") or party_id <= 0:
                 return _error("بيانات العميل أو المورد غير صحيحة.")
@@ -2015,18 +2016,22 @@ class PartySettlementsAPIView(APIView):
                 return _error("قيمة السند يجب أن تكون أكبر من صفر.")
             if payment_method not in self.PAYMENT_METHODS:
                 return _error("طريقة الدفع غير صحيحة.")
-            if not idempotency_key or len(idempotency_key) > 100:
-                return _error("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
-            if not isinstance(allocations, list):
-                return _error("توزيعات السند غير صحيحة.")
+            if not idempotency_key or len(idempotency_key) > 100 or raw_idempotency_key != idempotency_key:
+                return _error("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 100 حرف.")
+            if not isinstance(allocations, list) or len(allocations) > 500:
+                return _error("توزيعات السند غير صحيحة أو تتجاوز الحد المسموح.")
 
             normalized = {}
             for item in allocations:
+                if not isinstance(item, dict):
+                    return _error("كل توزيع يجب أن يكون كائنًا يحتوي على رقم الفاتورة والمبلغ.")
                 invoice_id = int(item.get("invoice_id"))
                 allocated = _decimal(item.get("amount"), "قيمة التوزيع").quantize(Decimal("0.01"))
                 if invoice_id <= 0 or allocated <= 0:
                     return _error("كل توزيع يجب أن يحتوي على فاتورة ومبلغ موجب.")
-                normalized[invoice_id] = normalized.get(invoice_id, Decimal("0.00")) + allocated
+                if invoice_id in normalized:
+                    return _error("لا تكرر الفاتورة نفسها في توزيعات السند.")
+                normalized[invoice_id] = allocated
             allocation_total = sum(normalized.values(), Decimal("0.00"))
             if allocation_total > amount:
                 return _error("إجمالي التوزيع لا يمكن أن يتجاوز قيمة السند.")
