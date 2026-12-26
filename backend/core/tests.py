@@ -536,6 +536,29 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         post_return(return_id=header.pk, idempotency_key=f"sup-source-{self.token}")
         return line, pieces
 
+    def test_incremental_piece_inspection_blocks_calculation_until_complete(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk, requested_quantity=2,
+            original_unit_price=20, original_unit_cost=Decimal("7.5000"))
+        pieces = [ReturnPieceDetail.objects.create(return_line=line,
+            piece_code=_next_piece_code(date(2026,2,1))) for _ in range(2)]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id":pieces[0].pk,"inspection_status":"accepted"}])
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, 1)
+        self.assertEqual(line.rejected_quantity, 0)
+        with self.assertRaises(ValidationError):
+            calculate_return(return_id=header.pk, calculation_date=date(2026,2,10))
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id":pieces[1].pk,"inspection_status":"rejected","rejection_reason":"تالف"}])
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, 1)
+        self.assertEqual(line.rejected_quantity, 1)
+
     def test_partial_inspection_consumption_snapshot_and_idempotent_posting(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2026, 1, 1), is_active=True,
