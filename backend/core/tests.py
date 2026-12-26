@@ -2056,6 +2056,15 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertTrue(AuditLog.objects.filter(
             entity_id=header.pk, action="price_corrected").exists())
 
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ReturnLine.objects.filter(pk=line.pk).update(original_unit_price=Decimal("31"))
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "accepted_quantity": "1", "rejected_quantity": "1",
+            "rejection_reason": "إعادة فحص القطعة",
+        }}, reason="تعديل سبب الرفض", actor_id=1, request_key=f"reason-{self.token}")
+        line.refresh_from_db()
+        self.assertEqual(line.rejection_reason, "إعادة فحص القطعة")
+
 
     def test_fully_rejected_posted_line_restores_consumption_policy(self):
         from .services.return_corrections import correct_posted_return
