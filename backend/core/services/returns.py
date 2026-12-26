@@ -195,7 +195,8 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, in
         piece.consumption_date_basis = basis
         piece.elapsed_months, piece.consumption_type = elapsed, kind
         piece.consumption_amount, piece.manual_reason = amount, reason if kind == "manual" else None
-        piece.save(update_fields=["consumption_date_basis", "elapsed_months", "consumption_type", "consumption_amount", "manual_reason"])
+        piece.consumption_rate_snapshot = rate if kind in ("percent", "fixed") else None
+        piece.save(update_fields=["consumption_date_basis", "elapsed_months", "consumption_type", "consumption_amount", "manual_reason", "consumption_rate_snapshot"])
         total += amount
         tiers.append(tier_no); types.append(kind); rates.append(rate)
     mixed = len(set(zip(types, tiers, rates))) > 1
