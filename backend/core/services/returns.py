@@ -355,6 +355,9 @@ def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
     )
     if exclude_line_id:
         reservations = reservations.exclude(return_line_id=exclude_line_id)
+    if reservations.filter(source_customer_piece__isnull=True).exists():
+        return ReturnPieceDetail.objects.none()
+    reservations = reservations.filter(source_customer_piece__isnull=False)
     return source.pieces.filter(inspection_status="accepted", supplier_id=supplier_id).exclude(
         pk__in=reservations.values("source_customer_piece_id")
     ).order_by("pk")
