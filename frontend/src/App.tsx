@@ -433,7 +433,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (!draft?.reason.trim()) return;
     setBusy(true); setError("");
     try {
-      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:draft.accepted,rejected_quantity:draft.rejected,original_unit_price:draft.price,rejection_reason:draft.rejectionReason}},reason:draft.reason,request_key:crypto.randomUUID()})});
+      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:draft.accepted,rejected_quantity:draft.rejected,original_unit_price:draft.price,rejection_reason:draft.rejectionReason}},reason:draft.reason,request_key:newIdempotencyToken()})});
       setCorrectionDrafts(p=>{const next={...p}; delete next[line.id]; return next;});
       await openReturn(selected.id); await refresh();
     } catch(e) {setError(e instanceof Error ? e.message : "تعذر تصحيح المرتجع.");}
