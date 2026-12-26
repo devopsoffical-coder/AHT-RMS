@@ -66,7 +66,13 @@ BEGIN
      OR v_source_type <> 'sales'
      OR v_source_status <> 'posted'
      OR v_source_item_id IS DISTINCT FROM v_destination_item_id
-     OR v_source_warehouse_id IS DISTINCT FROM v_destination_warehouse_id THEN
+     OR v_source_warehouse_id IS DISTINCT FROM v_destination_warehouse_id
+     OR NOT EXISTS (
+       SELECT 1 FROM item_supplier_links
+       WHERE item_id = v_source_item_id
+         AND supplier_id = v_destination_supplier_id
+         AND is_active = TRUE
+     ) THEN
     RAISE EXCEPTION 'Supplier return must reference its matching posted customer-return source line'
       USING ERRCODE = '23514';
   END IF;
