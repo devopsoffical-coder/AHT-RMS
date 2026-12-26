@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { matchesSearch } from "./search";
 
-type Option = { id: number; code: string; name: string; branch_id?: number; model?: string };
+type Option = { id: number; code: string; name: string; branch_id?: number; model?: string; default_sale_price?: string | null; default_cost_price?: string | null };
 type InvoiceRow = { id: number; invoice_no: string; invoice_type: "sales" | "purchase"; invoice_date: string; status: string; party_name: string; branch_name: string; total_amount: string; line_count: number };
 type Line = { item_id: string; quantity: string; price: string };
 function csrf() { return document.cookie.split("; ").find(x => x.startsWith("csrftoken="))?.split("=")[1] || ""; }
@@ -29,7 +29,7 @@ export default function Invoices() {
   const [branchId,setBranchId] = useState("");
   const [warehouseId,setWarehouseId] = useState("");
   const [invoiceDate,setInvoiceDate] = useState(today());
-  const [lines,setLines] = useState<Line[]>([{item_id:"",quantity:"1",price:"0"}]);
+  const [lines,setLines] = useState<Line[]>([{item_id:"",quantity:"1",price:""}]);
   const [busy,setBusy] = useState(false);
   const [query,setQuery] = useState("");
   const [error,setError] = useState("");
@@ -90,8 +90,8 @@ export default function Invoices() {
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">INVOICE ENTRY</span><h2>إدارة فواتير المبيعات والمشتريات</h2><p>إنشاء مسودات فواتير بأرقام تلقائية. لا يتم ترحيل المخزون أو الأرصدة من المسودة.</p></div></div>
     <div className="quick-actions">
-      <button className={kind==="sales"?"chosen":""} onClick={()=>setKind("sales")}>فواتير المبيعات</button>
-      <button className={kind==="purchase"?"chosen":""} onClick={()=>setKind("purchase")}>فواتير المشتريات</button>
+      <button className={kind==="sales"?"chosen":""} onClick={()=>{if(kind!=="sales")setLines([{item_id:"",quantity:"1",price:""}]);setKind("sales");}}>فواتير المبيعات</button>
+      <button className={kind==="purchase"?"chosen":""} onClick={()=>{if(kind!=="purchase")setLines([{item_id:"",quantity:"1",price:""}]);setKind("purchase");}}>فواتير المشتريات</button>
     </div>
     {error&&<div className="alert">{error}<button onClick={()=>setError("")}>إغلاق</button></div>}
     {notice&&<div className="notice">{notice}</div>}
@@ -105,7 +105,7 @@ export default function Invoices() {
     </div>
     <h3>الأصناف</h3>
     {lines.map((line,index)=><div className="form-grid invoice-line" key={index}>
-      <label>الصنف<select value={line.item_id} onChange={e=>setLines(p=>p.map((x,i)=>i===index?{...x,item_id:e.target.value}:x))}><option value="">— اختر الصنف —</option>{items.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></label>
+      <label>الصنف<select value={line.item_id} onChange={e=>setLines(p=>p.map((x,i)=>i===index?{...x,item_id:e.target.value,price:(kind==="sales"?items.find(item=>String(item.id)===e.target.value)?.default_sale_price:items.find(item=>String(item.id)===e.target.value)?.default_cost_price)??""}:x))}><option value="">— اختر الصنف —</option>{items.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}{(kind==="sales"?x.default_sale_price:x.default_cost_price)!=null?` · ${money((kind==="sales"?x.default_sale_price:x.default_cost_price)!)}`:" · السعر غير محدد"}</option>)}</select></label>
       <label>الكمية<input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e=>setLines(p=>p.map((x,i)=>i===index?{...x,quantity:e.target.value}:x))}/></label>
       <label>{kind==="sales"?"سعر البيع":"تكلفة الوحدة"}<input type="number" min="0" step="0.01" value={line.price} onChange={e=>setLines(p=>p.map((x,i)=>i===index?{...x,price:e.target.value}:x))}/></label>
       <button className="secondary" disabled={lines.length===1} onClick={()=>setLines(p=>p.filter((_,i)=>i!==index))}>حذف السطر</button>
