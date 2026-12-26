@@ -129,7 +129,11 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=(), original
         return gross, Decimal("0.00"), gross
     if pieces and original_price is not None and price == original_price:
         # Preserve posted per-piece amounts on reason-only corrections.
-        consumption = sum((piece.consumption_amount for piece in pieces), Decimal("0.00"))
+        amounts = [piece.consumption_amount for piece in pieces]
+        if any(amount is None or not amount.is_finite() or amount < 0 or amount > price
+               for amount in amounts):
+            raise ValidationError("استهلاك القطع المقبولة غير صالح أو يتجاوز السعر المصحح.")
+        consumption = sum(amounts, Decimal("0.00"))
     elif pieces:
         consumption = sum((corrected_piece_consumption(
             piece=piece, price=price, calculation=calculation
@@ -160,11 +164,19 @@ def restore_zero_quantity_policy(*, line, calculation):
 
 
 
-def corrected_piece_policy_metadata(pieces, calculation):
-    """Summarize accepted historical piece snapshots using the posting rules."""
+def corrected_piece_policy_metadata(pieces, calculation, historical_pieces):
+    """Summarize accepted snapshots without destroying a legacy rate fallback."""
     if not pieces:
         # Keep the last policy snapshot so a later audited reacceptance can
         # still use historical terms; zero monetary amounts are stored separately.
+        return
+    # Older posted rows may rely on the line calculation for their tier rate.
+    # Preserve that fallback even when the legacy piece is currently rejected.
+    # Otherwise a status-only correction could make a later price correction
+    # or reacceptance impossible. Never invent a rate from current policy.
+    if any(piece.consumption_type in ("percent", "fixed")
+           and piece.consumption_rate_snapshot is None
+           for piece in historical_pieces):
         return
     signatures = set()
     for piece in pieces:
@@ -422,7 +434,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
             if all_pieces and pieces:
-                corrected_piece_policy_metadata(pieces, calc)
+                corrected_piece_policy_metadata(pieces, calc, all_pieces)
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
             calc.save(update_fields=["policy_rule_id", "applied_tier", "consumption_type", "consumption_rate_or_unit", "accepted_gross", "consumption_amount", "customer_due"])
     if not snapshots:
