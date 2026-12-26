@@ -414,6 +414,21 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
                 raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
+        selected_piece_ids = set()
+        for line in lines:
+            if line.accepted_quantity <= 0:
+                continue
+            accepted_pieces = list(line.pieces.filter(inspection_status="accepted").order_by("pk"))
+            if Decimal(len(accepted_pieces)) != line.accepted_quantity:
+                raise ValidationError("يجب ربط كل قطعة مقبولة بقطعة أصلية من مرتجع العميل.")
+            available_ids = set(available_supplier_source_pieces(
+                sources[line.source_customer_return_line_id], header.supplier_id, exclude_line_id=line.pk
+            ).values_list("pk", flat=True))
+            for piece in accepted_pieces:
+                source_piece_id = piece.source_customer_piece_id
+                if not source_piece_id or source_piece_id not in available_ids or source_piece_id in selected_piece_ids:
+                    raise ValidationError("قطعة مرتجع العميل الأصلية غير متاحة أو مستخدمة بالفعل.")
+                selected_piece_ids.add(source_piece_id)
         # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
         list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
         for source_id, requested_qty in requested_sources.items():
