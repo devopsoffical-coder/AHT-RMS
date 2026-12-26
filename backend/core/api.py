@@ -23,7 +23,7 @@ from .models import (
 )
 from .services.invoices import post_invoice
 from .services.returns import (
-    _months_elapsed, money, supplier_source_quantity,
+    _months_elapsed, money, supplier_source_quantity, available_supplier_source_pieces,
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
@@ -95,7 +95,7 @@ def _return_data(header):
             "original_unit_price": str(line.original_unit_price),
             "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
-            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason, "consumption_date_basis": p.consumption_date_basis or "invoice", "consumption_amount": str(p.consumption_amount) if p.consumption_amount is not None else None} for p in line.pieces.select_related("supplier").all().order_by("id")],
+            "pieces": [{"id": p.id, "piece_code": p.piece_code, "source_customer_piece_id": p.source_customer_piece_id, "source_piece_code": p.source_customer_piece.piece_code if p.source_customer_piece_id else None, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason, "consumption_date_basis": p.consumption_date_basis or "invoice", "consumption_amount": str(p.consumption_amount) if p.consumption_amount is not None else None} for p in line.pieces.select_related("supplier", "source_customer_piece").all().order_by("id")],
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
@@ -158,7 +158,7 @@ class LookupAPIView(APIView):
                 used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase", return_header__supplier_id=supplier_id).aggregate(total=Sum(models.Case(models.When(return_header__status="posted", then=models.F("accepted_quantity")), default=models.F("requested_quantity"), output_field=models.DecimalField())))["total"] or 0
                 remaining = eligible - used
                 if remaining > 0:
-                    rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining), "eligible_piece_codes": list(source.pieces.filter(inspection_status="accepted", supplier_id=supplier_id).order_by("id").values_list("piece_code", flat=True))})
+                    rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining), "eligible_piece_codes": list(available_supplier_source_pieces(source, supplier_id).values_list("piece_code", flat=True)), "available_pieces": list(available_supplier_source_pieces(source, supplier_id).values("id", "piece_code", "production_date"))})
             return Response(rows)
         elif kind == "items":
             return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "item_type": item.item_type, "unit_id": item.unit_id, "warranty_months": item.warranty_months, "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None, "default_cost_price": str(item.default_cost_price) if item.default_cost_price is not None else None, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
@@ -647,7 +647,7 @@ class ConsumptionPolicyAPIView(APIView):
             return _error(getattr(exc, "message", str(exc)))
 
 
-def _prepare_return_pieces(raw, item_id, quantity, request_date):
+def _prepare_return_pieces(raw, item_id, quantity, request_date, source=None, return_supplier_id=None):
     pieces = raw.get("pieces")
     item = Item.objects.get(pk=item_id)
     if pieces is None:
@@ -655,7 +655,8 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
     if not isinstance(pieces, list) or quantity != quantity.to_integral_value() or len(pieces) != int(quantity):
         raise ValueError("يجب إدخال سجل مستقل لكل قطعة، بعدد يساوي الكمية الصحيحة.")
     allowed_suppliers = set(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
-    result, codes = [], set()
+    result, codes, source_ids = [], set(), set()
+    available_ids = set(available_supplier_source_pieces(source, return_supplier_id).values_list("pk", flat=True)) if source else set()
     import re
     for piece in pieces:
         if not isinstance(piece, dict): raise ValueError("بيانات القطعة غير صحيحة.")
@@ -667,13 +668,24 @@ def _prepare_return_pieces(raw, item_id, quantity, request_date):
         raw_date = piece.get("production_date")
         production_date = date.fromisoformat(str(raw_date)) if raw_date else None
         if production_date and production_date > request_date: raise ValueError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ الطلب.")
+        source_piece_id = None
+        if source:
+            try:
+                source_piece_id = int(piece.get("source_customer_piece_id") or 0)
+            except (TypeError, ValueError):
+                raise ValueError("اختر قطعة مرتجع العميل الأصلية.")
+            if source_piece_id not in available_ids or source_piece_id in source_ids:
+                raise ValueError("القطعة الأصلية غير متاحة أو مكررة.")
+            source_ids.add(source_piece_id)
         supplier_id = piece.get("supplier_id") or None
-        if supplier_id:
+        if source:
+            supplier_id = return_supplier_id
+        elif supplier_id:
             supplier_id = int(supplier_id)
             if supplier_id not in allowed_suppliers: raise ValueError("المورد غير مرتبط بالصنف.")
         elif len(allowed_suppliers) == 1: supplier_id = next(iter(allowed_suppliers))
         elif allowed_suppliers: raise ValueError("اختر الشركة المرتبطة لكل قطعة.")
-        result.append({"piece_code": code, "production_date": production_date, "supplier_id": supplier_id})
+        result.append({"piece_code": code, "production_date": production_date, "supplier_id": supplier_id, "source_customer_piece_id": source_piece_id})
     if codes - {""} and ReturnPieceDetail.objects.filter(piece_code__in=codes - {""}).exists():
         raise ValueError("أحد أكواد القطع مستخدم بالفعل.")
     return result
@@ -870,12 +882,16 @@ class ReturnListCreateAPIView(APIView):
                     if requested_by_source[source_id] > eligible - reserved:
                         return _error("الكمية تتجاوز المتاح من مرتجع العميل أو القطع غير مخصصة للمورد.")
                 prepared_line["customer_source_id"] = source_id or None
-            all_codes = set()
+            all_codes, all_source_pieces = set(), set()
             for line, raw in zip(prepared, raw_lines):
-                line["pieces"] = _prepare_return_pieces(raw, line["item_id"], line["quantity"], request_date)
+                source = ReturnLine.objects.select_for_update().get(pk=line["customer_source_id"]) if line["customer_source_id"] else None
+                line["pieces"] = _prepare_return_pieces(raw, line["item_id"], line["quantity"], request_date, source, header_values.get("supplier_id"))
                 codes = {p["piece_code"] for p in line["pieces"] if p["piece_code"]}
                 if all_codes.intersection(codes): return _error("كود القطعة مكرر داخل أمر المرتجع.")
                 all_codes.update(codes)
+                source_piece_ids = {p["source_customer_piece_id"] for p in line["pieces"] if p["source_customer_piece_id"]}
+                if all_source_pieces.intersection(source_piece_ids): return _error("قطعة مرتجع العميل مكررة داخل الطلب.")
+                all_source_pieces.update(source_piece_ids)
             header = ReturnHeader.objects.create(**header_values)
             for line in prepared:
                 created_line = ReturnLine.objects.create(
@@ -888,7 +904,7 @@ class ReturnListCreateAPIView(APIView):
                     original_unit_cost=line["cost"],
                 )
                 for piece in line["pieces"]:
-                    ReturnPieceDetail.objects.create(return_line=created_line, original_invoice_line_id=line["source_line_id"], piece_code=piece["piece_code"] or _next_piece_code(request_date), production_date=piece["production_date"], supplier_id=piece["supplier_id"])
+                    ReturnPieceDetail.objects.create(return_line=created_line, original_invoice_line_id=line["source_line_id"], piece_code=piece["piece_code"] or _next_piece_code(request_date), production_date=piece["production_date"], supplier_id=piece["supplier_id"], source_customer_piece_id=piece["source_customer_piece_id"])
             AuditLog.objects.create(
                 entity_type="return", entity_id=header.pk, action="received",
                 details={
