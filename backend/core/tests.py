@@ -92,17 +92,20 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         header = ReturnHeader.objects.create(
             return_no=f"REV-{self.token}", return_type="sales", customer=self.customer,
             original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
-            request_date=date(2026, 2, 10), status="posted",
+            request_date=date(2026, 2, 10),
         )
-        original_stock = StockMovement.objects.create(
-            warehouse=self.warehouse, item=self.item, return_header=header,
-            movement_type="sales_return", quantity=2, direction=1, unit_cost=Decimal("7.5000"),
-            idempotency_key=f"test-reverse-stock-{self.token}",
+        rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10.0000")
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity=2, original_unit_price=20, original_unit_cost=Decimal("7.5000"),
         )
-        original_credit = CustomerBalanceTransaction.objects.create(
-            customer=self.customer, return_header=header, transaction_type="return_credit",
-            amount=Decimal("40"), direction=1, idempotency_key=f"test-reverse-credit-{self.token}",
-        )
+        inspect_return_line(return_id=header.pk, line_id=line.pk, accepted_quantity=Decimal("2"),
+                            rejected_quantity=Decimal("0"), rejection_reason="")
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"test-reverse-post-{self.token}")
+        original_credit = CustomerBalanceTransaction.objects.get(return_header=header, transaction_type="return_credit")
         result = reverse_posted_return(return_id=header.pk, reason="تصحيح اختبار", actor_id=1)
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(StockMovement.objects.get(return_header=header, movement_type="reversal").direction, -1)
