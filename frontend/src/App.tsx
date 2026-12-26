@@ -295,6 +295,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     try {
       const data = await api<ReturnDetail>(`/api/returns/${id}/`);
       setSelected(data);
+      setCorrectionDrafts(previous => selected?.id === id ? Object.fromEntries(Object.entries(previous).filter(([lineId]) => data.lines.some(line => line.id === Number(lineId)))) : {});
       setReversalReason("");
       setAdminNotes(data.notes || "");
       setAdminNotesReason("");
