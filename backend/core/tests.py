@@ -87,6 +87,24 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_non_admin_cannot_reverse_even_with_return_change_permission(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnActionAPIView
+        header = ReturnHeader.objects.create(
+            return_no=f"AUTH-REV-{self.token}", return_type="sales", customer=self.customer,
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
+        )
+        user = MagicMock()
+        user.is_authenticated = True
+        user.is_superuser = False
+        user.has_perm.return_value = True
+        request = APIRequestFactory().post(f"/api/returns/{header.pk}/reverse/", {"reason": "اختبار"}, format="json")
+        force_authenticate(request, user=user)
+        response = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="reverse")
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="reversed").exists())
+
     def test_admin_reversal_creates_compensating_stock_and_credit_entries(self):
         from .services.returns import reverse_posted_return
         header = ReturnHeader.objects.create(
