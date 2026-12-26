@@ -111,6 +111,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         raise ValidationError("مفتاح التصحيح مستخدم بالفعل؛ لا تعيد إرسال العملية.")
     if header.status != "posted":
         raise ValidationError("المرتجع غير مرحّل.")
+    if header.return_type not in ("sales", "purchase"):
+        raise ValidationError("نوع المرتجع غير صالح.")
     lines = {line.pk: line for line in ReturnLine.objects.select_for_update()
              .filter(return_header=header).order_by("pk")}
     normalized = validate_correction({k: (v.requested_quantity, v.accepted_quantity,
