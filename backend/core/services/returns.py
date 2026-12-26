@@ -390,15 +390,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         raise ValidationError("يجب اعتماد المرتجع قبل الترحيل.")
     if not header.warehouse_id:
         raise ValidationError("يجب تحديد مخزن للمرتجع قبل الترحيل.")
-    # Purchase returns and supplier-credit settlements both lock the supplier before
-    # the warehouse. Keep this global order to avoid a supplier/warehouse deadlock.
-    if header.return_type == "purchase":
-        Supplier.objects.select_for_update().get(pk=header.supplier_id)
-
-    # Serialize stock postings into the same warehouse before checking an outbound
-    # purchase return, preventing concurrent returns from overselling available stock.
-    Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
-
     collision = ReturnHeader.objects.filter(idempotency_key=idempotency_key).exclude(pk=header.pk).exists()
     if collision:
         raise ValidationError("مفتاح التنفيذ مستخدم في مرتجع آخر.")
@@ -411,9 +402,18 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     if not lines:
         raise ValidationError("لا يمكن ترحيل مرتجع بدون أصناف.")
 
+    source_ids = sorted({line.source_customer_return_line_id for line in lines if line.source_customer_return_line_id and line.accepted_quantity > 0})
+    sources = {}
     if header.return_type == "purchase":
-        source_ids = sorted({line.source_customer_return_line_id for line in lines if line.source_customer_return_line_id and line.accepted_quantity > 0})
+        # Reversal locks customer-return source lines before the party and warehouse.
+        # Use the same order here to avoid a posting/reversal deadlock.
         sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
+        Supplier.objects.select_for_update().get(pk=header.supplier_id)
+
+    # Serialize stock postings before checking an outbound purchase return.
+    Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
+
+    if header.return_type == "purchase":
         requested_sources = {}
         for line in lines:
             if line.accepted_quantity <= 0:
