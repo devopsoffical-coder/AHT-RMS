@@ -50,7 +50,7 @@ from django.db import connection, transaction
 from django.db.models import Sum
 from .returns import money, supplier_source_quantity
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
-    ReturnCalculation, ReturnPieceDetail, ItemConsumptionTier,
+    ReturnCalculation, ReturnPieceDetail, ItemConsumptionRule, ItemConsumptionTier,
     CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse)
 
 
@@ -95,6 +95,31 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
     if consumption is None or not consumption.is_finite() or consumption < 0 or consumption > gross:
         raise ValidationError("قيمة الاستهلاك غير صالحة أو تتجاوز السعر المصحح.")
     return gross, consumption, gross - consumption
+
+
+def restore_zero_quantity_policy(*, line, calculation):
+    """Restore the historical policy when a fully rejected line becomes accepted."""
+    if calculation.consumption_type is not None or calculation.policy_rule_id is not None:
+        return
+    if calculation.elapsed_months > 12:
+        raise ValidationError("يلزم تحديد الاستهلاك اليدوي قبل تصحيح صنف تجاوز 12 شهرًا.")
+    invoice_date = calculation.invoice_date_snapshot
+    from django.db.models import Q
+    rule = ItemConsumptionRule.objects.filter(
+        item_id=line.item_id, effective_from__lte=invoice_date
+    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice_date)).order_by(
+        "-effective_from"
+    ).first()
+    if rule is None:
+        raise ValidationError("لا توجد سياسة استهلاك سارية بتاريخ الفاتورة الأصلية.")
+    month = min(12, max(1, calculation.elapsed_months))
+    tier = ItemConsumptionTier.objects.filter(rule=rule, month_number=month).first()
+    if tier is None:
+        raise ValidationError("شريحة الاستهلاك التاريخية غير موجودة.")
+    calculation.policy_rule_id = rule.pk
+    calculation.applied_tier = month
+    calculation.consumption_type = tier.value_type
+    calculation.consumption_rate_or_unit = tier.value
 
 
 @transaction.atomic
@@ -160,6 +185,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
+        if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0:
+            restore_zero_quantity_policy(line=line, calculation=calc)
         pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
             return_line=line, inspection_status="accepted").order_by("pk"))
         if pieces and Decimal(len(pieces)) != line.accepted_quantity:
@@ -180,7 +207,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     piece=piece, price=price, rule_id=calc.policy_rule_id)
                 piece.save(update_fields=["consumption_amount"])
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
-            calc.save(update_fields=["accepted_gross", "consumption_amount", "customer_due"])
+            calc.save(update_fields=["policy_rule_id", "applied_tier", "consumption_type", "consumption_rate_or_unit", "accepted_gross", "consumption_amount", "customer_due"])
     if not snapshots:
         raise ValidationError("لم تتغير أي بيانات.")
     stock_ids = []
