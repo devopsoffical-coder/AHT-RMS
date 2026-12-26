@@ -786,7 +786,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {isSuperuser && Object.entries(adminReferences).map(([referenceKey, draft]) => <div className="form-grid" key={referenceKey}>
           <label>رقم الفاتورة الخارجية الحالي<input value={draft.oldNo} readOnly /></label><label>تاريخ الفاتورة<input value={draft.date} readOnly /></label>
           <label>الرقم الصحيح<input maxLength={60} value={draft.value} onChange={e=>setAdminReferences(p=>({...p,[referenceKey]:{...draft,value:e.target.value}}))} /></label>
-          <label>سبب تصحيح رقم الفاتورة<input maxLength={500} value={draft.reason} onChange={e=>setAdminReferences(p=>({...p,[oldNo]:{...draft,reason:e.target.value}}))} /></label>
+          <label>سبب تصحيح رقم الفاتورة<input maxLength={500} value={draft.reason} onChange={e=>setAdminReferences(p=>({...p,[referenceKey]:{...draft,reason:e.target.value}}))} /></label>
           <button className="secondary" disabled={busy || !draft.reason.trim() || !draft.value.trim() || draft.value.trim()===draft.oldNo} onClick={()=>void editReturn({action:"admin_correct_external_reference",old_external_invoice_no:draft.oldNo,original_invoice_date:draft.date,external_invoice_no:draft.value,reason:draft.reason})}>حفظ تصحيح رقم الفاتورة</button>
         </div>)}
         {selected.status === "posted" && isSuperuser && <div className="form-grid"><label>سبب عكس المرتجع المرحّل<input maxLength={500} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="سبب التصحيح الإلزامي"/></label><button className="secondary" disabled={busy || !reversalReason.trim()} onClick={()=>void action("reverse", {reason: reversalReason})}>عكس المرتجع بحركات مقابلة</button></div>}
