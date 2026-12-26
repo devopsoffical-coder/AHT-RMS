@@ -87,6 +87,30 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_admin_reversal_creates_compensating_stock_and_credit_entries(self):
+        from .services.returns import reverse_posted_return
+        header = ReturnHeader.objects.create(
+            return_no=f"REV-{self.token}", return_type="sales", customer=self.customer,
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), status="posted",
+        )
+        original_stock = StockMovement.objects.create(
+            warehouse=self.warehouse, item=self.item, return_header=header,
+            movement_type="sales_return", quantity=2, direction=1, unit_cost=Decimal("7.5000"),
+            idempotency_key=f"test-reverse-stock-{self.token}",
+        )
+        original_credit = CustomerBalanceTransaction.objects.create(
+            customer=self.customer, return_header=header, transaction_type="return_credit",
+            amount=Decimal("40"), direction=1, idempotency_key=f"test-reverse-credit-{self.token}",
+        )
+        result = reverse_posted_return(return_id=header.pk, reason="تصحيح اختبار", actor_id=1)
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(StockMovement.objects.get(return_header=header, movement_type="reversal").direction, -1)
+        self.assertEqual(CustomerBalanceTransaction.objects.get(return_header=header, transaction_type="reversal").amount, original_credit.amount)
+        self.assertTrue(AuditLog.objects.filter(entity_id=header.pk, action="reversed").exists())
+        with self.assertRaises(ValidationError):
+            reverse_posted_return(return_id=header.pk, reason="تكرار", actor_id=1)
+
     def test_piece_codes_increment_to_six_digits(self):
         from .api import _next_piece_code
         first = _next_piece_code(date(2098, 7, 1))
