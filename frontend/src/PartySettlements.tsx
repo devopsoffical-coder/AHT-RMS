@@ -85,6 +85,20 @@ export default function PartySettlements({ allowedTypes = ["customers", "supplie
     try {
       if (!partyId) throw new Error("اختر العميل أو المورد أولًا.");
       if (!accountId) throw new Error("أنشئ واختر حساب خزينة أو بنك أولًا.");
+      const amountValue = Number(amount);
+      if (!Number.isFinite(amountValue) || amountValue <= 0 || !/^\\d+(?:\\.\\d{1,2})?$/.test(amount.trim())) {
+        throw new Error("قيمة السند يجب أن تكون موجبة وبحد أقصى منزلتين عشريتين.");
+      }
+      const invalidAllocation = invoices.find(inv => {
+        const raw = allocations[inv.invoice_id] || "";
+        if (!raw) return false;
+        const value = Number(raw);
+        return !Number.isFinite(value) || value < 0 || !/^\\d+(?:\\.\\d{1,2})?$/.test(raw.trim()) || value > Number(inv.outstanding);
+      });
+      if (invalidAllocation) {
+        throw new Error(`توزيع الفاتورة ${invalidAllocation.invoice_no} غير صحيح أو يتجاوز الرصيد المتبقي.`);
+      }
+      if (allocated > amountValue) throw new Error("إجمالي التوزيع لا يمكن أن يتجاوز قيمة السند.");
       const voucher = await api<{voucher_no:string;amount:string;allocated_amount:string;unallocated_amount:string}>("/api/party-settlements/",{
         method:"POST",
         body:JSON.stringify({
