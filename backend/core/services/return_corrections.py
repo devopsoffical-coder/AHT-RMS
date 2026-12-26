@@ -275,6 +275,12 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         if new_rejected and not new_reason:
             raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
         piece_changes = values.get("pieces", [])
+        # Adding or removing physical piece records requires a separate audited
+        # operation; this correction currently changes only existing piece rows.
+        # Reject attempts to change the physical total explicitly rather than
+        # failing later with a misleading inspection-count error.
+        if piece_changes and new_quantity + new_rejected != line.requested_quantity:
+            raise ValidationError("إضافة أو حذف سجلات القطع يتطلب عملية تصحيح مستقلة غير متاحة حاليًا.")
         if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason) and not piece_changes:
             continue
         # A reason-only edit must never recalculate historical consumption using
