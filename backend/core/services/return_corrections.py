@@ -83,7 +83,7 @@ def validate_correction(lines, changes):
 
 from django.db import connection, transaction
 from django.db.models import Sum
-from .returns import money, supplier_source_quantity
+from .returns import money, supplier_source_quantity, available_supplier_source_pieces
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     ReturnCalculation, ReturnPieceDetail, ItemConsumptionRule, ItemConsumptionTier,
     CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse)
@@ -183,9 +183,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     # Supplier quantity changes require explicit allocation of source customer pieces.
     # The quantity-only endpoint cannot safely infer which pieces to add or release.
     if header.return_type == "purchase" and any(
-        values["accepted_quantity"] != lines[line_id].accepted_quantity
-        or values["rejected_quantity"] != lines[line_id].rejected_quantity
-        or "pieces" in values
+        (values["accepted_quantity"] != lines[line_id].accepted_quantity
+         or values["rejected_quantity"] != lines[line_id].rejected_quantity) and not values.get("pieces")
         for line_id, values in normalized.items()
     ):
         raise ValidationError("تصحيح كميات مرتجع المورد يتطلب تحديد قطع العميل المصدر؛ استخدم تصحيح السعر فقط حاليًا.")
@@ -201,6 +200,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         "reason": reason.strip(), "line_ids": list(normalized)})
     with connection.cursor() as cursor:
         cursor.execute("SELECT set_config('aht_rms.correction_key', %s, true)", [request_key])
+    if header.return_type == "purchase":
+        source_ids = sorted({lines[k].source_customer_return_line_id for k in normalized if lines[k].source_customer_return_line_id})
+        list(ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk"))
+        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids).order_by("pk"))
     party = Customer.objects.select_for_update().get(pk=header.customer_id) if header.return_type == "sales" else Supplier.objects.select_for_update().get(pk=header.supplier_id)
     ledger = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
     field = "customer" if header.return_type == "sales" else "supplier"
@@ -291,7 +294,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         piece_audit = []
         newly_accepted = set()
         if piece_changes:
-            if header.return_type != "sales" or not all_pieces:
+            if not all_pieces:
                 raise ValidationError("تصحيح فحص القطع متاح حاليًا لمرتجع العميل المسلسل فقط.")
             by_id = {piece.pk: piece for piece in all_pieces}
             for entry in piece_changes:
@@ -303,7 +306,14 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 new_piece_reason = entry["reason"].strip() or None
                 if old_status == new_status and old_reason == new_piece_reason:
                     continue
-                if new_status == "accepted" and old_status != "accepted":
+                if header.return_type == "purchase":
+                    if not line.source_customer_return_line_id or not piece.source_customer_piece_id:
+                        raise ValidationError("مصدر قطعة المورد غير صالح.")
+                    if new_status == "accepted" and old_status != "accepted":
+                        source = ReturnLine.objects.get(pk=line.source_customer_return_line_id)
+                        if not available_supplier_source_pieces(source, header.supplier_id, exclude_line_id=line.pk).filter(pk=piece.source_customer_piece_id).exists():
+                            raise ValidationError("قطعة العميل المصدر لم تعد متاحة لهذا المورد.")
+                elif new_status == "accepted" and old_status != "accepted":
                     if piece.consumption_type not in ("manual", "percent", "fixed") or piece.consumption_amount is None:
                         raise ValidationError("القطعة لا تحتوي على لقطة استهلاك تاريخية؛ لا يمكن إعادة قبولها تلقائيًا.")
                     newly_accepted.add(piece.pk)
