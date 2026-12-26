@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 type Backup = { id: string; created_at: string; label: string; size_bytes: number; sha256: string; verified: boolean };
+const ACTIVE_JOB_KEY = "aht-rms-maintenance-job";
+
 type Job = { job_id?: string; status: "queued" | "running" | "success" | "failed"; action?: string; message?: string; backup?: Backup; restored_backup?: Backup; safety_backup?: Backup };
 
 function csrfToken() {
@@ -27,9 +29,12 @@ export default function Maintenance() {
   const [backups, setBackups] = useState<Backup[]>([]);
   const [selected, setSelected] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const [jobId, setJobId] = useState("");
+  const [jobId, setJobId] = useState(() => {
+    const saved = window.sessionStorage.getItem(ACTIVE_JOB_KEY) || "";
+    return /^[a-f0-9]{32}$/.test(saved) ? saved : "";
+  });
   const [job, setJob] = useState<Job | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => Boolean(window.sessionStorage.getItem(ACTIVE_JOB_KEY)));
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -53,6 +58,7 @@ export default function Maintenance() {
         setError("");
         setJob(data);
         if (data.status === "success" || data.status === "failed") {
+          window.sessionStorage.removeItem(ACTIVE_JOB_KEY);
           setBusy(false);
           if (data.status === "success") {
             setConfirmation("");
@@ -67,8 +73,7 @@ export default function Maintenance() {
         if (!cancelled) {
           failures += 1;
           if (failures >= 3) {
-            setError(e instanceof Error ? e.message : "تعذر متابعة العملية.");
-            setBusy(false);
+            setError("تعذر متابعة حالة المهمة. قد تظل العملية قيد التنفيذ؛ أعد محاولة المتابعة قبل بدء عملية أخرى.");
             return;
           }
         }
@@ -90,12 +95,21 @@ export default function Maintenance() {
           backup_id: selected,
         }),
       });
+      window.sessionStorage.setItem(ACTIVE_JOB_KEY, data.job_id);
       setJobId(data.job_id);
       setJob({ status: "queued", action, message: "تم إرسال العملية إلى الخادم." });
     } catch (e) {
       setBusy(false);
       setError(e instanceof Error ? e.message : "تعذر بدء العملية.");
     }
+  };
+
+  const retryPolling = () => {
+    const active = jobId;
+    if (!active) return;
+    setError("");
+    setJobId("");
+    window.setTimeout(() => setJobId(active), 0);
   };
 
   const deleteBackup = async (id: string) => {
@@ -137,7 +151,7 @@ export default function Maintenance() {
         <button className="secondary" disabled={busy} onClick={() => void load().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث النسخ."))}>تحديث القائمة ↻</button>
       </div>
 
-      {error && <div className="alert" role="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
+      {error && <div className="alert" role="alert"><span>{error}</span>{jobId && busy && <button onClick={retryPolling}>إعادة متابعة المهمة</button>}<button onClick={() => setError("")}>إغلاق</button></div>}
 
       <div className="settings-grid">
         <div className="settings-card">
