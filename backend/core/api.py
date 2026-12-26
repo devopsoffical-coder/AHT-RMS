@@ -1391,7 +1391,7 @@ class ReturnActionAPIView(APIView):
                 result = approve_return(return_id=header.pk)
                 return Response({"status": result.status})
             if action == "post":
-                result = post_return(return_id=header.pk, idempotency_key=str(request.data.get("idempotency_key", "")))
+                result = post_return(return_id=header.pk, idempotency_key=request.data.get("idempotency_key"))
                 return Response({"status": result.status, "posted_at": result.posted_at.isoformat() if result.posted_at else None})
             return _error("الإجراء المطلوب غير معروف.", 404)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
