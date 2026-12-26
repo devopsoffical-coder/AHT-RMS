@@ -172,14 +172,17 @@ def restore_database(dump_path):
     ])
 
 
-def restore_media(backup_id, manifest):
+def restore_media(backup_id, manifest, *, recovery=False):
     if not manifest.get("media_file"):
         return False
     root = Path(settings.MEDIA_ROOT).resolve()
     root.mkdir(parents=True, exist_ok=True)
     previous = root / f"{MEDIA_INTERNAL_PREFIX}previous-{backup_id}"
-    if any(item.name.startswith(MEDIA_INTERNAL_PREFIX) for item in root.iterdir()):
+    stale = [item for item in root.iterdir() if item.name.startswith(MEDIA_INTERNAL_PREFIX)]
+    if stale and not recovery:
         raise CommandError("توجد ملفات استعادة معلقة؛ راجع المدير قبل المتابعة.")
+    if any(item.is_symlink() or not item.is_dir() for item in stale):
+        raise CommandError("ملفات الاستعادة المعلقة غير آمنة.")
     stage = Path(tempfile.mkdtemp(prefix=f"{MEDIA_INTERNAL_PREFIX}stage-", dir=root))
     try:
         with tarfile.open(BACKUP_DIR / manifest["media_file"], "r:gz") as archive:
@@ -202,7 +205,7 @@ def restore_media(backup_id, manifest):
             # MEDIA_ROOT may itself be a Docker volume mount; only rename
             # its children, never the mounted root.
             for item in list(root.iterdir()):
-                if item.name in (stage.name, previous.name):
+                if item.name.startswith(MEDIA_INTERNAL_PREFIX):
                     continue
                 item.rename(previous / item.name)
                 moved_old.append(item.name)
@@ -216,6 +219,8 @@ def restore_media(backup_id, manifest):
                 (previous / name).rename(root / name)
             raise
         shutil.rmtree(previous)
+        for item in stale:
+            shutil.rmtree(item)
         return True
     finally:
         if stage.exists():
@@ -250,8 +255,10 @@ class Command(BaseCommand):
                     safety, safety_dump = verified_backup(pending["safety_backup_id"])
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     raise CommandError("تعذر قراءة بيانات الاستعادة المعلقة.") from exc
+                if not safety.get("media_file"):
+                    raise CommandError("نسخة الأمان لا تحتوي على المرفقات؛ يلزم تدخل المدير.")
                 restore_database(safety_dump)
-                media_restored = restore_media(safety["id"], safety)
+                media_restored = restore_media(safety["id"], safety, recovery=True)
                 RESTORE_PENDING.unlink()
                 write_job(job_id, status="success", message="تم الرجوع إلى نسخة الأمان السابقة للاستعادة.", safety_backup=safety, media_restored=media_restored)
                 return
@@ -305,7 +312,6 @@ class Command(BaseCommand):
                         f"نسخة الأمان: {safety['id']}. راجع المدير فورًا. "
                         f"خطأ الاستعادة: {restore_error}; خطأ الرجوع: {rollback_error}"
                     ) from rollback_error
-                RESTORE_PENDING.unlink()
                 raise CommandError(
                     f"فشلت الاستعادة وتم الرجوع لقاعدة البيانات السابقة. "
                     f"نسخة الأمان: {safety['id']}. السبب: {restore_error}"
