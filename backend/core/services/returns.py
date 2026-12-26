@@ -350,7 +350,7 @@ def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
         return_line__source_customer_return_line_id=source.pk,
         return_line__return_header__return_type="purchase",
     ).filter(
-        Q(return_line__return_header__status__in=["received", "inspecting", "calculated", "approved"]) |
+        Q(return_line__return_header__status__in=["received", "inspecting", "calculated", "approved"], inspection_status__in=["pending", "accepted"]) |
         Q(return_line__return_header__status="posted", inspection_status="accepted")
     )
     if exclude_line_id:
@@ -513,7 +513,7 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             movement_type=movement_type,
             quantity=line.accepted_quantity,
             direction=direction,
-            unit_cost=(line.original_unit_price if header.return_type == "purchase" else line.original_unit_cost),
+            unit_cost=(sources[line.source_customer_return_line_id].original_unit_cost if header.return_type == "purchase" else line.original_unit_cost),
             reference_no=header.return_no,
             idempotency_key=f"return:{header.pk}:line:{line.pk}:stock",
         )
