@@ -80,7 +80,20 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
     if model.objects.filter(idempotency_key=stored_key).exclude(pk=invoice.pk).exists():
         raise ValidationError("مفتاح منع التكرار مستخدم في فاتورة أخرى.")
 
-    issued_by_item = {}
+    # Validate aggregate demand against the opening stock before inserting any movement.
+    # Per-line balances below then reflect movements already written in this transaction.
+    if invoice_type == "sales":
+        requested_by_item = {}
+        for line in lines:
+            quantity = Decimal(line.quantity)
+            if not quantity.is_finite() or quantity <= ZERO:
+                raise ValidationError("كمية الصنف يجب أن تكون أكبر من صفر.")
+            requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + quantity
+        for item_id, requested in requested_by_item.items():
+            on_hand, _ = _average_stock_cost(warehouse_id=warehouse.pk, item_id=item_id)
+            if on_hand < requested:
+                raise ValidationError(f"الرصيد غير كافٍ للصنف؛ المتاح {on_hand} والمطلوب {requested}.")
+
     for line in lines:
         quantity = Decimal(line.quantity)
         if not quantity.is_finite() or quantity <= ZERO:
@@ -94,13 +107,11 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
             on_hand, unit_cost = _average_stock_cost(
                 warehouse_id=warehouse.pk, item_id=line.item_id
             )
-            cumulative_quantity = issued_by_item.get(line.item_id, ZERO) + quantity
-            if on_hand < cumulative_quantity:
+            if on_hand < quantity:
                 raise ValidationError(
                     f"الرصيد غير كافٍ للصنف {line.item.code} - {line.item.name}. "
                     f"المتاح {on_hand} والمطلوب {quantity}."
                 )
-            issued_by_item[line.item_id] = cumulative_quantity
             if unit_cost is None:
                 raise ValidationError(f"لا توجد تكلفة مخزون صالحة للصنف {line.item.name}.")
 
