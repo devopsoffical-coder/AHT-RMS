@@ -1,3 +1,4 @@
+import fcntl
 import os
 from pathlib import Path
 
@@ -12,14 +13,28 @@ class MaintenanceModeMiddleware:
         self.lock_path = Path(os.getenv("RMS_BACKUP_DIR", "/backups")) / ".maintenance.lock"
 
     def __call__(self, request):
+        # Maintenance endpoints must be able to acquire the exclusive lock and
+        # poll job status. All application requests hold a shared lock until
+        # their view has completed; an exclusive operation drains in-flight views.
         allowed = (
             request.path.startswith("/api/maintenance/jobs/")
             or request.path == "/api/maintenance/backups/"
             or request.path == "/api/health/"
         )
-        if not allowed and self.lock_path.exists():
+        if allowed:
+            return self.get_response(request)
+        fd = None
+        try:
+            fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            if fd is not None:
+                os.close(fd)
             return JsonResponse(
-                {"error": "النظام في وضع الصيانة؛ انتظر انتهاء النسخ أو الاستعادة."},
+                {"error": "النظام في وضع الصيانة؛ انتظر انتهاء العملية."},
                 status=503,
             )
-        return self.get_response(request)
+        try:
+            return self.get_response(request)
+        finally:
+            os.close(fd)
