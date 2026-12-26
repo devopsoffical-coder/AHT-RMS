@@ -173,6 +173,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [manualInvoiceDate, setManualInvoiceDate] = useState(localDate());
   const [manualInvoiceNo, setManualInvoiceNo] = useState("");
   const [manualReason, setManualReason] = useState("");
+  const [reversalReason, setReversalReason] = useState("");
   const nextManualRowId = useRef(1);
   const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ rowId: 0, invoiceGroup: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -290,6 +291,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     try {
       const data = await api<ReturnDetail>(`/api/returns/${id}/`);
       setSelected(data);
+      setReversalReason("");
       const initialManual: Record<number, { amount: string; reason: string }> = {};
       const initialInspection: Record<number, { accepted: string; rejected: string; reason: string }> = {};
       data.lines.forEach(line => {
@@ -774,6 +776,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {selected.status === "inspecting" && hasPermission("change_returnheader") && <div className="form-grid"><label>تاريخ حساب الاستهلاك<input type="date" required value={consumptionCalculationDate} onChange={e=>{setPiecePreviews({});setPieceManualInputs(p=>Object.fromEntries(Object.entries(p).map(([id,value])=>[id,{...value,amount:"",reason:""}])));setConsumptionCalculationDate(e.target.value);}}/></label></div>}{selected.status === "inspecting" && hasPermission("change_returnheader") && <button className="primary" disabled={busy || !consumptionCalculationDate} onClick={() => { const manual: Record<string, { amount: string; reason: string; date_basis?: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); Object.entries(pieceManualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim() || value.date_basis) manual["piece:"+id] = value; }); void action("calculate", { manual_inputs: manual, calculation_date: consumptionCalculationDate }); }}>احتساب الاستهلاك والمستحقات</button>}
             {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
+            {selected.status === "posted" && isSuperuser && <div className="form-grid"><label>سبب عكس المرتجع المرحّل<input maxLength={500} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="سبب التصحيح الإلزامي"/></label><button className="secondary" disabled={busy || !reversalReason.trim()} onClick={()=>void action("reverse", {reason: reversalReason})}>عكس المرتجع بحركات مقابلة</button></div>}
             {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: قيمة المقبول {money(x.calculation.accepted_gross)} · الاستهلاك {money(x.calculation.consumption_amount)} · الصافي {money(x.calculation.customer_due)} · مدة الاستخدام {x.calculation.elapsed_months} شهر · {x.calculation.consumption_type === "manual" ? "استهلاك يدوي" : x.calculation.consumption_type === "fixed" ? "مبلغ ثابت للوحدة" : x.calculation.consumption_type === "mixed" ? "استهلاك حسب كل قطعة" : "نسبة مئوية"} · قيمة السياسة {x.calculation.consumption_rate_or_unit} {x.calculation.consumption_type === "percent" ? "%" : "جنيه"} {x.calculation.applied_tier ? `· الشريحة ${x.calculation.applied_tier}` : ""} · تاريخ الفاتورة {x.calculation.invoice_date_snapshot} · تاريخ الحساب {x.calculation.calculation_date}{x.calculation.manual_reason ? ` · السبب: ${x.calculation.manual_reason}` : ""}</small>)}</div> : null}
             {selected.return_type === "sales" && selected.status === "posted" && visibleTabs.has("return-settlements") && <button className="primary" onClick={() => { setSelected(null); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
