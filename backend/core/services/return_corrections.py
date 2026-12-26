@@ -69,7 +69,7 @@ def corrected_piece_consumption(*, piece, price, rule_id):
         amount = (money(price * tier.value / Decimal("100"))
                   if tier.value_type == "percent"
                   else min(money(tier.value), money(price)))
-    if amount is None or amount > price:
+    if amount is None or not amount.is_finite() or amount < 0 or amount > price:
         raise ValidationError("استهلاك القطعة يتجاوز السعر المصحح.")
     return amount
 
