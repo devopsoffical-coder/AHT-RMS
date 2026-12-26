@@ -387,8 +387,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       if (pieces !== undefined) {
         if (!Number.isInteger(Number(line.requested_quantity)) || pieces.length !== Number(line.requested_quantity)) { setError("راجع عدد القطع وتواريخ الإنتاج للصنف " + item?.name); return; }
         if (returnType === "purchase" && pieces.some(p=>!p.source_customer_piece_id)) { setError("اختر قطعة مرتجع العميل الأصلية لكل قطعة مرتجعة للمورد."); return; }
-      line.pieces = pieces;
-      } else { line.pieces = Array.from({length:Number(line.requested_quantity)},()=>({piece_code:"",production_date:"",supplier_id:""})); }
+      line.pieces = pieces.map(piece => ({...piece, supplier_id: piece.supplier_id || (returnType === "sales" && item?.supplier_ids?.length === 1 ? String(item.supplier_ids[0]) : "")}));
+      } else { line.pieces = Array.from({length:Number(line.requested_quantity)},()=>({piece_code:"",production_date:"",supplier_id:returnType === "sales" && item?.supplier_ids?.length === 1 ? String(item.supplier_ids[0]) : ""})); }
     }
     if (returnType === "purchase") {
       const ids = (payload.lines as {pieces:PieceInput[]}[]).flatMap(line=>line.pieces.map(p=>p.source_customer_piece_id));
