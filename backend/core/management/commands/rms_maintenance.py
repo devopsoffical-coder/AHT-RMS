@@ -174,11 +174,22 @@ def restore_media(backup_id, manifest):
                     shutil.copyfileobj(source, output)
         if previous.exists():
             raise CommandError("مجلد استعادة سابق يحتاج مراجعة المدير.")
-        root.rename(previous)
+        previous.mkdir()
+        moved_old, moved_new = [], []
         try:
-            stage.rename(root)
+            # MEDIA_ROOT may itself be a Docker volume mount; only rename
+            # its children, never the mounted root.
+            for item in list(root.iterdir()):
+                item.rename(previous / item.name)
+                moved_old.append(item.name)
+            for item in list(stage.iterdir()):
+                item.rename(root / item.name)
+                moved_new.append(item.name)
         except Exception:
-            previous.rename(root)
+            for name in reversed(moved_new):
+                (root / name).rename(stage / name)
+            for name in reversed(moved_old):
+                (previous / name).rename(root / name)
             raise
         shutil.rmtree(previous)
         return True
