@@ -119,6 +119,8 @@ def maintenance_start(request):
         return JsonResponse({"error": "اختر نسخة احتياطية صحيحة."}, status=400)
 
     JOB_DIR.mkdir(parents=True, exist_ok=True)
+    if (BACKUP_DIR / ".restore-pending").exists():
+        return JsonResponse({"error": "استعادة سابقة غير مكتملة؛ راجع مدير النظام قبل بدء عملية جديدة."}, status=409)
     # A single lock prevents overlapping destructive operations.
     lock_path = BACKUP_DIR / ".maintenance.lock"
     try:
