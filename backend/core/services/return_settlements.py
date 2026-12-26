@@ -133,8 +133,13 @@ def create_return_settlement(
     *, return_id: int, cash_amount: Decimal, financial_account_id: int | None,
     goods_lines: list[dict], idempotency_key: str,
 ):
-    if not idempotency_key or len(idempotency_key) > 120:
-        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 120 حرفًا.")
+    if (
+        not isinstance(idempotency_key, str)
+        or not idempotency_key.strip()
+        or idempotency_key != idempotency_key.strip()
+        or len(idempotency_key) > 120
+    ):
+        raise ValidationError("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 120 حرفًا.")
 
     try:
         header = ReturnHeader.objects.select_for_update().get(pk=return_id)
