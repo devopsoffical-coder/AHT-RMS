@@ -328,6 +328,20 @@ def approve_return(*, return_id: int) -> ReturnHeader:
     return header
 
 
+def supplier_source_quantity(source, supplier_id):
+    """Only fully inspected customer-return lines assigned to this supplier are eligible."""
+    if source.return_header.return_type != "sales" or source.return_header.status != "posted":
+        return ZERO
+    pieces = source.pieces.filter(inspection_status="accepted")
+    if Decimal(pieces.count()) != source.accepted_quantity:
+        return ZERO
+    if pieces.exclude(supplier_id=supplier_id).exists():
+        return ZERO
+    if not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
+        return ZERO
+    return source.accepted_quantity
+
+
 @transaction.atomic
 def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     if not idempotency_key or len(idempotency_key) > 100:
@@ -371,11 +385,7 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if line.accepted_quantity <= 0:
                 continue
             if not line.source_customer_return_line_id:
-                if line.original_invoice_line_id:
-                    continue
-                raise ValidationError(
-                    "لا يمكن ترحيل مرتجع المورد لصنف غير مرتبط بفاتورة مشتريات أصلية أو بمرتجع عميل مرحّل."
-                )
+                raise ValidationError("لا يمكن ترحيل مرتجع المشتريات إلا من بضاعة مستلمة من مرتجع عميل مرحّل.")
             source = sources[line.source_customer_return_line_id]
             source_header = ReturnHeader.objects.get(pk=source.return_header_id)
             if source_header.return_type != "sales" or source_header.status != "posted":
@@ -386,8 +396,9 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         for source_id, requested_qty in requested_sources.items():
             source = sources[source_id]
             used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
-            if requested_qty > source.accepted_quantity - used:
-                raise ValidationError(f"الكمية المتبقية من مرتجع العميل للصنف {source.item.name} غير كافية.")
+            eligible = supplier_source_quantity(source, header.supplier_id)
+            if requested_qty > eligible - used:
+                raise ValidationError(f"الكمية المتبقية والمؤهلة من مرتجع العميل للصنف {source.item.name} غير كافية أو القطع غير مخصصة للمورد.")
         requested_by_item: dict[int, Decimal] = {}
         for line in lines:
             requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + line.accepted_quantity
