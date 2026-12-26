@@ -1326,6 +1326,25 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(header.original_invoice_date, second.invoice_date)
         self.assertEqual(header.external_invoice_no, second.invoice_no)
 
+    def test_internal_and_external_invoice_lines_in_same_sales_return(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_id": self.invoice.pk,
+            "return_no": f"MIXED-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [
+                {"source_line_id": self.invoice_line.pk, "requested_quantity": "1", "pieces": [{}]},
+                {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "25",
+                 "unit_cost": "8", "external_invoice_no": "EXT-MIXED",
+                 "original_invoice_date": "2026-01-25", "pieces": [{}]},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        lines = response.data["lines"]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]["source_invoice_id"], self.invoice.pk)
+        self.assertEqual(lines[1]["external_invoice_no"], "EXT-MIXED")
+        self.assertEqual(lines[1]["original_invoice_date"], "2026-01-25")
+
     def test_return_piece_details_are_saved_and_returned(self):
         from .models import ItemSupplierLink, ReturnPieceDetail
         supplier = Supplier.objects.create(code=f"PIECE-{self.token}", name="Piece supplier")
