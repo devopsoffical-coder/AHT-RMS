@@ -967,6 +967,22 @@ class ReturnDetailAPIView(APIView):
     @transaction.atomic
     def patch(self, request, return_id):
         header = get_object_or_404(ReturnHeader.objects.select_for_update(), pk=return_id)
+        if request.data.get("action") == "admin_correct_notes":
+            if not request.user.is_superuser:
+                return _error("تصحيح ملاحظات المرتجع متاح لمدير النظام فقط.", 403)
+            reason, notes = request.data.get("reason"), request.data.get("notes")
+            if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+                return _error("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
+            if not isinstance(notes, str) or len(notes) > 5000:
+                return _error("الملاحظات يجب أن تكون نصًا لا يتجاوز 5000 حرف.")
+            old_notes = header.notes or ""
+            if notes == old_notes:
+                return _error("لم تتغير الملاحظات.")
+            header.notes = notes
+            header.save(update_fields=["notes"])
+            AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="admin_notes_corrected",
+                details={"actor_id": request.user.pk, "reason": reason.strip(), "old_value": old_notes, "new_value": notes})
+            return Response(_return_data(header))
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
         edit_action = request.data.get("action")
