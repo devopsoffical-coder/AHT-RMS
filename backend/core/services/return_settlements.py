@@ -40,11 +40,11 @@ def _positive_decimal(value, label: str, places: Decimal) -> Decimal:
         limit = Decimal("100000000000") if places == QUANTITY else Decimal("1000000000000")
         if not result.is_finite() or result < 0 or result >= limit:
             raise ValidationError(f"قيمة {label} خارج حدود قاعدة البيانات.")
-        if result.as_tuple().exponent < places.as_tuple().exponent:
-            raise ValidationError(f"قيمة {label} تتجاوز الدقة المسموحة.")
-        # Decimal.quantize can itself raise InvalidOperation for extreme exponents
-        # or precision. Convert that into a field validation error, not a 500.
+        # Quantization may fail for extreme exponents; never silently round
+        # a nonzero fractional digit, but accept harmless trailing zeros.
         normalized = result.quantize(places, rounding=ROUND_HALF_UP)
+        if normalized != result:
+            raise ValidationError(f"قيمة {label} تتجاوز الدقة المسموحة.")
     except ValidationError:
         raise
     except (InvalidOperation, TypeError, ValueError, OverflowError):
