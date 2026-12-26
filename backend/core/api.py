@@ -111,6 +111,7 @@ def _return_data(header):
     return {
         "id": header.id, "return_no": header.return_no, "return_type": header.return_type,
         "status": header.status, "request_date": header.request_date.isoformat(),
+        "notes": header.notes,
         "branch_id": header.branch_id, "warehouse_id": header.warehouse_id,
         "customer_id": header.customer_id, "supplier_id": header.supplier_id,
         "original_invoice_no": (
