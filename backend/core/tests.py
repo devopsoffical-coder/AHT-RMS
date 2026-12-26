@@ -146,6 +146,16 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"test-reverse-post-{self.token}")
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnDetailAPIView
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        request = APIRequestFactory().patch("/", {"action": "admin_correct_notes", "notes": "ملاحظة بعد الترحيل", "reason": "تصحيح إداري"}, format="json")
+        force_authenticate(request, user=admin)
+        self.assertEqual(ReturnDetailAPIView.as_view()(request, return_id=header.pk).status_code, 200)
+        header.refresh_from_db()
+        self.assertEqual(header.status, "posted")
+        self.assertEqual(header.notes, "ملاحظة بعد الترحيل")
+        self.assertTrue(AuditLog.objects.filter(entity_id=header.pk, action="admin_notes_corrected").exists())
         original_credit = CustomerBalanceTransaction.objects.get(return_header=header, transaction_type="return_credit")
         result = reverse_posted_return(return_id=header.pk, reason="تصحيح اختبار", actor_id=1)
         self.assertEqual(result.status, "cancelled")
