@@ -6,7 +6,7 @@ from typing import Mapping
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 
 from ..models import (
@@ -345,6 +345,17 @@ def supplier_source_quantity(source, supplier_id):
 def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
     """Return only exact customer pieces not reserved or accepted by supplier returns."""
     if supplier_source_quantity(source, supplier_id) == ZERO:
+        return ReturnPieceDetail.objects.none()
+    # Legacy or partially created lines without a complete piece mapping cannot be
+    # allocated safely: their quantity may already reserve any source piece.
+    incomplete = ReturnLine.objects.filter(
+        source_customer_return_line_id=source.pk,
+        return_header__return_type="purchase",
+        return_header__status__in=["received", "inspecting", "calculated", "approved"],
+    )
+    if exclude_line_id:
+        incomplete = incomplete.exclude(pk=exclude_line_id)
+    if incomplete.annotate(mapped_count=Count("pieces")).filter(mapped_count__lt=F("requested_quantity")).exists():
         return ReturnPieceDetail.objects.none()
     reservations = ReturnPieceDetail.objects.filter(
         return_line__source_customer_return_line_id=source.pk,
