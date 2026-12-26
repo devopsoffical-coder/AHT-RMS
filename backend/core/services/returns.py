@@ -437,6 +437,17 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         # Reversal locks customer-return source lines before the party and warehouse.
         # Use the same order here to avoid a posting/reversal deadlock.
         sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
+        # Acquire reservation keys and source rows before party/warehouse locks,
+        # matching posted correction and the database reservation trigger.
+        source_piece_ids = list(ReturnPieceDetail.objects.filter(
+            return_line_id__in=source_ids, inspection_status="accepted"
+        ).order_by("pk").values_list("pk", flat=True))
+        with connection.cursor() as cursor:
+            for source_piece_id in source_piece_ids:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [source_piece_id])
+        list(ReturnPieceDetail.objects.select_for_update().filter(
+            pk__in=source_piece_ids
+        ).order_by("pk"))
         Supplier.objects.select_for_update().get(pk=header.supplier_id)
 
     # Serialize stock postings before checking an outbound purchase return.
@@ -458,8 +469,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
                 raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
-        # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
-        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
         selected_piece_ids = set()
         for line in lines:
             if line.accepted_quantity <= 0:
