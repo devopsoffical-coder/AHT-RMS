@@ -1347,11 +1347,21 @@ class ReturnActionAPIView(APIView):
                 if not isinstance(changes, dict):
                     return _error("بيانات التصحيح غير صالحة.")
                 try:
-                    normalized_changes = {int(line_id): values for line_id, values in changes.items()}
-                    if len(normalized_changes) != len(changes) or any(line_id <= 0 for line_id in normalized_changes):
-                        return _error("معرّفات أصناف التصحيح مكررة أو غير صالحة.")
+                    normalized_changes = {}
+                    for raw_line_id, values in changes.items():
+                        if (
+                            not isinstance(raw_line_id, str)
+                            or not raw_line_id.isascii()
+                            or not raw_line_id.isdigit()
+                            or int(raw_line_id) <= 0
+                        ):
+                            return _error("معرّف صنف التصحيح غير صالح.")
+                        line_id = int(raw_line_id)
+                        if line_id in normalized_changes:
+                            return _error("معرّفات أصناف التصحيح مكررة أو غير صالحة.")
+                        normalized_changes[line_id] = values
                     changes = normalized_changes
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     return _error("معرّف صنف التصحيح غير صالح.")
                 result = correct_posted_return(
                     return_id=header.pk, changes=changes,
