@@ -351,7 +351,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 piece.inspection_status = new_status
                 piece.rejection_reason = new_piece_reason
                 piece.save(update_fields=["inspection_status", "rejection_reason"])
-                piece_audit.append({"id": piece.pk, "old_status": old_status, "new_status": new_status,
+                piece_audit.append({"id": piece.pk,
+                                    "source_customer_piece_id": piece.source_customer_piece_id,
+                                    "old_status": old_status, "new_status": new_status,
                                     "old_reason": old_reason, "new_reason": new_piece_reason})
             pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
             rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
