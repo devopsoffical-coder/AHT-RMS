@@ -425,6 +425,7 @@ class ReturnPieceDetail(TimeStampedModel):
     elapsed_months = models.IntegerField(blank=True, null=True)
     consumption_type = models.CharField(max_length=10, blank=True, null=True)
     consumption_amount = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True)
+    consumption_rate_snapshot = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
     manual_reason = models.TextField(blank=True, null=True)
 
     class Meta:
