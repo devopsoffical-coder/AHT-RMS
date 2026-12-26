@@ -335,11 +335,11 @@ def supplier_source_quantity(source, supplier_id):
     pieces = source.pieces.filter(inspection_status="accepted")
     if Decimal(pieces.count()) != source.accepted_quantity:
         return ZERO
-    if pieces.exclude(supplier_id=supplier_id).exists():
-        return ZERO
     if not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
         return ZERO
-    return source.accepted_quantity
+    # A single customer-return line may contain pieces from several suppliers.
+    # Count only the accepted pieces explicitly assigned to this supplier.
+    return Decimal(pieces.filter(supplier_id=supplier_id).count())
 
 
 @transaction.atomic
@@ -395,7 +395,7 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
         for source_id, requested_qty in requested_sources.items():
             source = sources[source_id]
-            used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
+            used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__supplier_id=header.supplier_id, return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
             eligible = supplier_source_quantity(source, header.supplier_id)
             if requested_qty > eligible - used:
                 raise ValidationError(f"الكمية المتبقية والمؤهلة من مرتجع العميل للصنف {source.item.name} غير كافية أو القطع غير مخصصة للمورد.")
