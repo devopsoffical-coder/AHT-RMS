@@ -155,7 +155,7 @@ class LookupAPIView(APIView):
                 eligible = supplier_source_quantity(source, supplier_id)
                 if not eligible:
                     continue
-                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase", return_header__supplier_id=supplier_id).aggregate(total=Sum("requested_quantity"))["total"] or 0
+                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase", return_header__supplier_id=supplier_id).aggregate(total=Sum(models.Case(models.When(return_header__status="posted", then=models.F("accepted_quantity")), default=models.F("requested_quantity"), output_field=models.DecimalField())))["total"] or 0
                 remaining = eligible - used
                 if remaining > 0:
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
@@ -868,7 +868,7 @@ class ReturnListCreateAPIView(APIView):
                     source = ReturnLine.objects.get(pk=source_id)
                     if source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=header_values["supplier_id"]).exists():
                         return _error("المورد غير مرتبط بالصنف القادم من العميل.")
-                    reserved = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__supplier_id=header_values["supplier_id"], return_header__status__in=["received","inspecting","calculated","approved","posted"]).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+                    reserved = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__supplier_id=header_values["supplier_id"], return_header__status__in=["received","inspecting","calculated","approved","posted"]).aggregate(total=Sum(models.Case(models.When(return_header__status="posted", then=models.F("accepted_quantity")), default=models.F("requested_quantity"), output_field=models.DecimalField())))["total"] or Decimal("0")
                     eligible = supplier_source_quantity(source, header_values["supplier_id"])
                     requested_by_source[source_id] = requested_by_source.get(source_id, Decimal("0")) + prepared_line["quantity"]
                     if requested_by_source[source_id] > eligible - reserved:
@@ -1169,7 +1169,7 @@ class ReturnDetailAPIView(APIView):
                             source_customer_return_line_id=line.source_customer_return_line_id,
                             return_header__return_type="purchase", return_header__supplier_id=header.supplier_id,
                             return_header__status__in=["received", "inspecting", "calculated", "approved", "posted"],
-                        ).exclude(pk=line.pk).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
+                        ).exclude(pk=line.pk).aggregate(total=Sum(models.Case(models.When(return_header__status="posted", then=models.F("accepted_quantity")), default=models.F("requested_quantity"), output_field=models.DecimalField())))["total"] or Decimal("0")
                         eligible = supplier_source_quantity(source, header.supplier_id)
                         if quantity > eligible - reserved:
                             return _error("الكمية تتجاوز المتاح من مرتجع العميل المصدر أو القطع غير مخصصة للمورد.")
