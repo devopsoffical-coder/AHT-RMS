@@ -561,11 +561,15 @@ def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> Retu
     movements = list(StockMovement.objects.select_for_update().filter(return_header=header).order_by("pk"))
     warehouse_ids = sorted({x.warehouse_id for x in movements})
     list(Warehouse.objects.select_for_update().filter(pk__in=warehouse_ids).order_by("pk"))
+    required_stock = {}
     for movement in movements:
-        if movement.direction == 1:
+        key = (movement.warehouse_id, movement.item_id)
+        required_stock[key] = required_stock.get(key, ZERO) + movement.quantity * movement.direction
+    for (warehouse_id, item_id), quantity in required_stock.items():
+        if quantity > 0:
             balance = sum((x.quantity * x.direction for x in StockMovement.objects.filter(
-                warehouse_id=movement.warehouse_id, item_id=movement.item_id)), ZERO)
-            if balance < movement.quantity:
+                warehouse_id=warehouse_id, item_id=item_id)), ZERO)
+            if balance < quantity:
                 raise ValidationError("الرصيد الحالي لا يسمح بعكس المرتجع دون رصيد مخزون سالب.")
     stock_ids = []
     for movement in movements:
