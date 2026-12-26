@@ -29,7 +29,7 @@ def validate_correction(lines, changes):
         if line_id not in lines:
             raise ValidationError("صنف التصحيح لا يتبع المرتجع.")
         if not isinstance(change, dict) or not change or set(change) - {
-            "accepted_quantity", "rejected_quantity", "original_unit_price", "rejection_reason"
+            "accepted_quantity", "rejected_quantity", "original_unit_price", "rejection_reason", "pieces"
         }:
             raise ValidationError("حقول التصحيح غير صالحة.")
         requested, old_accepted, old_rejected, old_price = lines[line_id]
@@ -59,9 +59,24 @@ def validate_correction(lines, changes):
             raise ValidationError("سبب الرفض لا يتجاوز 500 حرف.")
         if rejected == 0 and "rejection_reason" in change and (rejection_reason or "").strip():
             raise ValidationError("لا يمكن تسجيل سبب رفض دون كمية مرفوضة.")
+        piece_changes = change.get("pieces")
+        if piece_changes is not None:
+            if not isinstance(piece_changes, list) or not piece_changes or len(piece_changes) > 200:
+                raise ValidationError("بيانات تصحيح القطع غير صالحة.")
+            seen = set()
+            for entry in piece_changes:
+                if (not isinstance(entry, dict) or set(entry) != {"id", "status", "reason"}
+                        or isinstance(entry["id"], bool) or not isinstance(entry["id"], int) or entry["id"] <= 0
+                        or entry["id"] in seen or entry["status"] not in ("accepted", "rejected")
+                        or not isinstance(entry["reason"], str) or len(entry["reason"].strip()) > 500
+                        or (entry["status"] == "rejected" and not entry["reason"].strip())
+                        or (entry["status"] == "accepted" and entry["reason"].strip())):
+                    raise ValidationError("بيانات فحص القطعة المصححة غير صالحة.")
+                seen.add(entry["id"])
         result[line_id] = {
             "accepted_quantity": accepted, "rejected_quantity": rejected,
             "original_unit_price": price,
+            **({"pieces": piece_changes} if piece_changes is not None else {}),
             **({"rejection_reason": (rejection_reason or "").strip() or None} if "rejection_reason" in change else {}),
         }
     return result
@@ -170,6 +185,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     if header.return_type == "purchase" and any(
         values["accepted_quantity"] != lines[line_id].accepted_quantity
         or values["rejected_quantity"] != lines[line_id].rejected_quantity
+        or "pieces" in values
         for line_id, values in normalized.items()
     ):
         raise ValidationError("تصحيح كميات مرتجع المورد يتطلب تحديد قطع العميل المصدر؛ استخدم تصحيح السعر فقط حاليًا.")
@@ -201,11 +217,12 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         new_reason = ((values.get("rejection_reason", line.rejection_reason) or "").strip() or None) if new_rejected else None
         if new_rejected and not new_reason:
             raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
-        if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
+        piece_changes = values.get("pieces", [])
+        if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason) and not piece_changes:
             continue
         # A reason-only edit must never recalculate historical consumption using
         # a policy that may have changed since the return was posted.
-        if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity):
+        if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity) and not piece_changes:
             old_reason = line.rejection_reason
             historical_due = ReturnCalculation.objects.select_for_update().filter(
                 return_line=line).values_list("customer_due", flat=True).first()
@@ -233,7 +250,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 raise ValidationError(
                     "لا يمكن تصحيح كمية مرتجع العميل دون تكلفة مخزون أصلية صالحة للصنف."
                 )
-            if ReturnPieceDetail.objects.filter(return_line=line).exists():
+            if ReturnPieceDetail.objects.filter(return_line=line).exists() and not piece_changes:
                 raise ValidationError("تصحيح كمية الأصناف المسلسلة يتطلب تعديل فحص القطع أولاً.")
             if header.return_type == "purchase":
                 if not line.source_customer_return_line_id:
@@ -253,7 +270,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
-        if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0:
+        if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0 and not piece_changes:
             restore_zero_quantity_policy(line=line, calculation=calc)
         all_pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
             return_line=line).order_by("pk"))
@@ -271,12 +288,51 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 raise ValidationError("عدد القطع المرفوضة لا يطابق الكمية المرفوضة في السطر.")
             if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
                 raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
+        piece_audit = []
+        newly_accepted = set()
+        if piece_changes:
+            if header.return_type != "sales" or not all_pieces:
+                raise ValidationError("تصحيح فحص القطع متاح حاليًا لمرتجع العميل المسلسل فقط.")
+            by_id = {piece.pk: piece for piece in all_pieces}
+            for entry in piece_changes:
+                piece = by_id.get(entry["id"])
+                if piece is None:
+                    raise ValidationError("قطعة التصحيح لا تتبع السطر.")
+                old_status, old_reason = piece.inspection_status, piece.rejection_reason
+                new_status = entry["status"]
+                new_piece_reason = entry["reason"].strip() or None
+                if old_status == new_status and old_reason == new_piece_reason:
+                    continue
+                if new_status == "accepted" and old_status != "accepted":
+                    if piece.consumption_type not in ("manual", "percent", "fixed") or piece.consumption_amount is None:
+                        raise ValidationError("القطعة لا تحتوي على لقطة استهلاك تاريخية؛ لا يمكن إعادة قبولها تلقائيًا.")
+                    newly_accepted.add(piece.pk)
+                piece.inspection_status = new_status
+                piece.rejection_reason = new_piece_reason
+                piece.save(update_fields=["inspection_status", "rejection_reason"])
+                piece_audit.append({"id": piece.pk, "old_status": old_status, "new_status": new_status,
+                                    "old_reason": old_reason, "new_reason": new_piece_reason})
+            pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
+            rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
+            if Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected:
+                raise ValidationError("كميات السطر المصححة لا تطابق حالات القطع.")
+            if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
+                raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
+        elif all_pieces and (Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected):
+            raise ValidationError("كميات السطر لا تطابق حالات القطع.")
+        for piece in pieces:
+            if piece.pk in newly_accepted:
+                piece.consumption_amount = corrected_piece_consumption(piece=piece, price=price, calculation=calc)
+                piece.save(update_fields=["consumption_amount"])
         price_changed = price != line.original_unit_price
-        gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
-            price=price, calculation=calc, pieces=pieces, original_price=line.original_unit_price)
+        if all_pieces and not pieces:
+            gross, consumption, due = Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
+        else:
+            gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
+                price=price, calculation=calc, pieces=pieces, original_price=line.original_unit_price)
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
         delta += due - old_due
-        snapshots.append({"line_id": line_id, "old_price": str(line.original_unit_price),
+        snapshots.append({"piece_changes": piece_audit, "line_id": line_id, "old_price": str(line.original_unit_price),
             "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_rejected": str(line.rejected_quantity), "new_rejected": str(new_rejected), "old_rejection_reason": line.rejection_reason, "new_rejection_reason": new_reason, "old_due": str(old_due), "new_due": str(due)})
         line.original_unit_price = price
         line.accepted_quantity = new_quantity
