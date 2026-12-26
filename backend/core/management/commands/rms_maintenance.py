@@ -226,7 +226,7 @@ class Command(BaseCommand):
     help = "Run verified AHT RMS database backup, reset, or restore jobs."
 
     def add_arguments(self, parser):
-        parser.add_argument("action", choices=["backup", "reset", "restore"])
+        parser.add_argument("action", choices=["backup", "reset", "restore", "recover"])
         parser.add_argument("--job-id", required=True)
         parser.add_argument("--backup-id")
 
@@ -240,6 +240,20 @@ class Command(BaseCommand):
             if action == "backup":
                 manifest = make_backup("نسخة احتياطية يدوية")
                 write_job(job_id, status="success", message="تم إنشاء نسخة احتياطية والتحقق منها.", backup=manifest)
+                return
+
+            if action == "recover":
+                if not RESTORE_PENDING.is_file():
+                    raise CommandError("لا توجد استعادة معلقة تحتاج معالجة.")
+                try:
+                    pending = json.loads(RESTORE_PENDING.read_text(encoding="utf-8"))
+                    safety, safety_dump = verified_backup(pending["safety_backup_id"])
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    raise CommandError("تعذر قراءة بيانات الاستعادة المعلقة.") from exc
+                restore_database(safety_dump)
+                media_restored = restore_media(safety["id"], safety)
+                RESTORE_PENDING.unlink()
+                write_job(job_id, status="success", message="تم الرجوع إلى نسخة الأمان السابقة للاستعادة.", safety_backup=safety, media_restored=media_restored)
                 return
 
             if action == "reset":
