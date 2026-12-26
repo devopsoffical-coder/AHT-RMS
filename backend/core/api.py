@@ -984,6 +984,36 @@ class ReturnDetailAPIView(APIView):
             AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="admin_notes_corrected",
                 details={"actor_id": request.user.pk, "reason": reason.strip(), "old_value": old_notes, "new_value": notes})
             return Response(_return_data(header))
+        if request.data.get("action") == "admin_correct_external_reference":
+            if not request.user.is_superuser:
+                return _error("تصحيح رقم الفاتورة متاح لمدير النظام فقط.", 403)
+            reason = request.data.get("reason")
+            old_no = request.data.get("old_external_invoice_no")
+            new_no = request.data.get("external_invoice_no")
+            if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+                return _error("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
+            if not isinstance(old_no, str) or not isinstance(new_no, str) or not new_no.strip() or len(new_no.strip()) > 60:
+                return _error("رقم الفاتورة الجديد مطلوب ولا يتجاوز 60 حرفًا.")
+            old_no, new_no = old_no.strip(), new_no.strip()
+            if old_no == new_no:
+                return _error("لم يتغير رقم الفاتورة.")
+            rows = ReturnLine.objects.select_for_update().filter(
+                return_header=header, original_invoice_line_id__isnull=True, external_invoice_no=old_no)
+            if not rows.exists():
+                return _error("لم يتم العثور على الفاتورة الخارجية.")
+            dates = list(rows.values_list("original_invoice_date", flat=True).distinct())
+            if ReturnLine.objects.filter(return_header=header, original_invoice_line_id__isnull=True,
+                                         external_invoice_no=new_no, original_invoice_date__in=dates).exists():
+                return _error("رقم الفاتورة الجديد مستخدم لنفس التاريخ.")
+            line_ids = list(rows.values_list("pk", flat=True))
+            rows.update(external_invoice_no=new_no)
+            if header.external_invoice_no == old_no:
+                header.external_invoice_no = new_no
+                header.save(update_fields=["external_invoice_no"])
+            AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="admin_external_reference_corrected",
+                details={"actor_id": request.user.pk, "reason": reason.strip(), "old_value": old_no,
+                         "new_value": new_no, "line_ids": line_ids})
+            return Response(_return_data(header))
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
         edit_action = request.data.get("action")
