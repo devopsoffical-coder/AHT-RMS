@@ -141,23 +141,29 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             )
 
     def test_supplier_source_piece_reservation_and_rejected_release(self):
-        from django.utils import timezone
         from .api import _prepare_return_pieces, _next_piece_code
         from .models import ItemSupplierLink, ReturnPieceDetail
-        from .services.returns import available_supplier_source_pieces
+        from .services.returns import available_supplier_source_pieces, inspect_return_pieces
         supplier = Supplier.objects.create(code=f"SRC-{self.token}", name="Source supplier")
         ItemSupplierLink.objects.create(item=self.item, supplier=supplier)
+        rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10.0000")
         source_header = ReturnHeader.objects.create(
             return_no=f"SR-SRC-{self.token}", return_type="sales", customer=self.customer,
-            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 1),
-            status="posted", posted_at=timezone.now(),
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
         )
         source = ReturnLine.objects.create(return_header=source_header, item=self.item,
-            requested_quantity=2, accepted_quantity=2, original_unit_price=20)
-        p1 = ReturnPieceDetail.objects.create(return_line=source, piece_code=_next_piece_code(date(2026,2,1)),
-            supplier=supplier, inspection_status="accepted")
-        p2 = ReturnPieceDetail.objects.create(return_line=source, piece_code=_next_piece_code(date(2026,2,1)),
-            supplier=supplier, inspection_status="accepted")
+            original_invoice_line_id=self.invoice_line.pk, requested_quantity=2,
+            original_unit_price=20, original_unit_cost=Decimal("7.5000"))
+        p1 = ReturnPieceDetail.objects.create(return_line=source, piece_code=_next_piece_code(date(2026,2,1)), supplier=supplier)
+        p2 = ReturnPieceDetail.objects.create(return_line=source, piece_code=_next_piece_code(date(2026,2,1)), supplier=supplier)
+        inspect_return_pieces(return_id=source_header.pk, line_id=source.pk, pieces=[
+            {"id":p1.pk,"inspection_status":"accepted"}, {"id":p2.pk,"inspection_status":"accepted"}])
+        calculate_return(return_id=source_header.pk, calculation_date=date(2026,2,10))
+        approve_return(return_id=source_header.pk)
+        post_return(return_id=source_header.pk, idempotency_key=f"source-post-{self.token}")
+        source.refresh_from_db()
         self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk).values_list("pk", flat=True)), [p1.pk, p2.pk])
         prepared = _prepare_return_pieces({"pieces":[{"source_customer_piece_id":p1.pk}]},
             self.item.pk, Decimal("1"), date(2026,2,1), source, supplier.pk)
@@ -166,18 +172,14 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             _prepare_return_pieces({"pieces":[{"source_customer_piece_id":p1.pk},{"source_customer_piece_id":p1.pk}]},
                 self.item.pk, Decimal("2"), date(2026,2,1), source, supplier.pk)
         purchase = ReturnHeader.objects.create(return_no=f"PR-SRC-{self.token}", return_type="purchase",
-            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,1), status="received")
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10))
         line = ReturnLine.objects.create(return_header=purchase, item=self.item, source_customer_return_line=source,
             requested_quantity=1, original_unit_price=20)
         reserved = ReturnPieceDetail.objects.create(return_line=line, piece_code=_next_piece_code(date(2026,2,1)),
             supplier=supplier, source_customer_piece=p1)
         self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk).values_list("pk", flat=True)), [p2.pk])
-        purchase.status = "posted"
-        purchase.posted_at = timezone.now()
-        purchase.save(update_fields=["status", "posted_at"])
-        reserved.inspection_status = "rejected"
-        reserved.rejection_reason = "Rejected"
-        reserved.save(update_fields=["inspection_status", "rejection_reason"])
+        inspect_return_pieces(return_id=purchase.pk, line_id=line.pk, pieces=[
+            {"id":reserved.pk,"inspection_status":"rejected","rejection_reason":"Rejected"}])
         self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk).values_list("pk", flat=True)), [p1.pk, p2.pk])
 
     def test_creating_item_saves_companies_and_builds_warranty_policy(self):
