@@ -27,7 +27,7 @@ type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type Customer = { id: number; code: string; name: string; phone: string | null };
 type CustomerCreditMovement = { id: number; created_at: string | null; transaction_type: string; description: string; amount: string; direction: number; signed_amount: string; balance_after: string; reference_no: string | null; notes: string | null; return_no: string | null; document_reference: string | null; refund_no: string | null; payment_method: string | null };
 type Supplier = { id: number; code: string; name: string; phone: string | null };
-type Item = { id: number; code: string; name: string; model?: string; unit_id: number; consumption_date_basis?: string; supplier_ids?: number[] };
+type Item = { id: number; code: string; name: string; model?: string; unit_id: number; default_sale_price?: string | null; default_cost_price?: string | null; consumption_date_basis?: string; supplier_ids?: number[] };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
 type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; production_date: string | null; supplier_id: number | null; supplier_name: string | null; consumption_date_basis?: string; consumption_amount?: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
@@ -691,7 +691,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               </div>
             )}
             <h3>الأصناف والفحص</h3>
-            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>سعر الوحدة</th><th>تكلفة الوحدة</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
+            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>سعر الوحدة</th><th title="قيمة المخزون عند قبول مرتجع المبيعات">تكلفة المخزون</th><th>مقبول</th><th>مرفوض</th><th>سبب الرفض</th><th>استهلاك يدوي (بعد 12 شهرًا)</th><th>سبب الاستهلاك</th><th>الإجراء</th></tr></thead><tbody>
               {selected.lines.map(line => {
                 const draft = lineEditDrafts[line.id] || { item_id: String(line.item_id), original_unit_price: line.original_unit_price, original_unit_cost: line.original_unit_cost || "" };
                 const canEdit = ["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader");
@@ -699,7 +699,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 return <tr key={line.id}>
                   <td>
                     {!line.source_invoice_id && !line.source_customer_return_line_id && canEditLine
-                      ? <select value={draft.item_id} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,item_id:e.target.value}}))}>{items.map(item=><option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}</select>
+                      ? <select value={draft.item_id} onChange={e=>{const item=items.find(x=>String(x.id)===e.target.value);setLineEditDrafts(p=>({...p,[line.id]:{...draft,item_id:e.target.value,original_unit_price:selected.return_type==="sales" ? (item?.default_sale_price ?? draft.original_unit_price) : (item?.default_cost_price ?? draft.original_unit_price),original_unit_cost:item?.default_cost_price ?? draft.original_unit_cost}}));}}>{items.map(item=><option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}</select>
                       : <b>{line.item_name}</b>}
                     <small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>
                     {line.external_invoice_no && <small>الفاتورة: {line.external_invoice_no} · التاريخ: {line.original_invoice_date || "غير محدد"}</small>}
@@ -791,9 +791,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     <label>تاريخ الفاتورة — أساس حساب الاستهلاك<input type="date" required value={first.original_invoice_date || ""} onChange={e=>setManualLines(rows=>rows.map(x=>(x.invoiceGroup ?? 0)===group?{...x,original_invoice_date:e.target.value}:x))}/></label>
                     {groupIndex>0 && <button type="button" className="secondary" onClick={()=>setManualLines(rows=>rows.filter(x=>(x.invoiceGroup ?? 0)!==group))}>حذف الفاتورة وأصنافها</button>}
                   </div>}
-                  <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th>تكلفة الوحدة</th>}<th>بيانات القطع</th><th></th></tr></thead><tbody>
+                  <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th title="قيمة المخزون عند قبول المرتجع">تكلفة المخزون</th>}<th>بيانات القطع</th><th></th></tr></thead><tbody>
                   {manualLines.map((line,index)=>({line,index})).filter(({line})=>(line.invoiceGroup ?? 0)===group).map(({line,index})=><tr key={line.rowId}>
-<td><select value={line.item_id} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:e.target.value} : x))}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code}</option>)}</select>{line.item_id && sourceSelect(Number(line.item_id))}</td>
+<td><select value={line.item_id} onChange={e => {const id=e.target.value;const item=items.find(x=>String(x.id)===id);setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:id,unit_price: returnType==="sales" ? (item?.default_sale_price ?? "0") : (item?.default_cost_price ?? "0"),unit_cost:item?.default_cost_price ?? ""} : x));}}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code}</option>)}</select>{line.item_id && sourceSelect(Number(line.item_id))}</td>
                     <td><input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,quantity:e.target.value} : x))}/></td>
                     <td><input type="number" min="0" step="0.01" value={line.unit_price} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_price:e.target.value} : x))}/></td>
                     {returnType === "sales" && <td><input type="number" min="0" step="0.0001" value={line.unit_cost} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_cost:e.target.value} : x))}/></td>}
