@@ -103,17 +103,30 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
     seen = set()
     accepted = rejected = 0
     reasons = []
+    active_suppliers = set(
+        line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True)
+    )
     for raw in pieces:
-        piece_id = int(raw["id"])
-        if piece_id in seen or piece_id not in existing:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات القطعة غير صحيحة.")
+        raw_id = raw.get("id")
+        if isinstance(raw_id, bool):
+            raise ValidationError("معرّف القطعة غير صحيح.")
+        try:
+            piece_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise ValidationError("معرّف القطعة غير صحيح.")
+        if piece_id <= 0 or piece_id in seen or piece_id not in existing:
             raise ValidationError("بيانات القطعة غير صحيحة أو مكررة.")
         seen.add(piece_id)
         status = raw.get("inspection_status")
-        reason = str(raw.get("rejection_reason") or "").strip()
+        raw_reason = raw.get("rejection_reason")
+        if raw_reason is not None and not isinstance(raw_reason, str):
+            raise ValidationError("سبب رفض القطعة يجب أن يكون نصًا.")
+        reason = (raw_reason or "").strip()
         if status not in ("accepted", "rejected") or (status == "rejected" and not reason):
             raise ValidationError("حدد نتيجة فحص كل قطعة وسبب رفض القطعة المرفوضة.")
         piece = existing[piece_id]
-        active_suppliers = set(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
         if active_suppliers and piece.supplier_id not in active_suppliers:
             if len(active_suppliers) == 1:
                 piece.supplier_id = next(iter(active_suppliers))
