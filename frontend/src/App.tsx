@@ -180,11 +180,11 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
   const selectedInvoices = invoices.filter(x => invoiceIds.includes(x.id));
   const [warehouseId, setWarehouseId] = useState("");
-  const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string}[]>([]);
+  const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string; eligible_piece_codes:string[]}[]>([]);
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
   const selectedSupplierId = returnType === "purchase" ? (sourceMode === "invoice" ? invoice?.party_id : manualPartyId) : undefined;
   useEffect(() => { setSelectedSources({}); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(setCustomerSources).catch(() => setCustomerSources([])); } else setCustomerSources([]); }, [returnType, warehouseId, selectedSupplierId]);
-  const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>setSelectedSources(p=>({...p,[itemId]:e.target.value}))}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity}</option>)}</select> : null;
+  const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>setSelectedSources(p=>({...p,[itemId]:e.target.value}))}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity} · أكواد مؤهلة: {x.eligible_piece_codes.join("، ")}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [pieceInspection, setPieceInspection] = useState<Record<number, { inspection_status: string; rejection_reason: string }>>({});
@@ -356,6 +356,17 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       };
     }
     if (returnType === "purchase" && (payload.lines as {source_customer_return_line_id?: string | null}[]).some(line => !line.source_customer_return_line_id)) { setError("اختر مصدر مرتجع العميل لكل صنف؛ لا يمكن إرجاع بضاعة عامة للمورد."); return; }
+    if (returnType === "purchase") {
+      const totals = new Map<number, number>();
+      for (const line of payload.lines as {source_customer_return_line_id: string; requested_quantity: string}[]) {
+        const id = Number(line.source_customer_return_line_id);
+        totals.set(id, (totals.get(id) || 0) + Number(line.requested_quantity));
+      }
+      for (const [id, quantity] of totals) {
+        const source = customerSources.find(x=>x.id===id);
+        if (!source || quantity > Number(source.available_quantity)) { setError("الكمية المطلوبة أكبر من المتاح من مرتجع العميل المحدد."); return; }
+      }
+    }
     for (const line of (payload.lines as {item_id?: number; source_line_id?: number; requested_quantity: string; pieces?: PieceInput[]}[])) {
       const itemId = line.item_id || selectedInvoices.flatMap(x=>x.lines).find(x => x.source_line_id === line.source_line_id)?.item_id;
       const item = items.find(x => x.id === itemId);
