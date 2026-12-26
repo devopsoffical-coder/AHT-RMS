@@ -77,11 +77,29 @@ def verified_backup(backup_id):
     manifest_path = BACKUP_DIR / f"{backup_id}.json"
     if not manifest_path.is_file():
         raise CommandError("ملف بيانات النسخة الاحتياطية غير موجود.")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    dump_path = (BACKUP_DIR / manifest.get("file", "")).resolve()
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CommandError("تعذر قراءة بيانات النسخة الاحتياطية.") from exc
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("id") != backup_id
+        or manifest.get("format") != "postgres-custom"
+        or manifest.get("verified") is not True
+        or not re.fullmatch(r"[a-f0-9]{64}", str(manifest.get("sha256", "")))
+        or not isinstance(manifest.get("size_bytes"), int)
+        or manifest.get("size_bytes", 0) <= 0
+    ):
+        raise CommandError("بيانات النسخة الاحتياطية غير مكتملة أو غير معتمدة.")
+    filename = manifest.get("file")
+    if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".dump"):
+        raise CommandError("اسم ملف النسخة الاحتياطية غير صالح.")
+    dump_path = (BACKUP_DIR / filename).resolve()
     if dump_path.parent != BACKUP_DIR or not dump_path.is_file():
         raise CommandError("ملف النسخة الاحتياطية غير موجود أو مساره غير آمن.")
-    if sha256_file(dump_path) != manifest.get("sha256"):
+    if dump_path.stat().st_size != manifest["size_bytes"]:
+        raise CommandError("حجم ملف النسخة لا يطابق بياناته المسجلة.")
+    if sha256_file(dump_path) != manifest["sha256"]:
         raise CommandError("فشل التحقق من سلامة النسخة الاحتياطية (SHA-256).")
     run_checked(["pg_restore", "--list", str(dump_path)])
     return manifest, dump_path
