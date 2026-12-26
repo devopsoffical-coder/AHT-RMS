@@ -1,3 +1,4 @@
+import { matchesSearch } from "./search";
 import { useCallback, useEffect, useState } from "react";
 
 type Kind = "items" | "customers" | "suppliers" | "branches" | "warehouses" | "categories" | "units";
@@ -167,7 +168,7 @@ export default function MasterData() {
     delete next.id; delete next.branch_name; delete next.category_name; delete next.unit_name; delete next.is_active;
     setForm(next);
   };
-  const visible = rows.filter(row => !search || Object.values(row).some(value => String(value ?? "").toLowerCase().includes(search.toLowerCase())));
+  const visible = rows.filter(row => matchesSearch(row, search));
   const valueLabel = (row: Row, key: string) => key === "branch_id" ? (row.branch_name || branches.find(x => x.id === row.branch_id)?.name || row.branch_id)
     : key === "category_id" ? (row.category_name || categories.find(x => x.id === row.category_id)?.name || "—")
     : key === "unit_id" ? (row.unit_name || units.find(x => x.id === row.unit_id)?.name || "—")
