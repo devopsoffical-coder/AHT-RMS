@@ -17,14 +17,14 @@ class MaintenanceModeMiddleware:
         # poll job status. All application requests hold a shared lock until
         # their view has completed; an exclusive operation drains in-flight views.
         allowed = (
-            request.path.startswith("/api/maintenance/jobs/")
-            or request.path == "/api/maintenance/backups/"
+            request.path.startswith("/api/maintenance/")
             or request.path == "/api/health/"
         )
         if allowed:
             return self.get_response(request)
         fd = None
         try:
+            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError:
