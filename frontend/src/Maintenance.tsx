@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-type Backup = { id: string; created_at: string; label: string; size_bytes: number; sha256: string; verified: boolean };
+type Backup = { id: string; created_at: string; label: string; size_bytes: number; sha256: string; verified: boolean; media_file?: string; media_size_bytes?: number };
 const ACTIVE_JOB_KEY = "aht-rms-maintenance-job";
 
 type Job = { job_id?: string; status: "queued" | "running" | "success" | "failed"; action?: string; message?: string; backup?: Backup; restored_backup?: Backup; safety_backup?: Backup };
@@ -180,7 +180,7 @@ export default function Maintenance() {
 
       <h3>النسخ الاحتياطية المتاحة ({backups.length})</h3>
       <div className="table-wrap"><table><thead><tr><th>تاريخ النسخة</th><th>الوصف</th><th>الحجم</th><th>التحقق</th><th>معرف النسخة</th><th>تنزيل</th><th>حذف</th></tr></thead><tbody>
-        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? "سليمة (قاعدة البيانات)" : "غير معتمدة"}</td><td><code>{item.id}</code></td><td><a className="backup-download" href={`/api/maintenance/backups/${item.id}/download/`}>تنزيل النسخة</a></td><td><button className="danger" disabled={busy} onClick={() => void deleteBackup(item.id)} aria-label={`حذف النسخة ${item.id}`}>حذف</button></td></tr>)}
+        {backups.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString("ar-EG")}</td><td>{item.label}</td><td>{formatSize(item.size_bytes)}</td><td>{item.verified ? (item.media_file ? "سليمة (قاعدة البيانات والمرفقات)" : "سليمة (قاعدة البيانات فقط)") : "غير معتمدة"}</td><td><code>{item.id}</code></td><td><a className="backup-download" href={`/api/maintenance/backups/${item.id}/download/`}>تنزيل قاعدة البيانات</a>{item.media_file && <> · <a className="backup-download" href={`/api/maintenance/backups/${item.id}/media/`}>تنزيل المرفقات</a></>}</td><td><button className="danger" disabled={busy} onClick={() => void deleteBackup(item.id)} aria-label={`حذف النسخة ${item.id}`}>حذف</button></td></tr>)}
         {!backups.length && <tr><td colSpan={7} className="empty">لا توجد نسخ احتياطية حتى الآن.</td></tr>}
       </tbody></table></div>
 
