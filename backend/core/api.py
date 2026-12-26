@@ -29,6 +29,7 @@ from .services.returns import (
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
+from .services.return_corrections import correct_posted_return_prices
 from .services.return_settlements import create_return_settlement, get_return_settlement
 
 
@@ -1321,6 +1322,19 @@ class ReturnActionAPIView(APIView):
     def post(self, request, return_id, action):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
+            if action == "correct-prices":
+                if not request.user.is_superuser:
+                    return _error("تصحيح المرتجع المرحّل متاح لمدير النظام فقط.", 403)
+                changes = request.data.get("changes")
+                if not isinstance(changes, dict):
+                    return _error("بيانات التصحيح غير صالحة.")
+                changes = {int(line_id): values for line_id, values in changes.items()}
+                result = correct_posted_return_prices(
+                    return_id=header.pk, changes=changes,
+                    reason=request.data.get("reason"), actor_id=request.user.pk,
+                    request_key=request.data.get("request_key"),
+                )
+                return Response({"status": result.status})
             if action == "reverse":
                 if not request.user.is_superuser:
                     return _error("عكس المرتجع المرحّل متاح لمدير النظام فقط.", 403)
