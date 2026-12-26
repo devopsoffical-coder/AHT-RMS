@@ -23,7 +23,7 @@ from .models import (
 )
 from .services.invoices import post_invoice
 from .services.returns import (
-    _months_elapsed, money,
+    _months_elapsed, money, supplier_source_quantity,
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
@@ -150,10 +150,13 @@ class LookupAPIView(APIView):
             sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
             rows = []
             for source in sources:
-                if supplier_id and source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
+                if not supplier_id:
+                    continue
+                eligible = supplier_source_quantity(source, supplier_id)
+                if not eligible:
                     continue
                 used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase").aggregate(total=Sum("requested_quantity"))["total"] or 0
-                remaining = source.accepted_quantity - used
+                remaining = eligible - used
                 if remaining > 0:
                     rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining)})
             return Response(rows)
@@ -852,6 +855,7 @@ class ReturnListCreateAPIView(APIView):
                         "quantity": qty, "price": price, "cost": cost,
                     })
 
+            requested_by_source = {}
             for prepared_line, raw_line in zip(prepared, raw_lines):
                 source_id = int(raw_line.get("source_customer_return_line_id") or 0)
                 if kind == "purchase" and not source_id:
@@ -865,8 +869,10 @@ class ReturnListCreateAPIView(APIView):
                     if source.item.supplier_links.filter(is_active=True).exists() and not source.item.supplier_links.filter(is_active=True, supplier_id=header_values["supplier_id"]).exists():
                         return _error("المورد غير مرتبط بالصنف القادم من العميل.")
                     reserved = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__status__in=["received","inspecting","calculated","approved","posted"]).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
-                    if prepared_line["quantity"] > source.accepted_quantity - reserved:
-                        return _error("الكمية تتجاوز المتاح من مرتجع العميل.")
+                    eligible = supplier_source_quantity(source, header_values["supplier_id"])
+                    requested_by_source[source_id] = requested_by_source.get(source_id, Decimal("0")) + prepared_line["quantity"]
+                    if requested_by_source[source_id] > eligible - reserved:
+                        return _error("الكمية تتجاوز المتاح من مرتجع العميل أو القطع غير مخصصة للمورد.")
                 prepared_line["customer_source_id"] = source_id or None
             all_codes = set()
             for line, raw in zip(prepared, raw_lines):
@@ -1163,8 +1169,9 @@ class ReturnDetailAPIView(APIView):
                             return_header__status__in=["received", "inspecting", "calculated", "approved", "posted"],
                         ).exclude(pk=line.pk).aggregate(total=Sum("requested_quantity"))["total"] or Decimal("0")
                         source = ReturnLine.objects.get(pk=line.source_customer_return_line_id)
-                        if quantity > source.accepted_quantity - reserved:
-                            return _error("الكمية تتجاوز المتاح من مرتجع العميل المصدر.")
+                        eligible = supplier_source_quantity(source, header.supplier_id)
+                        if quantity > eligible - reserved:
+                            return _error("الكمية تتجاوز المتاح من مرتجع العميل المصدر أو القطع غير مخصصة للمورد.")
                     pieces = list(line.pieces.select_for_update().order_by("id"))
                     supplier_ids = list(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
                     piece_supplier_id = supplier_ids[0] if len(supplier_ids) == 1 else None
