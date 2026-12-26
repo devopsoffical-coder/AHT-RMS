@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
-from django.test import TransactionTestCase
+from django.test import SimpleTestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from .models import (
@@ -19,6 +19,17 @@ from .services.returns import (
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
+
+
+class InvoiceInputValidationTests(SimpleTestCase):
+    def test_quantity_and_price_precision(self):
+        from .api import _invoice_decimal
+        self.assertEqual(_invoice_decimal("1.250", "الكمية", 3), Decimal("1.250"))
+        self.assertEqual(_invoice_decimal("12.50", "السعر", 2), Decimal("12.50"))
+        for value, places in [("1.0001", 3), ("12.345", 2), ("NaN", 2), ("Infinity", 2)]:
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    _invoice_decimal(value, "السعر", places)
 
 
 class PostgreSQLSchemaSmokeTests(TransactionTestCase):
