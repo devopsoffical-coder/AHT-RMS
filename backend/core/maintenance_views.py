@@ -33,7 +33,7 @@ def maintenance_backups(request):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     rows = []
     for path in BACKUP_DIR.glob("*.json"):
-        if path.parent == JOB_DIR or path.name.startswith("."):
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\.json", path.name):
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -43,6 +43,8 @@ def maintenance_backups(request):
                 data.get("id") != path.stem
                 or data.get("format") != "postgres-custom"
                 or data.get("verified") is not True
+                or not isinstance(data.get("created_at"), str)
+                or not data["created_at"]
                 or not re.fullmatch(r"[a-f0-9]{64}", str(data.get("sha256", "")))
                 or not isinstance(data.get("size_bytes"), int)
                 or data.get("size_bytes", 0) <= 0
