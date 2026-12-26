@@ -126,30 +126,14 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
 
 
 def restore_zero_quantity_policy(*, line, calculation):
-    """Restore the historical policy when a fully rejected line becomes accepted."""
-    if calculation.consumption_type is not None or calculation.policy_rule_id is not None:
+    """Require a posted snapshot; current item tiers cannot prove historical terms."""
+    if calculation.consumption_type is not None and calculation.policy_rule_id is not None:
         return
-    if calculation.elapsed_months is None:
-        raise ValidationError("مدة الاستهلاك التاريخية غير موجودة.")
-    if calculation.elapsed_months > 12:
-        raise ValidationError("يلزم تحديد الاستهلاك اليدوي قبل تصحيح صنف تجاوز 12 شهرًا.")
-    invoice_date = calculation.invoice_date_snapshot
-    from django.db.models import Q
-    rule = ItemConsumptionRule.objects.filter(
-        item_id=line.item_id, effective_from__lte=invoice_date
-    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice_date)).order_by(
-        "-effective_from"
-    ).first()
-    if rule is None:
-        raise ValidationError("لا توجد سياسة استهلاك سارية بتاريخ الفاتورة الأصلية.")
-    month = min(12, max(1, calculation.elapsed_months))
-    tier = ItemConsumptionTier.objects.filter(rule=rule, month_number=month).first()
-    if tier is None:
-        raise ValidationError("شريحة الاستهلاك التاريخية غير موجودة.")
-    calculation.policy_rule_id = rule.pk
-    calculation.applied_tier = month
-    calculation.consumption_type = tier.value_type
-    calculation.consumption_rate_or_unit = tier.value
+    raise ValidationError(
+        "لا يمكن تحويل الكمية المرفوضة بالكامل إلى مقبولة دون لقطة سياسة "
+        "الاستهلاك الأصلية. يلزم مسار تصحيح مخصص لحفظ السياسة التاريخية."
+    )
+
 
 
 @transaction.atomic
@@ -205,7 +189,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         old_quantity = line.accepted_quantity
         new_quantity = values["accepted_quantity"]
         new_rejected = values["rejected_quantity"]
-        new_reason = values.get("rejection_reason", line.rejection_reason) if new_rejected else None
+        new_reason = ((values.get("rejection_reason", line.rejection_reason) or "").strip() or None) if new_rejected else None
         if new_rejected and not new_reason:
             raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
         if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
