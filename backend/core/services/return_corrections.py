@@ -291,6 +291,18 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 raise ValidationError("عدد القطع المرفوضة لا يطابق الكمية المرفوضة في السطر.")
             if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
                 raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
+        if header.return_type == "purchase" and all_pieces:
+            source_ids = [piece.source_customer_piece_id for piece in all_pieces]
+            if (not line.source_customer_return_line_id or any(pk is None for pk in source_ids)
+                    or len(source_ids) != len(set(source_ids))):
+                raise ValidationError("Invalid or duplicate supplier piece source mapping.")
+            source = ReturnLine.objects.select_related("return_header").get(pk=line.source_customer_return_line_id)
+            if (source.return_header.return_type != "sales" or source.return_header.status != "posted"
+                    or source.item_id != line.item_id or source.return_header.warehouse_id != header.warehouse_id):
+                raise ValidationError("Supplier return source item or warehouse mismatch.")
+            valid_sources = set(ReturnPieceDetail.objects.filter(pk__in=source_ids, return_line=source, supplier_id=header.supplier_id).values_list("pk", flat=True))
+            if valid_sources != set(source_ids):
+                raise ValidationError("Supplier pieces do not match their customer return source.")
         piece_audit = []
         newly_accepted = set()
         if piece_changes:
