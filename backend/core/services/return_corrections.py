@@ -251,6 +251,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     AuditLog.objects.create(entity_type="return", entity_id=header.pk,
         action="price_corrected", details={"request_key": request_key, "actor_id": actor_id,
         "reason": reason.strip(), "delta": str(delta), "stock_ids": stock_ids, "lines": snapshots})
+    # Do not leave correction authorization active in an enclosing transaction.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('aht_rms.correction_key', '', true)")
     return header
 
 
