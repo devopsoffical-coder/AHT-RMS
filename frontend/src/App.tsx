@@ -78,6 +78,9 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
 function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; permissions: string[] }) {
   const [theme, setTheme] = useState(readTheme);
   const [tab, setTab] = useState("dashboard");
+  const [returnsMenuOpen, setReturnsMenuOpen] = useState(false);
+  const isReturnsTab = ["returns", "return-settlements", "inspection", "credit", "settlements", "party-balances", "supplier-credit", "reports"].includes(tab);
+  useEffect(() => { if (isReturnsTab) setReturnsMenuOpen(true); }, [isReturnsTab]);
   const hasPermission = (code: string) => isSuperuser || permissions.includes(`core.${code}`);
   const canCreateReturn = ["add_returnheader", "view_branch", "view_warehouse", "view_customer", "view_supplier",
     "view_item", "view_salesinvoice", "view_purchaseinvoice", "view_returnline"].every(hasPermission);
@@ -641,15 +644,29 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
         <nav>
           {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>}
-          {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>↩ طلبات المرتجعات</button>}
-          {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); setSelected(null); }}>⇄ تسوية مستحقات المرتجعات</button>}
-          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
-          {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>◷ فحص المرتجعات</button>}
-          {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>▤ أرصدة العملاء</button>}
-          {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>⇄ سندات القبض والصرف</button>}
-          {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>▤ كشف أرصدة الفواتير</button>}
-          {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>⇄ أرصدة الموردين</button>}
+          <button
+            type="button"
+            className={isReturnsTab ? "nav-active" : ""}
+            aria-expanded={returnsMenuOpen}
+            onClick={() => setReturnsMenuOpen(open => !open)}
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}
+          >
+            <span>↩ إدارة المرتجعات</span><span aria-hidden="true">{returnsMenuOpen ? "▾" : "◂"}</span>
+          </button>
+          {returnsMenuOpen && (
+            <div className="nav-submenu" style={{ marginRight: 10, paddingRight: 8, borderRight: "2px solid var(--border, #444)", display: "grid", gap: 3 }}>
+              {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>طلبات المرتجعات</button>}
+              {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); setSelected(null); }}>تسوية مستحقات المرتجعات</button>}
+              {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>فحص المرتجعات</button>}
+              {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>أرصدة العملاء</button>}
+              {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>أرصدة الموردين</button>}
+              {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>سندات القبض والصرف</button>}
+              {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>كشف أرصدة الفواتير</button>}
+              {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>التقارير</button>}
+            </div>
+          )}
           <div className="nav-section-label">التشغيل</div>
+          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
           {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>}
           {visibleTabs.has("policies") && <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>}
           <div className="nav-section-label">إدارة النظام</div>
@@ -658,7 +675,6 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
           {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); setSelected(null); }}>⌁ إعدادات الشبكة</button>}
           {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>}
-          {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>▤ التقارير</button>}
 
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
