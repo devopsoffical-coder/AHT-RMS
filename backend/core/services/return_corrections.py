@@ -316,7 +316,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         newly_accepted = set()
         if piece_changes:
             if not all_pieces:
-                raise ValidationError("تصحيح فحص القطع متاح حاليًا لمرتجع العميل المسلسل فقط.")
+                raise ValidationError("لا توجد سجلات قطع في هذا السطر. تصحيح القطع يتطلب قطعًا مسجلة ومصدرًا صالحًا لمرتجع المورد.")
             by_id = {piece.pk: piece for piece in all_pieces}
             for entry in piece_changes:
                 piece = by_id.get(entry["id"])
