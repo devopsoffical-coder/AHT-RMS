@@ -17,6 +17,7 @@ from django.db import connection, transaction
 
 BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
 JOB_DIR = BACKUP_DIR / "jobs"
+RESTORE_PENDING = BACKUP_DIR / ".restore-pending"
 MEDIA_INTERNAL_PREFIX = ".rms-media-"
 
 
@@ -273,6 +274,9 @@ class Command(BaseCommand):
             manifest, dump_path = verified_backup(backup_id)
             safety = make_backup("نسخة أمان تلقائية قبل الاستعادة")
             safety_dump = BACKUP_DIR / safety["file"]
+            marker_temp = BACKUP_DIR / f".restore-pending-{job_id}.tmp"
+            marker_temp.write_text(json.dumps({"job_id": job_id, "backup_id": backup_id, "safety_backup_id": safety["id"]}), encoding="utf-8")
+            marker_temp.replace(RESTORE_PENDING)
             try:
                 restore_database(dump_path)
                 media_restored = restore_media(backup_id, manifest)
@@ -287,10 +291,12 @@ class Command(BaseCommand):
                         f"نسخة الأمان: {safety['id']}. راجع المدير فورًا. "
                         f"خطأ الاستعادة: {restore_error}; خطأ الرجوع: {rollback_error}"
                     ) from rollback_error
+                RESTORE_PENDING.unlink()
                 raise CommandError(
                     f"فشلت الاستعادة وتم الرجوع لقاعدة البيانات السابقة. "
                     f"نسخة الأمان: {safety['id']}. السبب: {restore_error}"
                 ) from restore_error
+            RESTORE_PENDING.unlink()
             write_job(job_id, status="success", message="تمت استعادة النسخة والتحقق منها." if media_restored else "تمت استعادة قاعدة البيانات فقط؛ النسخة القديمة لا تحتوي على المرفقات.", restored_backup=manifest, safety_backup=safety, media_restored=media_restored)
         except Exception as exc:
             write_job(job_id, status="failed", message=str(exc)[:5000])
