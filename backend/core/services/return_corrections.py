@@ -102,7 +102,7 @@ def corrected_piece_consumption(*, piece, price, calculation):
     return amount
 
 
-def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
+def corrected_price_amounts(*, quantity, price, calculation, pieces=(), original_price=None):
     gross = money(quantity * price)
     # Database amounts are numeric(14,2). Reject before any write instead of
     # letting PostgreSQL abort with an overflow after partial service work.
@@ -110,7 +110,10 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
         raise ValidationError("إجمالي التصحيح يتجاوز الحد المالي المسموح.")
     if calculation is None:
         return gross, Decimal("0.00"), gross
-    if pieces:
+    if pieces and original_price is not None and price == original_price:
+        # Preserve posted per-piece amounts on reason-only corrections.
+        consumption = sum((piece.consumption_amount for piece in pieces), Decimal("0.00"))
+    elif pieces:
         consumption = sum((corrected_piece_consumption(
             piece=piece, price=price, calculation=calculation
         ) for piece in pieces), Decimal("0.00"))
@@ -266,8 +269,15 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 raise ValidationError("عدد القطع المرفوضة لا يطابق الكمية المرفوضة في السطر.")
             if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
                 raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
+        price_changed = price != line.original_unit_price
+        if pieces and price_changed and calc and calc.consumption_type == "mixed":
+            raise ValidationError(
+                "لا يمكن تعديل سعر القطع ذات شرائح الاستهلاك المختلفة: "
+                "لم تُحفظ قيمة الشريحة التاريخية لكل قطعة. يمكن تعديل سبب الرفض "
+                "دون تغيير السعر، أو إنشاء مسار تصحيح بلقطات استهلاك لكل قطعة."
+            )
         gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
-            price=price, calculation=calc, pieces=pieces)
+            price=price, calculation=calc, pieces=pieces, original_price=line.original_unit_price)
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
         delta += due - old_due
         snapshots.append({"line_id": line_id, "old_price": str(line.original_unit_price),
@@ -278,7 +288,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         line.rejection_reason = new_reason
         line.save(update_fields=["original_unit_price", "accepted_quantity", "rejected_quantity", "rejection_reason"])
         if calc:
-            for piece in pieces:
+            for piece in pieces if price_changed else ():
                 piece.consumption_amount = corrected_piece_consumption(
                     piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
