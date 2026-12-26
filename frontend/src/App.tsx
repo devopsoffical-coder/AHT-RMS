@@ -190,7 +190,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   useEffect(() => { let active = true; setSelectedSources({}); setCustomerSources([]); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(rows => { if (active) setCustomerSources(rows); }).catch(() => { if (active) setCustomerSources([]); }); } return () => { active = false; }; }, [returnType, warehouseId, selectedSupplierId]);
   const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>{const value=e.target.value;setSelectedSources(p=>({...p,[itemId]:value}));setPieceInputs(p=>Object.fromEntries(Object.entries(p).map(([key,rows])=>[key,rows?.map(piece=>({...piece,source_customer_piece_id:undefined}))])));}}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity} · أكواد مؤهلة: {x.eligible_piece_codes.join("، ")}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
-  const [correctionDrafts, setCorrectionDrafts] = useState<Record<number, {accepted:string; rejected:string; price:string; reason:string}>>({});
+  const [correctionDrafts, setCorrectionDrafts] = useState<Record<number, {accepted:string; rejected:string; price:string; reason:string; rejectionReason:string}>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [pieceInspection, setPieceInspection] = useState<Record<number, { inspection_status: string; rejection_reason: string }>>({});
   const [piecePreviews, setPiecePreviews] = useState<Record<number,{manual:boolean;amount:string|null;months:number}>>({});
@@ -433,7 +433,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (!draft?.reason.trim()) return;
     setBusy(true); setError("");
     try {
-      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:draft.accepted,rejected_quantity:draft.rejected,original_unit_price:draft.price}},reason:draft.reason,request_key:crypto.randomUUID()})});
+      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:draft.accepted,rejected_quantity:draft.rejected,original_unit_price:draft.price,rejection_reason:draft.rejectionReason}},reason:draft.reason,request_key:crypto.randomUUID()})});
       setCorrectionDrafts(p=>{const next={...p}; delete next[line.id]; return next;});
       await openReturn(selected.id); await refresh();
     } catch(e) {setError(e instanceof Error ? e.message : "تعذر تصحيح المرتجع.");}
@@ -766,7 +766,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 const canEdit = ["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader");
                 const canEditLine = canEdit && isReturnLineEditable(line);
                 const postedEdit = selected.status === "posted" && isSuperuser;
-                const correction = correctionDrafts[line.id] || {accepted:line.accepted_quantity,rejected:line.rejected_quantity,price:line.original_unit_price,reason:""};
+                const correction = correctionDrafts[line.id] || {accepted:line.accepted_quantity,rejected:line.rejected_quantity,price:line.original_unit_price,reason:"",rejectionReason:line.rejection_reason || ""};
                 const updateCorrection = (field: keyof typeof correction, value:string) => setCorrectionDrafts(p=>({...p,[line.id]:{...correction,[field]:value}}));
                 return <tr key={line.id}>
                   <td>
