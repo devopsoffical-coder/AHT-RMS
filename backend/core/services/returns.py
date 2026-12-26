@@ -98,7 +98,7 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
         raise ValidationError("لا يمكن تعديل الفحص بعد انتهاء مرحلة الفحص.")
     line = ReturnLine.objects.select_for_update().get(pk=line_id, return_header=header)
     existing = {p.pk: p for p in ReturnPieceDetail.objects.select_for_update().filter(return_line=line)}
-    if not existing or not isinstance(pieces, list) or len(pieces) != len(existing):
+    if not existing or not isinstance(pieces, list) or not pieces or len(pieces) > len(existing):
         raise ValidationError("يجب فحص جميع القطع المسجلة.")
     seen = set()
     accepted = rejected = 0
@@ -126,9 +126,19 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
         else:
             rejected += 1
             reasons.append(f"{piece.piece_code}: {reason}")
-    return inspect_return_line(return_id=return_id, line_id=line_id,
-                               accepted_quantity=accepted, rejected_quantity=rejected,
-                               rejection_reason="؛ ".join(reasons))
+    all_pieces = list(existing.values())
+    accepted = sum(p.inspection_status == "accepted" for p in all_pieces)
+    rejected = sum(p.inspection_status == "rejected" for p in all_pieces)
+    reasons = [f"{p.piece_code}: {p.rejection_reason}" for p in all_pieces if p.inspection_status == "rejected"]
+    if accepted + rejected == len(all_pieces):
+        return inspect_return_line(return_id=return_id, line_id=line_id, accepted_quantity=accepted, rejected_quantity=rejected, rejection_reason="؛ ".join(reasons))
+    line.accepted_quantity, line.rejected_quantity = accepted, rejected
+    line.rejection_reason = "؛ ".join(reasons) or None
+    line.save(update_fields=["accepted_quantity", "rejected_quantity", "rejection_reason"])
+    if header.status == "received":
+        header.status = "inspecting"
+        header.save(update_fields=["status"])
+    return line
 
 
 def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, invoice_date):

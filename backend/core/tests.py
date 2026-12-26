@@ -536,6 +536,29 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         post_return(return_id=header.pk, idempotency_key=f"sup-source-{self.token}")
         return line, pieces
 
+    def test_incremental_piece_inspection_blocks_calculation_until_complete(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk, requested_quantity=2,
+            original_unit_price=20, original_unit_cost=Decimal("7.5000"))
+        pieces = [ReturnPieceDetail.objects.create(return_line=line,
+            piece_code=_next_piece_code(date(2026,2,1))) for _ in range(2)]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id":pieces[0].pk,"inspection_status":"accepted"}])
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, 1)
+        self.assertEqual(line.rejected_quantity, 0)
+        with self.assertRaises(ValidationError):
+            calculate_return(return_id=header.pk, calculation_date=date(2026,2,10))
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id":pieces[1].pk,"inspection_status":"rejected","rejection_reason":"تالف"}])
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, 1)
+        self.assertEqual(line.rejected_quantity, 1)
+
     def test_partial_inspection_consumption_snapshot_and_idempotent_posting(self):
         rule = ItemConsumptionRule.objects.create(
             item=self.item, effective_from=date(2026, 1, 1), is_active=True,
@@ -1302,6 +1325,25 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(header.original_sales_invoice_id, second.pk)
         self.assertEqual(header.original_invoice_date, second.invoice_date)
         self.assertEqual(header.external_invoice_no, second.invoice_no)
+
+    def test_internal_and_external_invoice_lines_in_same_sales_return(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_id": self.invoice.pk,
+            "return_no": f"MIXED-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [
+                {"source_line_id": self.invoice_line.pk, "requested_quantity": "1", "pieces": [{}]},
+                {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "25",
+                 "unit_cost": "8", "external_invoice_no": "EXT-MIXED",
+                 "original_invoice_date": "2026-01-25", "pieces": [{}]},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        lines = response.data["lines"]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]["source_invoice_id"], self.invoice.pk)
+        self.assertEqual(lines[1]["external_invoice_no"], "EXT-MIXED")
+        self.assertEqual(lines[1]["original_invoice_date"], "2026-01-25")
 
     def test_return_piece_details_are_saved_and_returned(self):
         from .models import ItemSupplierLink, ReturnPieceDetail

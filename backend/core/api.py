@@ -821,7 +821,7 @@ class ReturnListCreateAPIView(APIView):
                 qty = _decimal(raw.get("requested_quantity"), "الكمية")
                 if qty <= 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر.")
-                if invoice:
+                if invoice and raw.get("source_line_id"):
                     source_id = int(raw.get("source_line_id") or 0)
                     if not source_id or source_id in seen:
                         return _error("سطر الفاتورة غير صحيح أو مكرر.")
@@ -836,16 +836,19 @@ class ReturnListCreateAPIView(APIView):
                         return _error(f"تكلفة المخزون التاريخية للصنف {source.item.name} غير مسجلة.")
                     prepared.append({
                         "item_id": source.item_id, "source_line_id": source.pk,
+                        "external_invoice_no": source.invoice.invoice_no, "original_invoice_date": source.invoice.invoice_date,
                         "quantity": qty, "price": price, "cost": cost,
                     })
                 else:
                     item_id = int(raw.get("item_id") or 0)
                     if item_id <= 0:
                         return _error("الصنف غير صحيح.")
-                    line_date = date.fromisoformat(str(raw.get("original_invoice_date") or original_date))
+                    line_date = date.fromisoformat(str(raw.get("original_invoice_date") or (invoice.invoice_date if invoice else original_date)))
                     if line_date > request_date:
                         raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ طلب المرتجع.")
                     line_invoice_no = str(raw.get("external_invoice_no") or data.get("external_invoice_no") or "").strip()
+                    if invoice and not line_invoice_no:
+                        return _error("أدخل رقم الفاتورة الخارجية للصنف.")
                     if len(line_invoice_no) > 60:
                         return _error("رقم الفاتورة لا يتجاوز 60 حرفًا.")
                     line_key = (line_invoice_no, line_date, item_id)
