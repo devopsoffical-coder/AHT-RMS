@@ -727,6 +727,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>}
           {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
           {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); setSelected(null); }}>⌁ إعدادات الشبكة</button>}
+          {visibleTabs.has("maintenance") && <button className={tab === "maintenance" ? "nav-active" : ""} onClick={() => { setTab("maintenance"); setSelected(null); setNewOpen(false); }}>▣ النسخ الاحتياطي والاستعادة</button>}
           {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>}
 
         </nav>
@@ -965,7 +966,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               {visibleTabs.has("master") && <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>}
               {visibleTabs.has("policies") && <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>}
               {isSuperuser && <button className="settings-card" onClick={() => { setSelected(null); setTab("maintenance"); }}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
-              {isSuperuser && <button className="settings-card" onClick={() => setTab("network-settings")}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
+              {isSuperuser && <button className="settings-card" onClick={() => { setSelected(null); setTab("network-settings"); }}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
               <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>يمكن الآن إدارة عناوين الشبكة والمصادر الموثوقة من صفحة إعدادات الشبكة.</small></div>
             </div>
           </section>
