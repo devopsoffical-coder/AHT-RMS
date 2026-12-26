@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import tempfile
 import subprocess
 import tarfile
 import uuid
@@ -151,6 +153,40 @@ def verified_backup(backup_id):
     return manifest, dump_path
 
 
+def restore_media(backup_id, manifest):
+    if not manifest.get("media_file"):
+        return False
+    root = Path(settings.MEDIA_ROOT).resolve()
+    parent = root.parent
+    stage = Path(tempfile.mkdtemp(prefix=".rms-media-stage-", dir=parent))
+    previous = parent / f".rms-media-previous-{backup_id}"
+    try:
+        with tarfile.open(BACKUP_DIR / manifest["media_file"], "r:gz") as archive:
+            for member in archive:
+                if not member.isfile() or member.name.startswith("/") or ".." in Path(member.name).parts:
+                    raise CommandError("مسار مرفق غير آمن.")
+                target = stage / member.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    raise CommandError("تعذر قراءة المرفق.")
+                with source, target.open("wb") as output:
+                    shutil.copyfileobj(source, output)
+        if previous.exists():
+            raise CommandError("مجلد استعادة سابق يحتاج مراجعة المدير.")
+        root.rename(previous)
+        try:
+            stage.rename(root)
+        except Exception:
+            previous.rename(root)
+            raise
+        shutil.rmtree(previous)
+        return True
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
 class Command(BaseCommand):
     help = "Run verified AHT RMS database backup, reset, or restore jobs."
 
@@ -211,7 +247,8 @@ class Command(BaseCommand):
                 "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction",
                 "--exit-on-error", "--dbname", db_env()["PGDATABASE"], str(dump_path),
             ])
-            write_job(job_id, status="success", message="تمت استعادة النسخة والتحقق منها.", restored_backup=manifest, safety_backup=safety)
+            media_restored = restore_media(backup_id, manifest)
+            write_job(job_id, status="success", message="تمت استعادة النسخة والتحقق منها." if media_restored else "تمت استعادة قاعدة البيانات فقط؛ النسخة القديمة لا تحتوي على المرفقات.", restored_backup=manifest, safety_backup=safety, media_restored=media_restored)
         except Exception as exc:
             write_job(job_id, status="failed", message=str(exc)[:5000])
             raise
