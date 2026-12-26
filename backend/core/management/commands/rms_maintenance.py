@@ -153,6 +153,21 @@ def verified_backup(backup_id):
     return manifest, dump_path
 
 
+def restore_database(dump_path):
+    connection.ensure_connection()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+    connection.close()
+    run_checked([
+        "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
+        "--single-transaction", "--exit-on-error", "--dbname", db_env()["PGDATABASE"],
+        str(dump_path),
+    ])
+
+
 def restore_media(backup_id, manifest):
     if not manifest.get("media_file"):
         return False
@@ -249,16 +264,25 @@ class Command(BaseCommand):
             backup_id = options.get("backup_id") or ""
             manifest, dump_path = verified_backup(backup_id)
             safety = make_backup("نسخة أمان تلقائية قبل الاستعادة")
-            # Stop other web-worker connections before replacing the database contents.
-            connection.ensure_connection()
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
-            connection.close()
-            run_checked([
-                "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction",
-                "--exit-on-error", "--dbname", db_env()["PGDATABASE"], str(dump_path),
-            ])
-            media_restored = restore_media(backup_id, manifest)
+            safety_dump = BACKUP_DIR / safety["file"]
+            try:
+                restore_database(dump_path)
+                media_restored = restore_media(backup_id, manifest)
+            except Exception as restore_error:
+                # A failed pg_restore is transactional. If media replacement fails
+                # after DB commit, put the verified pre-restore database back.
+                try:
+                    restore_database(safety_dump)
+                except Exception as rollback_error:
+                    raise CommandError(
+                        "فشلت الاستعادة وفشل الرجوع لنسخة الأمان. "
+                        f"نسخة الأمان: {safety['id']}. راجع المدير فورًا. "
+                        f"خطأ الاستعادة: {restore_error}; خطأ الرجوع: {rollback_error}"
+                    ) from rollback_error
+                raise CommandError(
+                    f"فشلت الاستعادة وتم الرجوع لقاعدة البيانات السابقة. "
+                    f"نسخة الأمان: {safety['id']}. السبب: {restore_error}"
+                ) from restore_error
             write_job(job_id, status="success", message="تمت استعادة النسخة والتحقق منها." if media_restored else "تمت استعادة قاعدة البيانات فقط؛ النسخة القديمة لا تحتوي على المرفقات.", restored_backup=manifest, safety_backup=safety, media_restored=media_restored)
         except Exception as exc:
             write_job(job_id, status="failed", message=str(exc)[:5000])
