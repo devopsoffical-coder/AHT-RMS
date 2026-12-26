@@ -95,9 +95,9 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             request_date=date(2026, 3, 1), original_invoice_date=date(2026, 1, 1),
             external_invoice_no="EXT-SAME", no_invoice_reason="خارجي")
         first = ReturnLine.objects.create(return_header=header, item=self.item, requested_quantity=1,
-            original_unit_price=20, original_invoice_date=date(2026, 1, 1), external_invoice_no="EXT-SAME")
+            original_unit_price=20, original_unit_cost=7.5, original_invoice_date=date(2026, 1, 1), external_invoice_no="EXT-SAME")
         second = ReturnLine.objects.create(return_header=header, item=self.item, requested_quantity=1,
-            original_unit_price=20, original_invoice_date=date(2026, 2, 1), external_invoice_no="EXT-SAME")
+            original_unit_price=20, original_unit_cost=7.5, original_invoice_date=date(2026, 2, 1), external_invoice_no="EXT-SAME")
         factory = APIRequestFactory()
         payload = {"action": "admin_correct_external_reference", "old_external_invoice_no": "EXT-SAME",
             "original_invoice_date": "2026-02-01", "external_invoice_no": "EXT-NEW", "reason": "تصحيح"}
