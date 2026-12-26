@@ -35,7 +35,7 @@ export default function Maintenance() {
   const load = useCallback(async () => {
     const data = await request<{ backups: Backup[] }>("/api/maintenance/backups/");
     setBackups(data.backups);
-    setSelected(current => current || data.backups[0]?.id || "");
+    setSelected(current => data.backups.some(item => item.id === current) ? current : data.backups[0]?.id || "");
   }, []);
 
   useEffect(() => { void load().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل النسخ.")); }, [load]);
@@ -43,11 +43,13 @@ export default function Maintenance() {
   useEffect(() => {
     if (!jobId) return;
     let cancelled = false;
+    let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
         const data = await request<Job>(`/api/maintenance/jobs/${jobId}/`);
         if (cancelled) return;
+        failures = 0;
         setJob(data);
         if (data.status === "success" || data.status === "failed") {
           setBusy(false);
@@ -63,11 +65,15 @@ export default function Maintenance() {
       } catch (e) {
         if (!cancelled) {
           setError(e instanceof Error ? e.message : "تعذر متابعة العملية.");
-          setBusy(false);
-          return;
+          failures += 1;
+          if (failures >= 3) {
+            setError(e instanceof Error ? e.message : "تعذر متابعة العملية.");
+            setBusy(false);
+            return;
+          }
         }
       }
-      if (!cancelled) timer = setTimeout(poll, 1500);
+      if (!cancelled) timer = setTimeout(poll, failures ? 3000 : 1500);
     };
     void poll();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
