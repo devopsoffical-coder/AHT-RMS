@@ -17,6 +17,7 @@ from django.db import connection, transaction
 
 BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
 JOB_DIR = BACKUP_DIR / "jobs"
+MEDIA_INTERNAL_PREFIX = ".rms-media-"
 
 
 def db_env():
@@ -79,6 +80,8 @@ def _write_backup(backup_id, dump_path, media_path, label):
     media_root.mkdir(parents=True, exist_ok=True)
     with tarfile.open(media_path, "w:gz") as archive:
         for item in sorted(media_root.rglob("*")):
+            if item.relative_to(media_root).parts[0].startswith(MEDIA_INTERNAL_PREFIX):
+                raise CommandError("توجد ملفات استعادة معلقة؛ راجع المدير قبل إنشاء نسخة.")
             if item.is_symlink():
                 raise CommandError("لا يمكن نسخ المرفقات التي تحتوي على روابط رمزية.")
             if item.is_file():
@@ -172,13 +175,16 @@ def restore_media(backup_id, manifest):
     if not manifest.get("media_file"):
         return False
     root = Path(settings.MEDIA_ROOT).resolve()
-    parent = root.parent
-    stage = Path(tempfile.mkdtemp(prefix=".rms-media-stage-", dir=parent))
-    previous = parent / f".rms-media-previous-{backup_id}"
+    root.mkdir(parents=True, exist_ok=True)
+    previous = root / f"{MEDIA_INTERNAL_PREFIX}previous-{backup_id}"
+    if any(item.name.startswith(MEDIA_INTERNAL_PREFIX) for item in root.iterdir()):
+        raise CommandError("توجد ملفات استعادة معلقة؛ راجع المدير قبل المتابعة.")
+    stage = Path(tempfile.mkdtemp(prefix=f"{MEDIA_INTERNAL_PREFIX}stage-", dir=root))
     try:
         with tarfile.open(BACKUP_DIR / manifest["media_file"], "r:gz") as archive:
             for member in archive:
-                if not member.isfile() or member.name.startswith("/") or ".." in Path(member.name).parts:
+                if (not member.isfile() or member.name.startswith("/") or ".." in Path(member.name).parts
+                        or Path(member.name).parts[0].startswith(MEDIA_INTERNAL_PREFIX)):
                     raise CommandError("مسار مرفق غير آمن.")
                 target = stage / member.name
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -195,6 +201,8 @@ def restore_media(backup_id, manifest):
             # MEDIA_ROOT may itself be a Docker volume mount; only rename
             # its children, never the mounted root.
             for item in list(root.iterdir()):
+                if item.name in (stage.name, previous.name):
+                    continue
                 item.rename(previous / item.name)
                 moved_old.append(item.name)
             for item in list(stage.iterdir()):
