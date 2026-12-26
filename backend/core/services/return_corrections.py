@@ -193,7 +193,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         movement = StockMovement.objects.create(
             warehouse_id=header.warehouse_id, item_id=line.item_id, return_header=header,
             movement_type="adjustment", quantity=abs(signed), direction=1 if signed > 0 else -1,
-            unit_cost=line.original_unit_cost or 0, reference_no=header.return_no,
+            unit_cost=(line.source_customer_return_line.original_unit_cost or 0)
+                if header.return_type == "purchase" else (line.original_unit_cost or 0),
+            reference_no=header.return_no,
             idempotency_key=f"correction:{header.pk}:{request_key}:stock:{line.pk}")
         stock_ids.append(movement.pk)
     if delta:
