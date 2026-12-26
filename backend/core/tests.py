@@ -210,6 +210,36 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             {"id":reserved.pk,"inspection_status":"rejected","rejection_reason":"Rejected"}])
         self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk).values_list("pk", flat=True)), [p1.pk, p2.pk])
 
+    def test_incomplete_legacy_supplier_reservation_blocks_source_allocation(self):
+        from .services.returns import available_supplier_source_pieces
+        from .models import ItemSupplierLink, ReturnPieceDetail
+        supplier = Supplier.objects.create(code=f"LEG-{self.token}", name="Legacy supplier")
+        ItemSupplierLink.objects.create(item=self.item, supplier=supplier)
+        source_header = ReturnHeader.objects.create(
+            return_no=f"LEG-SRC-{self.token}", return_type="sales", customer=self.customer,
+            original_sales_invoice=self.invoice, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10),
+        )
+        source = ReturnLine.objects.create(
+            return_header=source_header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity=1, original_unit_price=20, original_unit_cost=Decimal("7.5000"),
+        )
+        piece = ReturnPieceDetail.objects.create(return_line=source, piece_code=f"98-07-{self.token[-6:]}",
+                                                 supplier=supplier, inspection_status="accepted")
+        ReturnLine.objects.filter(pk=source.pk).update(accepted_quantity=1)
+        # Build a posted source using the normal workflow in the existing reservation test;
+        # here the helper's posted-status guard is exercised by transitioning through it.
+        ReturnHeader.objects.filter(pk=source_header.pk).update(status="posted")
+        purchase = ReturnHeader.objects.create(
+            return_no=f"LEG-PR-{self.token}", return_type="purchase", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
+            original_invoice_date=date(2026, 2, 1), no_invoice_reason="Legacy source",
+        )
+        legacy = ReturnLine.objects.create(return_header=purchase, item=self.item,
+            source_customer_return_line=source, requested_quantity=1, original_unit_price=20)
+        self.assertFalse(available_supplier_source_pieces(source, supplier.pk).exists())
+        self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk, exclude_line_id=legacy.pk).values_list("pk", flat=True)), [piece.pk])
+
     def test_creating_item_saves_companies_and_builds_warranty_policy(self):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
