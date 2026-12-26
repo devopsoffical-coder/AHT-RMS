@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from datetime import date
+import hashlib
+import json
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Mapping
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 
 from ..models import (
@@ -137,7 +139,7 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, in
     elapsed_values, tiers, types, rates, reasons = [], [], [], [], []
     for piece in pieces:
         supplied = manual_inputs.get(f"piece:{piece.pk}") or {}
-        basis = supplied.get("date_basis") or piece.consumption_date_basis or line.item.consumption_date_basis
+        basis = supplied.get("date_basis") or piece.consumption_date_basis or "invoice"
         if basis not in ("invoice", "production"):
             raise ValidationError("نوع تاريخ الاستهلاك غير صحيح.")
         start_date = piece.production_date if basis == "production" else invoice_date
@@ -328,6 +330,52 @@ def approve_return(*, return_id: int) -> ReturnHeader:
     return header
 
 
+def supplier_source_quantity(source, supplier_id):
+    """Only fully inspected customer-return lines assigned to this supplier are eligible."""
+    if source.return_header.return_type != "sales" or source.return_header.status != "posted":
+        return ZERO
+    pieces = source.pieces.filter(inspection_status="accepted")
+    if Decimal(pieces.count()) != source.accepted_quantity:
+        return ZERO
+    if not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
+        return ZERO
+    # A single customer-return line may contain pieces from several suppliers.
+    # Count only the accepted pieces explicitly assigned to this supplier.
+    return Decimal(pieces.filter(supplier_id=supplier_id).count())
+
+
+def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
+    """Return only exact customer pieces not reserved or accepted by supplier returns."""
+    if supplier_source_quantity(source, supplier_id) == ZERO:
+        return ReturnPieceDetail.objects.none()
+    # Legacy or partially created lines without a complete piece mapping cannot be
+    # allocated safely: their quantity may already reserve any source piece.
+    incomplete = ReturnLine.objects.filter(
+        source_customer_return_line_id=source.pk,
+        return_header__return_type="purchase",
+        return_header__status__in=["received", "inspecting", "calculated", "approved"],
+    )
+    if exclude_line_id:
+        incomplete = incomplete.exclude(pk=exclude_line_id)
+    if incomplete.annotate(mapped_count=Count("pieces")).filter(mapped_count__lt=F("requested_quantity")).exists():
+        return ReturnPieceDetail.objects.none()
+    reservations = ReturnPieceDetail.objects.filter(
+        return_line__source_customer_return_line_id=source.pk,
+        return_line__return_header__return_type="purchase",
+    ).filter(
+        Q(return_line__return_header__status__in=["received", "inspecting", "calculated", "approved"], inspection_status__in=["pending", "accepted"]) |
+        Q(return_line__return_header__status="posted", inspection_status="accepted")
+    )
+    if exclude_line_id:
+        reservations = reservations.exclude(return_line_id=exclude_line_id)
+    if reservations.filter(source_customer_piece__isnull=True).exists():
+        return ReturnPieceDetail.objects.none()
+    reservations = reservations.filter(source_customer_piece__isnull=False)
+    return source.pieces.filter(inspection_status="accepted", supplier_id=supplier_id).exclude(
+        pk__in=reservations.values("source_customer_piece_id")
+    ).order_by("pk")
+
+
 @transaction.atomic
 def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     if not idempotency_key or len(idempotency_key) > 100:
@@ -342,15 +390,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         raise ValidationError("يجب اعتماد المرتجع قبل الترحيل.")
     if not header.warehouse_id:
         raise ValidationError("يجب تحديد مخزن للمرتجع قبل الترحيل.")
-    # Purchase returns and supplier-credit settlements both lock the supplier before
-    # the warehouse. Keep this global order to avoid a supplier/warehouse deadlock.
-    if header.return_type == "purchase":
-        Supplier.objects.select_for_update().get(pk=header.supplier_id)
-
-    # Serialize stock postings into the same warehouse before checking an outbound
-    # purchase return, preventing concurrent returns from overselling available stock.
-    Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
-
     collision = ReturnHeader.objects.filter(idempotency_key=idempotency_key).exclude(pk=header.pk).exists()
     if collision:
         raise ValidationError("مفتاح التنفيذ مستخدم في مرتجع آخر.")
@@ -363,31 +402,56 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     if not lines:
         raise ValidationError("لا يمكن ترحيل مرتجع بدون أصناف.")
 
+    source_ids = sorted({line.source_customer_return_line_id for line in lines if line.source_customer_return_line_id and line.accepted_quantity > 0})
+    sources = {}
     if header.return_type == "purchase":
-        source_ids = sorted({line.source_customer_return_line_id for line in lines if line.source_customer_return_line_id and line.accepted_quantity > 0})
+        # Reversal locks customer-return source lines before the party and warehouse.
+        # Use the same order here to avoid a posting/reversal deadlock.
         sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
+        Supplier.objects.select_for_update().get(pk=header.supplier_id)
+
+    # Serialize stock postings before checking an outbound purchase return.
+    Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
+
+    if header.return_type == "purchase":
         requested_sources = {}
         for line in lines:
             if line.accepted_quantity <= 0:
                 continue
             if not line.source_customer_return_line_id:
-                if line.original_invoice_line_id:
-                    continue
-                raise ValidationError(
-                    "لا يمكن ترحيل مرتجع المورد لصنف غير مرتبط بفاتورة مشتريات أصلية أو بمرتجع عميل مرحّل."
-                )
-            source = sources[line.source_customer_return_line_id]
+                raise ValidationError("لا يمكن ترحيل مرتجع المشتريات إلا من بضاعة مستلمة من مرتجع عميل مرحّل.")
+            source = sources.get(line.source_customer_return_line_id)
+            if source is None:
+                raise ValidationError("مصدر مرتجع العميل غير موجود أو لم يعد متاحًا.")
             source_header = ReturnHeader.objects.get(pk=source.return_header_id)
             if source_header.return_type != "sales" or source_header.status != "posted":
                 raise ValidationError("مصدر البضاعة يجب أن يكون مرتجع مبيعات مرحّل.")
             if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
                 raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
+        # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
+        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
+        selected_piece_ids = set()
+        for line in lines:
+            if line.accepted_quantity <= 0:
+                continue
+            accepted_pieces = list(line.pieces.filter(inspection_status="accepted").order_by("pk"))
+            if Decimal(len(accepted_pieces)) != line.accepted_quantity:
+                raise ValidationError("يجب ربط كل قطعة مقبولة بقطعة أصلية من مرتجع العميل.")
+            available_ids = set(available_supplier_source_pieces(
+                sources[line.source_customer_return_line_id], header.supplier_id, exclude_line_id=line.pk
+            ).values_list("pk", flat=True))
+            for piece in accepted_pieces:
+                source_piece_id = piece.source_customer_piece_id
+                if not source_piece_id or source_piece_id not in available_ids or source_piece_id in selected_piece_ids:
+                    raise ValidationError("قطعة مرتجع العميل الأصلية غير متاحة أو مستخدمة بالفعل.")
+                selected_piece_ids.add(source_piece_id)
         for source_id, requested_qty in requested_sources.items():
             source = sources[source_id]
-            used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
-            if requested_qty > source.accepted_quantity - used:
-                raise ValidationError(f"الكمية المتبقية من مرتجع العميل للصنف {source.item.name} غير كافية.")
+            used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__supplier_id=header.supplier_id, return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
+            eligible = supplier_source_quantity(source, header.supplier_id)
+            if requested_qty > eligible - used:
+                raise ValidationError(f"الكمية المتبقية والمؤهلة من مرتجع العميل للصنف {source.item.name} غير كافية أو القطع غير مخصصة للمورد.")
         requested_by_item: dict[int, Decimal] = {}
         for line in lines:
             requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + line.accepted_quantity
@@ -464,7 +528,7 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             movement_type=movement_type,
             quantity=line.accepted_quantity,
             direction=direction,
-            unit_cost=(line.original_unit_price if header.return_type == "purchase" else line.original_unit_cost),
+            unit_cost=(sources[line.source_customer_return_line_id].original_unit_cost if header.return_type == "purchase" else line.original_unit_cost),
             reference_no=header.return_no,
             idempotency_key=f"return:{header.pk}:line:{line.pk}:stock",
         )
@@ -479,6 +543,75 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         "customer_credit": str(due_total) if header.return_type == "sales" else "0.00",
         "stock_direction": direction,
     })
+    return header
+
+
+
+@transaction.atomic
+def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> ReturnHeader:
+    """Reverse an unconsumed posted return using compensating ledger entries."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    if header.status != "posted":
+        raise ValidationError("لا يمكن عكس مرتجع غير مرحّل.")
+    if AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="reversed").exists():
+        raise ValidationError("تم عكس هذا المرتجع مسبقًا.")
+    # Serialize reversal with supplier-return creation and posting on the source lines.
+    list(ReturnLine.objects.select_for_update().filter(return_header=header).order_by("pk"))
+    if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exclude(return_header__status__in=("cancelled", "rejected")).exists():
+        raise ValidationError("يوجد مرتجع مورد مرتبط بهذا المرتجع؛ صحح المستندات التابعة أولًا.")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [header.pk])
+        if cursor.fetchone():
+            raise ValidationError("يوجد سند تسوية مرتبط؛ صحح التسوية أولًا.")
+    party_model = Customer if header.return_type == "sales" else Supplier
+    ledger_model = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
+    party_field = "customer_id" if header.return_type == "sales" else "supplier_id"
+    party_id = getattr(header, party_field)
+    party_model.objects.select_for_update().get(pk=party_id)
+    originals = list(ledger_model.objects.select_for_update().filter(return_header=header))
+    if originals:
+        last = max(x.created_at for x in originals)
+        if ledger_model.objects.filter(**{party_field: party_id}, created_at__gt=last).exclude(return_header=header).exists():
+            raise ValidationError("توجد حركات مالية لاحقة؛ يلزم مراجعتها قبل التصحيح.")
+    movements = list(StockMovement.objects.select_for_update().filter(return_header=header).order_by("pk"))
+    warehouse_ids = sorted({x.warehouse_id for x in movements})
+    list(Warehouse.objects.select_for_update().filter(pk__in=warehouse_ids).order_by("pk"))
+    required_stock = {}
+    for movement in movements:
+        key = (movement.warehouse_id, movement.item_id)
+        required_stock[key] = required_stock.get(key, ZERO) + movement.quantity * movement.direction
+    for (warehouse_id, item_id), quantity in required_stock.items():
+        if quantity > 0:
+            balance = sum((x.quantity * x.direction for x in StockMovement.objects.filter(
+                warehouse_id=warehouse_id, item_id=item_id)), ZERO)
+            if balance < quantity:
+                raise ValidationError("الرصيد الحالي لا يسمح بعكس المرتجع دون رصيد مخزون سالب.")
+    stock_ids = []
+    for movement in movements:
+        reversal = StockMovement.objects.create(
+            warehouse_id=movement.warehouse_id, item_id=movement.item_id,
+            return_header=header, movement_type="reversal", quantity=movement.quantity,
+            direction=-movement.direction, unit_cost=movement.unit_cost,
+            reference_no=f"REV-{header.pk}", idempotency_key=f"return-reversal:{header.pk}:stock:{movement.pk}",
+        )
+        stock_ids.append(reversal.pk)
+    ledger_ids = []
+    for original in originals:
+        values = {party_field: party_id, "return_header": header, "transaction_type": "reversal",
+                  "amount": original.amount, "direction": -original.direction,
+                  "reference_no": f"REV-{header.pk}", "notes": reason.strip(),
+                  "idempotency_key": f"return-reversal:{header.pk}:ledger:{original.pk}"}
+        ledger_ids.append(ledger_model.objects.create(**values).pk)
+    previous = header.status
+    # The database transition guard requires the reversal audit in the same transaction.
+    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="reversed", details={
+        "actor_id": actor_id, "reason": reason.strip(), "old_status": previous,
+        "new_status": "cancelled", "stock_reversal_ids": stock_ids, "ledger_reversal_ids": ledger_ids,
+    })
+    header.status = "cancelled"
+    header.save(update_fields=["status"])
     return header
 
 
@@ -820,6 +953,23 @@ def receive_supplier_credit_settlement(
         total_goods = money(total_goods + line_amount)
         prepared.append((item, warehouse, quantity, unit_cost, line_amount))
 
+    fingerprint_data = {
+        "supplier_id": supplier.pk, "cash_amount": str(cash),
+        "payment_method": payment_method, "financial_account_id": financial_account_id,
+        "document_reference": document_reference,
+        "goods_lines": [[item.pk, warehouse.pk, str(quantity), str(unit_cost)]
+                        for item, warehouse, quantity, unit_cost, _ in prepared],
+    }
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    prior_audit = AuditLog.objects.filter(
+        entity_type="supplier", entity_id=supplier.pk, action="credit_settlement_received",
+        details__idempotency_key=idempotency_key,
+    ).first()
+    if prior_audit:
+        if prior_audit.details.get("request_fingerprint") != fingerprint:
+            raise ValidationError("مفتاح منع التكرار أُعيد استخدامه ببيانات تسوية مختلفة.")
+        if prior_audit.details.get("response"):
+            return prior_audit.details["response"]
     if cash == ZERO and total_goods == ZERO:
         raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
     total = money(cash + total_goods)
@@ -882,15 +1032,7 @@ def receive_supplier_credit_settlement(
                     raise ValidationError("مفتاح التسوية النقدية مستخدم في حركة خزينة أو بنك مختلفة.")
             else:
                 cursor.execute("INSERT INTO financial_account_transactions (account_id, settlement_id, transaction_type, direction, amount, reference_no, idempotency_key) VALUES (%s, NULL, %s, %s, %s, %s, %s)", [financial_account_id, "adjustment", 1, cash, f"{document_reference}-CASH", cash_transaction_key])
-    _audit("supplier", supplier.pk, "credit_settlement_received", {
-        "document_reference": document_reference,
-        "goods_amount": str(total_goods), "cash_amount": str(cash),
-        "total_amount": str(total), "goods_lines": len(prepared),
-        "financial_account_id": financial_account_id if cash > ZERO else None,
-        "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
-        "cash_refund_id": cash_refund.pk if cash_refund else None,
-    })
-    return {
+    response = {
         "supplier_id": supplier.pk, "document_reference": document_reference,
         "goods_amount": str(total_goods), "cash_amount": str(cash),
         "total_amount": str(total),
@@ -899,3 +1041,8 @@ def receive_supplier_credit_settlement(
         "goods_settlement_id": goods_settlement.pk if goods_settlement else None,
         "cash_refund_id": cash_refund.pk if cash_refund else None,
     }
+    _audit("supplier", supplier.pk, "credit_settlement_received", {
+        **response, "goods_lines": len(prepared), "idempotency_key": idempotency_key,
+        "request_fingerprint": fingerprint, "response": response,
+    })
+    return response

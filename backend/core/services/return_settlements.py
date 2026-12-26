@@ -145,12 +145,26 @@ def create_return_settlement(
     if header.status != "posted":
         raise ValidationError("يجب ترحيل المرتجع واعتماد مستحق العميل قبل التسوية.")
 
-    fingerprint_payload = json.dumps({
-        "cash_amount": str(cash_amount),
-        "financial_account_id": financial_account_id,
-        "goods_lines": goods_lines or [],
-    }, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
-    request_fingerprint = hashlib.sha256(fingerprint_payload.encode("utf-8")).hexdigest()
+    def fingerprint(payload):
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
+    legacy_fingerprint = fingerprint({"cash_amount": str(cash_amount),
+        "financial_account_id": financial_account_id, "goods_lines": goods_lines or []})
+    if not isinstance(goods_lines, list):
+        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
+    canonical_goods = []
+    for raw in goods_lines:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
+        try:
+            item_id, warehouse_id = int(raw.get("item_id")), int(raw.get("warehouse_id"))
+        except (TypeError, ValueError):
+            raise ValidationError("حدد الصنف والمخزن لكل بند بضاعة بديلة.")
+        canonical_goods.append({"item_id": item_id, "warehouse_id": warehouse_id,
+            "quantity": str(_positive_decimal(raw.get("quantity"), "الكمية", QUANTITY)),
+            "unit_sale_price": str(_positive_decimal(raw.get("unit_sale_price"), "سعر البيع المعتمد", MONEY))})
+    request_fingerprint = fingerprint({"cash_amount": str(_positive_decimal(cash_amount, "المبلغ النقدي", MONEY)),
+        "financial_account_id": financial_account_id, "goods_lines": canonical_goods})
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT idempotency_key, request_fingerprint FROM return_settlements WHERE return_id = %s",
@@ -158,7 +172,7 @@ def create_return_settlement(
         )
         existing_row = cursor.fetchone()
     if existing_row:
-        if existing_row[0] == idempotency_key and existing_row[1] == request_fingerprint:
+        if existing_row[0] == idempotency_key and existing_row[1] in (request_fingerprint, legacy_fingerprint):
             return get_return_settlement(return_id=header.pk)
         if existing_row[0] == idempotency_key:
             raise ValidationError("مفتاح منع التكرار أُعيد استخدامه ببيانات تسوية مختلفة.")

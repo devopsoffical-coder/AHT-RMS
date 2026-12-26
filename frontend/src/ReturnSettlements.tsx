@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { matchesSearch } from "./search";
 
 type ReturnRow = {
   return_id: number; return_no: string; customer_id: number; customer_name: string;
@@ -6,7 +7,7 @@ type ReturnRow = {
   settlement_no: string | null; cash_amount: string; goods_amount: string; remaining_credit: string;
 };
 type Account = { id: number; code: string; name: string; account_type: "cash" | "bank"; currency_code: string; balance: string; is_active: boolean };
-type Item = { id: number; code: string; name: string; model?: string };
+type Item = { id: number; code: string; name: string; model?: string; default_sale_price?: string | null };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type StockRow = { warehouse_id: number; item_id: number; on_hand_quantity: string };
 type GoodsLine = { item_id: string; warehouse_id: string; quantity: string; unit_sale_price: string };
@@ -53,6 +54,7 @@ export default function ReturnSettlements() {
   const [accountId, setAccountId] = useState("");
   const [goodsLines, setGoodsLines] = useState<GoodsLine[]>([]);
   const [busy, setBusy] = useState(false);
+  const [query,setQuery] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -163,11 +165,12 @@ export default function ReturnSettlements() {
       </div>
       {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
       {notice && <div className="notice"><span>{notice}</span></div>}
+      <input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
       <div className="table-wrap">
         <table>
           <thead><tr><th>رقم المرتجع</th><th>العميل</th><th>المستحق بعد الاستهلاك</th><th>النقدي</th><th>البضاعة</th><th>الرصيد المتبقي</th><th>الحالة</th><th>الإجراء</th></tr></thead>
           <tbody>
-            {rows.map(row => <tr key={row.return_id}>
+            {rows.filter(row=>matchesSearch(row,query)).map(row => <tr key={row.return_id}>
               <td><b>{row.return_no}</b></td><td>{row.customer_name}</td><td>{money(row.entitlement_amount)}</td>
               <td>{money(row.cash_amount)}</td><td>{money(row.goods_amount)}</td><td>{money(row.remaining_credit)}</td>
               <td>{row.settled ? "تمت التسوية" : "بانتظار التسوية"}</td>
@@ -228,8 +231,8 @@ export default function ReturnSettlements() {
               <p className="field-hint">سعر البيع المعتمد يُسجل كسعر ثابت في مستند التسوية، ويُخصم الصنف من المخزون بالتكلفة الفعلية المحسوبة من حركات المخزن.</p>
               {goodsLines.map((line, index) => (
                 <div className="form-grid" key={index}>
-                  <label>الصنف<select value={line.item_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, item_id: e.target.value } : x))}>
-                    <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}
+                  <label>الصنف<select value={line.item_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, item_id: e.target.value, unit_sale_price: items.find(item => String(item.id) === e.target.value)?.default_sale_price ?? "" } : x))}>
+                    <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}{item.model ? ` · ${item.model}` : ""}{item.default_sale_price != null ? ` · ${money(item.default_sale_price)}` : " · السعر غير محدد"}</option>)}
                   </select></label>
                   <label>المخزن<select value={line.warehouse_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, warehouse_id: e.target.value } : x))}>
                     <option value="">اختر المخزن</option>{warehouses.filter(warehouse => warehouse.branch_id === detail.branch_id).map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} - {warehouse.name}</option>)}

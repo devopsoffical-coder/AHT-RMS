@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { matchesSearch } from "./search";
 
 type Party = { id: number; code: string; name: string };
 type OpenInvoice = { invoice_id: number; invoice_no: string; invoice_date: string; total_amount: string; outstanding: string };
@@ -37,6 +38,8 @@ export default function PartySettlements({ allowedTypes = ["customers", "supplie
   const [notes,setNotes] = useState("");
   const [busy,setBusy] = useState(false);
   const [loading,setLoading] = useState(false);
+  const [query,setQuery] = useState("");
+  const [invoiceQuery,setInvoiceQuery] = useState("");
   const [error,setError] = useState("");
   const [success,setSuccess] = useState("");
   const parties = kind === "customers" ? customers : suppliers;
@@ -136,10 +139,10 @@ export default function PartySettlements({ allowedTypes = ["customers", "supplie
     <div className="panel-head"><div><h3>توزيع السند على الفواتير المفتوحة</h3><p>اترك التوزيع صفرًا لتسجيل دفعة مقدمة غير موزعة.</p></div><span className="status">{money(allocated)} موزع</span></div>
     {!partyId ? <p className="empty">اختر العميل أو المورد لعرض فواتيره المرحلة غير المسددة.</p>
       : loading ? <p className="empty">جارٍ تحميل الفواتير...</p>
-      : <div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>إجمالي الفاتورة</th><th>المتبقي</th><th>المبلغ الموزع الآن</th></tr></thead><tbody>
-        {invoices.map(inv=><tr key={inv.invoice_id}><td>{inv.invoice_no}</td><td>{inv.invoice_date}</td><td>{money(inv.total_amount)}</td><td>{money(inv.outstanding)}</td><td><input type="number" min="0" max={inv.outstanding} step="0.01" value={allocations[inv.invoice_id]||""} onChange={e=>setAllocations(p=>({...p,[inv.invoice_id]:e.target.value}))} placeholder="0.00"/></td></tr>)}
+      : <><input aria-label="بحث في الفواتير" placeholder="بحث في الفواتير..." value={invoiceQuery} onChange={e=>setInvoiceQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>إجمالي الفاتورة</th><th>المتبقي</th><th>المبلغ الموزع الآن</th></tr></thead><tbody>
+        {invoices.filter(inv=>matchesSearch(inv,invoiceQuery)).map(inv=><tr key={inv.invoice_id}><td>{inv.invoice_no}</td><td>{inv.invoice_date}</td><td>{money(inv.total_amount)}</td><td>{money(inv.outstanding)}</td><td><input type="number" min="0" max={inv.outstanding} step="0.01" value={allocations[inv.invoice_id]||""} onChange={e=>setAllocations(p=>({...p,[inv.invoice_id]:e.target.value}))} placeholder="0.00"/></td></tr>)}
         {!invoices.length && <tr><td colSpan={5} className="empty">لا توجد فواتير مفتوحة لهذا الطرف.</td></tr>}
-      </tbody></table></div>}
+      </tbody></table></div></>}
     <div className="detail-grid">
       <div><small>قيمة السند</small><b>{money(amount||0)}</b></div>
       <div><small>إجمالي التوزيع</small><b>{money(allocated)}</b></div>
@@ -148,8 +151,9 @@ export default function PartySettlements({ allowedTypes = ["customers", "supplie
     {allocated > Number(amount||0) && <div className="alert">إجمالي التوزيع أكبر من قيمة السند.</div>}
     <button className="primary" disabled={busy || !partyId || !accountId || Number(amount)<=0 || allocated>Number(amount||0)} onClick={()=>void submit()}>{busy?"جارٍ حفظ السند...":kind==="customers"?"حفظ سند القبض وترحيله":"حفظ سند الدفع وترحيله"}</button>
     <div className="panel-head"><div><h3>آخر السندات المسجلة</h3><p>آخر 200 سند قبض أو دفع.</p></div></div>
+<input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className="table-wrap"><table><thead><tr><th>رقم السند</th><th>التاريخ</th><th>{kind==="customers"?"العميل":"المورد"}</th><th>القيمة</th><th>موزع</th><th>مقدم</th><th>حساب مالي</th><th>طريقة الدفع</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
-      {history.map(row=><tr key={row.id}><td>{row.voucher_no}</td><td>{row.settlement_date}</td><td>{row.party_code} · {row.party_name}</td><td>{money(row.amount)}</td><td>{money(row.allocated_amount)}</td><td>{money(row.unallocated_amount)}</td><td>{row.account_code?`${row.account_code} · ${row.account_name}`:"—"}</td><td>{row.payment_method}</td><td>{row.status==="reversed"?"معكوس":"مرحّل"}</td><td>{row.status==="posted" && <button className="secondary" disabled={busy} onClick={()=>void reverseVoucher(row)}>عكس السند</button>}</td></tr>)}
+      {history.filter(row=>matchesSearch(row,query)).map(row=><tr key={row.id}><td>{row.voucher_no}</td><td>{row.settlement_date}</td><td>{row.party_code} · {row.party_name}</td><td>{money(row.amount)}</td><td>{money(row.allocated_amount)}</td><td>{money(row.unallocated_amount)}</td><td>{row.account_code?`${row.account_code} · ${row.account_name}`:"—"}</td><td>{row.payment_method}</td><td>{row.status==="reversed"?"معكوس":"مرحّل"}</td><td>{row.status==="posted" && <button className="secondary" disabled={busy} onClick={()=>void reverseVoucher(row)}>عكس السند</button>}</td></tr>)}
       {!history.length && <tr><td colSpan={10} className="empty">لا توجد سندات مسجلة.</td></tr>}
     </tbody></table></div>
   </section>;

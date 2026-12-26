@@ -109,7 +109,6 @@ class Item(TimeStampedModel):
     warranty_months = models.PositiveSmallIntegerField(blank=True, null=True)
     default_sale_price = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
     default_cost_price = models.DecimalField(max_digits=14, decimal_places=4, blank=True, null=True)
-    consumption_date_basis = models.CharField(max_length=16, choices=[("invoice", "تاريخ الفاتورة"), ("production", "تاريخ الإنتاج")], default="invoice")
 
     class Meta:
         managed = False
@@ -416,6 +415,7 @@ class ReturnPieceDetail(TimeStampedModel):
     INSPECTION_CHOICES = [("pending", "قيد الفحص"), ("accepted", "مقبول"), ("rejected", "مرفوض")]
     return_line = models.ForeignKey(ReturnLine, on_delete=models.PROTECT, db_column="return_line_id", related_name="pieces")
     piece_code = models.CharField(max_length=50, unique=True)
+    source_customer_piece = models.ForeignKey("self", on_delete=models.PROTECT, db_column="source_customer_piece_id", blank=True, null=True, related_name="supplier_return_pieces")
     original_invoice_line_id = models.BigIntegerField(blank=True, null=True)
     production_date = models.DateField(blank=True, null=True)
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_column="supplier_id", blank=True, null=True)

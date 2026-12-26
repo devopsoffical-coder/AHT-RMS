@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { matchesSearch } from "./search";
 
 type Result = { columns: string[]; rows: string[][]; truncated: boolean; limit: number };
 type Mode = "inspection" | "consumption" | "settlement" | "supplier-origin";
@@ -22,6 +23,7 @@ function exportCsv(result: Result, mode: Mode) {
 export default function DetailedReports({ from, to, branch }: { from: string; to: string; branch: string }) {
   const [mode, setMode] = useState<Mode>("inspection");
   const [result, setResult] = useState<Result | null>(null);
+  const [query,setQuery] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -44,11 +46,12 @@ export default function DetailedReports({ from, to, branch }: { from: string; to
     <h3>التقارير التفصيلية</h3>
     <p className="muted">تعتمد التقارير على تاريخ طلب المرتجع والفرع المحدد أعلاه. التسويات تعرض مستحق المرتجع الأصلي، وليس رصيد العميل الإجمالي.</p>
     <div className="form-grid"><label>التقرير<select value={mode} onChange={e => setMode(e.target.value as Mode)}>{modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
-    <button type="button" className="secondary" disabled={!result?.rows.length} onClick={() => { if (result) exportCsv(result, mode); }}>تصدير CSV متوافق مع Excel</button></div>
+    <button type="button" className="secondary" disabled={!result?.rows.length} onClick={() => { if (result) exportCsv({...result,rows:result.rows.filter(row=>matchesSearch(row,query))}, mode); }}>تصدير CSV متوافق مع Excel</button></div>
     {loading && <p>جارٍ تحميل التقرير...</p>}
     {error && <p role="alert">{error}</p>}
-    {result && <><p>الصفوف المعروضة: {result.rows.length}{result.truncated ? " — تم الوصول إلى الحد الأقصى 1000 صف، ضيّق الفترة لعرض الباقي." : ""}</p>
-      <div className="table-wrap"><table><thead><tr>{result.columns.map((c, i) => <th key={i}>{c}</th>)}</tr></thead><tbody>{result.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
-      {!result.rows.length && <tr><td colSpan={result.columns.length} className="empty">لا توجد بيانات في الفترة المحددة.</td></tr>}</tbody></table></div></>}
+    {result && <><p>الصفوف المعروضة: {result.rows.filter(row=>matchesSearch(row,query)).length}{result.truncated ? " — تم الوصول إلى الحد الأقصى 1000 صف، ضيّق الفترة لعرض الباقي." : ""}</p>
+<input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
+      <div className="table-wrap"><table><thead><tr>{result.columns.map((c, i) => <th key={i}>{c}</th>)}</tr></thead><tbody>{result.rows.filter(row=>matchesSearch(row,query)).map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
+      {!result.rows.filter(row=>matchesSearch(row,query)).length && <tr><td colSpan={result.columns.length} className="empty">لا توجد بيانات في الفترة المحددة.</td></tr>}</tbody></table></div></>}
   </div>;
 }

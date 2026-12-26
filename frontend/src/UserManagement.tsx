@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { matchesSearch } from "./search";
 
 type UserRow = { id: number; username: string; first_name: string; last_name: string; email: string; is_active: boolean; is_superuser: boolean; role_id: number | null; role_name: string; last_login: string | null };
 type PermissionRow = { id: number; app_label: string; model: string; codename: string; name: string };
@@ -43,6 +44,8 @@ export default function UserManagement() {
   const [view, setView] = useState<"users" | "roles">("users");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [query,setQuery] = useState("");
+  const [roleQuery,setRoleQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [userForm, setUserForm] = useState({ username: "", first_name: "", last_name: "", email: "", password: "", role_id: "" });
   const [editingUser, setEditingUser] = useState<number | null>(null);
@@ -126,8 +129,8 @@ export default function UserManagement() {
           <label>الدور الوظيفي<select value={userForm.role_id} onChange={e => setUserForm(p => ({ ...p, role_id: e.target.value }))}><option value="">بدون دور</option>{roles.map(role => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
           <div style={{ gridColumn: "1 / -1" }}><button className="primary" disabled={busy || userForm.password.length < 14}>إنشاء المستخدم</button></div>
         </form>
-        <div className="table-wrap"><table><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>الدور</th><th>الحالة</th><th>آخر دخول</th><th>إجراءات</th></tr></thead>
-          <tbody>{users.map(user => <Fragment key={user.id}><tr key={user.id}>
+        <input aria-label="بحث في المستخدمين" placeholder="بحث في المستخدمين..." value={query} onChange={e=>setQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>الدور</th><th>الحالة</th><th>آخر دخول</th><th>إجراءات</th></tr></thead>
+          <tbody>{users.filter(user=>matchesSearch(user,query)).map(user => <Fragment key={user.id}><tr key={user.id}>
             <td>{user.username}{user.is_superuser && <small>مدير النظام الرئيسي</small>}</td>
             <td>{user.first_name} {user.last_name}</td><td>{user.role_name}</td>
             <td><span className="status">{user.is_active ? "نشط" : "معطل"}</span></td>
@@ -178,8 +181,8 @@ export default function UserManagement() {
             <button type="button" className="secondary" onClick={() => setRoleForm({ id: 0, name: "", permission_ids: [] })}>إلغاء</button>
           </div>
         </form>
-        <div className="table-wrap" style={{ marginTop: 22 }}><table><thead><tr><th>الدور</th><th>عدد المستخدمين</th><th>عدد الصلاحيات</th><th>إجراء</th></tr></thead><tbody>
-          {roles.map(role => <tr key={role.id}><td>{role.name}</td><td>{role.user_count}</td><td>{role.permission_ids.length}</td><td><button className="secondary" onClick={() => setRoleForm({ id: role.id, name: role.name, permission_ids: role.permission_ids })}>تعديل الدور</button></td></tr>)}
+        <input aria-label="بحث في الأدوار" placeholder="بحث في الأدوار..." value={roleQuery} onChange={e=>setRoleQuery(e.target.value)}/><div className="table-wrap" style={{ marginTop: 22 }}><table><thead><tr><th>الدور</th><th>عدد المستخدمين</th><th>عدد الصلاحيات</th><th>إجراء</th></tr></thead><tbody>
+          {roles.filter(role=>matchesSearch(role,roleQuery)).map(role => <tr key={role.id}><td>{role.name}</td><td>{role.user_count}</td><td>{role.permission_ids.length}</td><td><button className="secondary" onClick={() => setRoleForm({ id: role.id, name: role.name, permission_ids: role.permission_ids })}>تعديل الدور</button></td></tr>)}
           {!roles.length && <tr><td colSpan={4} className="empty">لم يتم إنشاء أدوار بعد.</td></tr>}
         </tbody></table></div>
       </>}
