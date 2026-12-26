@@ -2066,3 +2066,21 @@ class PostedReturnCorrectionPriceTests(SimpleTestCase):
             price=Decimal("150"), calculation=calc)[2], Decimal("280.00"))
         with self.assertRaises(ValidationError):
             corrected_price_amounts(quantity=Decimal("2"), price=Decimal("5"), calculation=calc)
+
+
+
+class PostedReturnCorrectionStockTests(SimpleTestCase):
+    def test_sales_and_purchase_have_opposite_stock_effects(self):
+        from .services.return_corrections import corrected_stock_delta
+        values = dict(old_quantity=Decimal("2"), new_quantity=Decimal("3"),
+                      current_stock=Decimal("5"))
+        self.assertEqual(corrected_stock_delta(return_type="sales", **values),
+                         (Decimal("1"), Decimal("6")))
+        self.assertEqual(corrected_stock_delta(return_type="purchase", **values),
+                         (Decimal("-1"), Decimal("4")))
+
+    def test_rejects_negative_stock(self):
+        from .services.return_corrections import corrected_stock_delta
+        with self.assertRaises(ValidationError):
+            corrected_stock_delta(return_type="sales", old_quantity=Decimal("3"),
+                new_quantity=Decimal("1"), current_stock=Decimal("1"))
