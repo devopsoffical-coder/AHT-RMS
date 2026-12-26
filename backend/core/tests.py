@@ -1099,8 +1099,10 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         with CaptureQueriesContext(connection) as captured:
             post_return(return_id=header.pk, idempotency_key=f"lock-post-{self.token}")
         sql = [query["sql"].lower() for query in captured]
+        source_lock = next(i for i, query in enumerate(sql) if 'from "return_lines"' in query and "for update" in query and str(source.pk) in query)
         supplier_lock = next(i for i, query in enumerate(sql) if 'from "suppliers"' in query and "for update" in query)
         warehouse_lock = next(i for i, query in enumerate(sql) if 'from "warehouses"' in query and "for update" in query)
+        self.assertLess(source_lock, supplier_lock)
         self.assertLess(supplier_lock, warehouse_lock)
 
     def test_purchase_return_reduces_stock_and_preserves_original_cost(self):
