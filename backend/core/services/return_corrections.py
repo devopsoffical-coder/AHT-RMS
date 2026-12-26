@@ -156,3 +156,16 @@ def correct_posted_return_prices(*, return_id, changes, reason, actor_id, reques
         action="price_corrected", details={"request_key": request_key, "actor_id": actor_id,
         "reason": reason.strip(), "delta": str(delta), "lines": snapshots})
     return header
+
+
+
+def corrected_stock_delta(*, return_type, old_quantity, new_quantity, current_stock):
+    """Signed inventory adjustment and resulting balance for one locked stock key."""
+    if return_type not in ("sales", "purchase"):
+        raise ValidationError("نوع المرتجع غير صالح.")
+    direction = 1 if return_type == "sales" else -1
+    delta = (new_quantity - old_quantity) * direction
+    balance = current_stock + delta
+    if balance < 0:
+        raise ValidationError("تصحيح الكمية يؤدي إلى رصيد مخزون سالب.")
+    return delta, balance
