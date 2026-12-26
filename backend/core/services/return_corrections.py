@@ -258,8 +258,17 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     for item_id, quantity_delta in sorted(stock_deltas.items()):
         # Validate the net change across all lines of the same item, not each line
         # against the original balance independently.
-        current_stock = sum((m.quantity * m.direction for m in StockMovement.objects.filter(
-            warehouse_id=header.warehouse_id, item_id=item_id)), Decimal("0"))
+        # Lock the movement rows used for the balance snapshot before validating
+        # the correction. The warehouse row is already locked above; locking the
+        # contributing rows also prevents concurrent corrections/reversals from
+        # changing the snapshot while this transaction is being prepared.
+        locked_movements = list(StockMovement.objects.select_for_update().filter(
+            warehouse_id=header.warehouse_id, item_id=item_id
+        ).order_by("pk").only("id", "quantity", "direction"))
+        current_stock = sum(
+            (movement.quantity * movement.direction for movement in locked_movements),
+            Decimal("0"),
+        )
         corrected_stock_delta(return_type=header.return_type, old_quantity=Decimal("0"),
             new_quantity=quantity_delta, current_stock=current_stock)
     for snapshot in snapshots:
