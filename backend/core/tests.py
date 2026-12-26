@@ -226,10 +226,15 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         )
         piece = ReturnPieceDetail.objects.create(return_line=source, piece_code=f"98-07-{self.token[-6:]}",
                                                  supplier=supplier, inspection_status="accepted")
-        ReturnLine.objects.filter(pk=source.pk).update(accepted_quantity=1)
-        # Build a posted source using the normal workflow in the existing reservation test;
-        # here the helper's posted-status guard is exercised by transitioning through it.
-        ReturnHeader.objects.filter(pk=source_header.pk).update(status="posted")
+        rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10.0000")
+        from .services.returns import inspect_return_pieces
+        inspect_return_pieces(return_id=source_header.pk, line_id=source.pk, pieces=[
+            {"id": piece.pk, "inspection_status": "accepted"}])
+        calculate_return(return_id=source_header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=source_header.pk)
+        post_return(return_id=source_header.pk, idempotency_key=f"legacy-source-{self.token}")
+        source.refresh_from_db()
         purchase = ReturnHeader.objects.create(
             return_no=f"LEG-PR-{self.token}", return_type="purchase", supplier=supplier,
             branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
