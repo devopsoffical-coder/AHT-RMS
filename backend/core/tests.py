@@ -156,7 +156,6 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 "name": "New warranty item " + self.token,
                 "unit_id": self.item.unit_id,
                 "warranty_months": 6,
-                "consumption_date_basis": "invoice",
                 "supplier_ids": [supplier.pk],
             },
             format="json",
@@ -187,7 +186,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         )
         request = APIRequestFactory().patch(
             f"/api/master-data/items/{self.item.pk}/",
-            {"warranty_months": 6, "consumption_date_basis": "invoice"},
+            {"warranty_months": 6},
             format="json",
         )
         force_authenticate(request, user=user)
@@ -235,7 +234,6 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 "unit_id": self.item.unit_id,
                 "category_id": "",
                 "warranty_months": 6,
-                "consumption_date_basis": "invoice",
                 "supplier_ids": [supplier.pk],
             },
             format="json",
@@ -1101,8 +1099,6 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         from .models import ItemSupplierLink, ReturnPieceDetail
         supplier = Supplier.objects.create(code=f"PIECE-{self.token}", name="Piece supplier")
         ItemSupplierLink.objects.create(item=self.item, supplier=supplier)
-        self.item.consumption_date_basis = "production"
-        self.item.save(update_fields=["consumption_date_basis"])
         payload = {"return_type":"sales", "invoice_id":self.invoice.pk,
                    "return_no":f"PIECE-SR-{self.token}", "request_date":"2026-02-10",
                    "warehouse_id":self.warehouse.pk,
@@ -1173,8 +1169,6 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_piece_inspection_and_production_date_consumption(self):
         from .models import ReturnPieceDetail
         from .services.returns import inspect_return_pieces
-        self.item.consumption_date_basis = "production"
-        self.item.save(update_fields=["consumption_date_basis"])
         rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026,1,1), is_active=True)
         ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10")
         ItemConsumptionTier.objects.create(rule=rule, month_number=2, value_type="percent", value="20")
@@ -1189,7 +1183,8 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         pieces = line["pieces"]
         inspect_return_pieces(return_id=response.data["id"], line_id=line["id"], pieces=[
             {"id":p["id"], "inspection_status":"accepted", "rejection_reason":""} for p in pieces])
-        result = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10))[0]
+        inputs = {f"piece:{p['id']}": {"date_basis": "production"} for p in pieces}
+        result = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=inputs)[0]
         self.assertEqual(result.consumption_type, "mixed")
         self.assertEqual(result.consumption_amount, Decimal("6.00"))
         snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("elapsed_months","consumption_amount"))
@@ -1198,8 +1193,6 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_piece_consumption_can_mix_invoice_and_production_dates(self):
         from .models import ReturnPieceDetail
         from .services.returns import inspect_return_pieces
-        self.item.consumption_date_basis = "production"
-        self.item.save(update_fields=["consumption_date_basis"])
         rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
         ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10")
         ItemConsumptionTier.objects.create(rule=rule, month_number=2, value_type="percent", value="20")
