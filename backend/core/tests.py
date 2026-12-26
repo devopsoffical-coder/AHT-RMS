@@ -2064,6 +2064,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         }}, reason="تعديل سبب الرفض", actor_id=1, request_key=f"reason-{self.token}")
         line.refresh_from_db()
         self.assertEqual(line.rejection_reason, "إعادة فحص القطعة")
+        self.assertEqual(ReturnCalculation.objects.get(return_line=line).customer_due, Decimal("54"))
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment").count(), 1)
+        self.assertEqual(StockMovement.objects.filter(
+            return_header=header, movement_type="adjustment").count(), 1)
 
 
     def test_fully_rejected_posted_line_restores_consumption_policy(self):
