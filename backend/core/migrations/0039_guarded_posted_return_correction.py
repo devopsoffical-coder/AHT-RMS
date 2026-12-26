@@ -16,7 +16,7 @@ NEW = """  IF v_return_status = 'posted' AND TG_OP = 'UPDATE' THEN
            AND details->'line_ids' @> jsonb_build_array(NEW.id)
        )
        AND (to_jsonb(NEW) - ARRAY['accepted_quantity','rejected_quantity','original_unit_price','rejection_reason'])
-           = (to_jsonb(OLD) - ARRAY['accepted_quantity','rejected_quantity','original_unit_price'])
+           = (to_jsonb(OLD) - ARRAY['accepted_quantity','rejected_quantity','original_unit_price','rejection_reason'])
        AND NEW.accepted_quantity >= 0 AND NEW.rejected_quantity >= 0
        AND NEW.original_unit_price >= 0
        AND NEW.accepted_quantity + NEW.rejected_quantity = NEW.requested_quantity
