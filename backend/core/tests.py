@@ -974,6 +974,29 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 **{**payload, "cash_amount": Decimal("21.00")}
             )
 
+    def test_supplier_barter_supports_cash_only_and_goods_only_with_exact_retry(self):
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
+                           [f"MODES-FA-{self.token}", "Barter modes cash"])
+            account_id = cursor.fetchone()[0]
+        for mode in ("cash", "goods"):
+            with self.subTest(mode=mode):
+                supplier = Supplier.objects.create(code=f"MODE-{mode}-{self.token}", name=f"Supplier {mode}")
+                SupplierBalanceTransaction.objects.create(supplier=supplier, transaction_type="adjustment",
+                    amount="100.00", direction=1, reference_no=f"OPEN-{mode}-{self.token}",
+                    idempotency_key=f"open-{mode}-{self.token}")
+                payload = {"supplier_id": supplier.pk, "cash_amount": Decimal("30.00") if mode == "cash" else Decimal("0.00"),
+                    "payment_method": "cash" if mode == "cash" else "",
+                    "financial_account_id": account_id if mode == "cash" else None,
+                    "document_reference": f"MODE-{mode}-{self.token}", "idempotency_key": f"mode-{mode}-{self.token}",
+                    "goods_lines": [] if mode == "cash" else [{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                        "quantity": "2", "unit_cost": "15"}]}
+                result = receive_supplier_credit_settlement(**payload)
+                self.assertEqual(result, receive_supplier_credit_settlement(**payload))
+                self.assertEqual(Decimal(result["remaining_credit"]), Decimal("70.00"))
+                self.assertEqual(Decimal(result["cash_amount"]), Decimal("30.00") if mode == "cash" else Decimal("0.00"))
+                self.assertEqual(Decimal(result["goods_amount"]), Decimal("30.00") if mode == "goods" else Decimal("0.00"))
+                self.assertEqual(StockMovement.objects.filter(idempotency_key=f"mode-{mode}-{self.token}:stock:1").count(), 1 if mode == "goods" else 0)
     def test_supplier_return_requires_source_document(self):
         supplier = Supplier.objects.create(code=f"SRC-REQ-{self.token}", name="Source Required Supplier")
         header = ReturnHeader.objects.create(
