@@ -23,7 +23,7 @@ def validate_correction(lines, changes):
         if line_id not in lines:
             raise ValidationError("صنف التصحيح لا يتبع المرتجع.")
         if not isinstance(change, dict) or not change or set(change) - {
-            "accepted_quantity", "rejected_quantity", "original_unit_price"
+            "accepted_quantity", "rejected_quantity", "original_unit_price", "rejection_reason"
         }:
             raise ValidationError("حقول التصحيح غير صالحة.")
         requested, old_accepted, old_rejected, old_price = lines[line_id]
@@ -40,9 +40,15 @@ def validate_correction(lines, changes):
         price = parse("original_unit_price", old_price, PRICE)
         if accepted + rejected != requested:
             raise ValidationError("يجب أن يساوي مجموع المقبول والمرفوض الكمية المطلوبة.")
+        rejection_reason = change.get("rejection_reason", None)
+        if rejection_reason is not None and not isinstance(rejection_reason, str):
+            raise ValidationError("سبب الرفض غير صالح.")
+        if rejected > 0 and "rejection_reason" in change and not (rejection_reason or "").strip():
+            raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
         result[line_id] = {
             "accepted_quantity": accepted, "rejected_quantity": rejected,
             "original_unit_price": price,
+            **({"rejection_reason": rejection_reason.strip() or None} if "rejection_reason" in change else {}),
         }
     return result
 
@@ -167,7 +173,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         old_quantity = line.accepted_quantity
         new_quantity = values["accepted_quantity"]
         new_rejected = values["rejected_quantity"]
-        if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity):
+        new_reason = values.get("rejection_reason", line.rejection_reason) if new_rejected else None
+        if new_rejected and not new_reason:
+            raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
+        if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
             continue
         quantity_delta = new_quantity - old_quantity
         if quantity_delta:
@@ -196,11 +205,12 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
         delta += due - old_due
         snapshots.append({"line_id": line_id, "old_price": str(line.original_unit_price),
-            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_rejected": str(line.rejected_quantity), "new_rejected": str(new_rejected), "old_due": str(old_due), "new_due": str(due)})
+            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_rejected": str(line.rejected_quantity), "new_rejected": str(new_rejected), "old_rejection_reason": line.rejection_reason, "new_rejection_reason": new_reason, "old_due": str(old_due), "new_due": str(due)})
         line.original_unit_price = price
         line.accepted_quantity = new_quantity
         line.rejected_quantity = new_rejected
-        line.save(update_fields=["original_unit_price", "accepted_quantity", "rejected_quantity"])
+        line.rejection_reason = new_reason
+        line.save(update_fields=["original_unit_price", "accepted_quantity", "rejected_quantity", "rejection_reason"])
         if calc:
             for piece in pieces:
                 piece.consumption_amount = corrected_piece_consumption(
