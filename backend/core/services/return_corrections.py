@@ -421,6 +421,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 raise ValidationError("كميات السطر المصححة لا تطابق حالات القطع.")
             if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
                 raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
+            # The line summary is derived from the audited piece rows, never from
+            # a client-supplied aggregate that could contradict those rows.
+            new_reason = ("؛ ".join((piece.rejection_reason or "").strip()
+                                     for piece in rejected_pieces)[:500] or None)
         elif all_pieces and (Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected):
             raise ValidationError("كميات السطر لا تطابق حالات القطع.")
         for piece in pieces:
