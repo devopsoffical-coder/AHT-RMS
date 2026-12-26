@@ -1209,11 +1209,18 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                 "VALUES (%s, %s, 'cash', 'EGP', 100, true) RETURNING id",
                 [f"RPT-CASH-{self.token}", "Report cash"])
             account_id = cursor.fetchone()[0]
-        create_return_settlement(
-            return_id=source_header.pk, cash_amount=Decimal("10"), financial_account_id=account_id,
+        barter = dict(return_id=source_header.pk, cash_amount=Decimal("10"), financial_account_id=account_id,
             goods_lines=[{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
                           "quantity": "1", "unit_sale_price": "10"}],
             idempotency_key=f"report-settle-{self.token}")
+        first = create_return_settlement(**barter)
+        retry = create_return_settlement(**{**barter, "cash_amount": "10.00", "goods_lines": [
+            {"item_id": str(self.item.pk), "warehouse_id": str(self.warehouse.pk),
+             "quantity": "1.000", "unit_sale_price": "10.00"}]})
+        self.assertEqual(first, retry)
+        with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
+            create_return_settlement(**{**barter, "goods_lines": [
+                {**barter["goods_lines"][0], "unit_sale_price": "11"}]})
         settled = self.client.get("/api/reports/returns/detailed/", dict(params, mode="settlement"))
         self.assertEqual(settled.status_code, 200, settled.data)
         row = next(row for row in settled.data["rows"] if row[0] == source_header.return_no)
