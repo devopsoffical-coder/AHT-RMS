@@ -194,8 +194,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         if cursor.fetchone():
             raise ValidationError("لا يمكن تصحيح السعر أو الكمية لمرتجع له سند تسوية. راجع التسوية أولاً.")
     if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exclude(
-            return_header__status__in=("cancelled", "rejected")).exists():
-        raise ValidationError("راجع المرتجعات التابعة قبل تصحيح السعر.")
+            return_header__status__in=("cancelled", "rejected", "reversed")).exists():
+        raise ValidationError("راجع مرتجعات المورد التابعة أو المحجوزة قبل تصحيح المرتجع.")
     AuditLog.objects.create(entity_type="return", entity_id=return_id,
         action="correction_started", details={"request_key": request_key, "actor_id": actor_id,
         "reason": reason.strip(), "line_ids": list(normalized)})
