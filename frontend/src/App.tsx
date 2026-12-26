@@ -645,7 +645,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
 
   const inspectLine = async (line: ReturnLine) => {
     if (line.pieces?.length) {
-      await action("inspect", { line_id: line.id, pieces: line.pieces.map(piece => ({ id: piece.id, ...(pieceInspection[piece.id] || { inspection_status: piece.inspection_status, rejection_reason: piece.rejection_reason || "" }) })) });
+      await action("inspect", { line_id: line.id, pieces: line.pieces.filter(piece => (pieceInspection[piece.id]?.inspection_status || piece.inspection_status) !== "pending").map(piece => ({ id: piece.id, ...(pieceInspection[piece.id] || { inspection_status: piece.inspection_status, rejection_reason: piece.rejection_reason || "" }) })) });
       return;
     }
     const value = inspection[line.id];
