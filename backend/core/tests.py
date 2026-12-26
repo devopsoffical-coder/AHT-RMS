@@ -142,7 +142,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
 
     def test_supplier_source_piece_reservation_and_rejected_release(self):
         from django.utils import timezone
-        from .api import _prepare_return_pieces
+        from .api import _prepare_return_pieces, _next_piece_code
         from .models import ItemSupplierLink, ReturnPieceDetail
         from .services.returns import available_supplier_source_pieces
         supplier = Supplier.objects.create(code=f"SRC-{self.token}", name="Source supplier")
@@ -154,9 +154,9 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         )
         source = ReturnLine.objects.create(return_header=source_header, item=self.item,
             requested_quantity=2, accepted_quantity=2, original_unit_price=20)
-        p1 = ReturnPieceDetail.objects.create(return_line=source, piece_code=f"26-02-{int(self.token[-6:],16)%900000:06d}",
+        p1 = ReturnPieceDetail.objects.create(return_line=source, piece_code=_next_piece_code(date(2026,2,1)),
             supplier=supplier, inspection_status="accepted")
-        p2 = ReturnPieceDetail.objects.create(return_line=source, piece_code=f"26-02-{int(self.token[-6:],16)%900000+900000:06d}",
+        p2 = ReturnPieceDetail.objects.create(return_line=source, piece_code=_next_piece_code(date(2026,2,1)),
             supplier=supplier, inspection_status="accepted")
         self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk).values_list("pk", flat=True)), [p1.pk, p2.pk])
         prepared = _prepare_return_pieces({"pieces":[{"source_customer_piece_id":p1.pk}]},
@@ -169,7 +169,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,1), status="received")
         line = ReturnLine.objects.create(return_header=purchase, item=self.item, source_customer_return_line=source,
             requested_quantity=1, original_unit_price=20)
-        reserved = ReturnPieceDetail.objects.create(return_line=line, piece_code=f"26-02-{int(self.token[-6:],16)%900000+450000:06d}",
+        reserved = ReturnPieceDetail.objects.create(return_line=line, piece_code=_next_piece_code(date(2026,2,1)),
             supplier=supplier, source_customer_piece=p1)
         self.assertEqual(list(available_supplier_source_pieces(source, supplier.pk).values_list("pk", flat=True)), [p2.pk])
         purchase.status = "posted"
