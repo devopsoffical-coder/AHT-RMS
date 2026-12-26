@@ -50,7 +50,7 @@ from django.db import connection, transaction
 from .returns import money
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     ReturnCalculation, ReturnPieceDetail, ItemConsumptionTier,
-    CustomerBalanceTransaction, SupplierBalanceTransaction)
+    CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse)
 
 
 
@@ -97,15 +97,15 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
 
 
 @transaction.atomic
-def correct_posted_return_prices(*, return_id, changes, reason, actor_id, request_key):
-    """Atomic price-only correction; quantity changes are deliberately not supported yet."""
+def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
+    """Correct posted return lines and write compensating stock and ledger entries."""
     if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
         raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
     if not isinstance(request_key, str) or not request_key or len(request_key) > 50:
         raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا.")
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
     prior = AuditLog.objects.filter(entity_type="return", entity_id=return_id,
-        action="price_corrected", details__request_key=request_key).first()
+        action="corrected", details__request_key=request_key).first()
     if prior:
         raise ValidationError("مفتاح التصحيح مستخدم بالفعل؛ لا تعيد إرسال العملية.")
     if header.status != "posted":
@@ -114,9 +114,6 @@ def correct_posted_return_prices(*, return_id, changes, reason, actor_id, reques
              .filter(return_header=header).order_by("pk")}
     normalized = validate_correction({k: (v.requested_quantity, v.accepted_quantity,
         v.rejected_quantity, v.original_unit_price) for k, v in lines.items()}, changes)
-    if any(v["accepted_quantity"] != lines[k].accepted_quantity or
-           v["rejected_quantity"] != lines[k].rejected_quantity for k, v in normalized.items()):
-        raise ValidationError("تصحيح الكميات غير متاح في خدمة تصحيح الأسعار.")
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [return_id])
         if cursor.fetchone():
@@ -127,13 +124,25 @@ def correct_posted_return_prices(*, return_id, changes, reason, actor_id, reques
     party = Customer.objects.select_for_update().get(pk=header.customer_id) if header.return_type == "sales" else Supplier.objects.select_for_update().get(pk=header.supplier_id)
     ledger = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
     field = "customer" if header.return_type == "sales" else "supplier"
+    Warehouse.objects.select_for_update().get(pk=header.warehouse_id)
+    stock_deltas = {}
     delta = Decimal("0.00")
     snapshots = []
     for line_id, values in normalized.items():
         line = lines[line_id]
         price = values["original_unit_price"]
-        if price == line.original_unit_price:
+        old_quantity = line.accepted_quantity
+        new_quantity = values["accepted_quantity"]
+        new_rejected = values["rejected_quantity"]
+        if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity):
             continue
+        quantity_delta = new_quantity - old_quantity
+        if quantity_delta:
+            if ReturnPieceDetail.objects.filter(return_line=line).exists():
+                raise ValidationError("تصحيح كمية الأصناف المسلسلة يتطلب تعديل فحص القطع أولاً.")
+            if header.return_type == "purchase":
+                raise ValidationError("تصحيح كمية مرتجع المورد يتطلب مراجعة قطع المصدر أولاً.")
+            stock_deltas[line.item_id] = stock_deltas.get(line.item_id, Decimal("0")) + quantity_delta
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
@@ -141,14 +150,16 @@ def correct_posted_return_prices(*, return_id, changes, reason, actor_id, reques
             return_line=line, inspection_status="accepted").order_by("pk"))
         if pieces and Decimal(len(pieces)) != line.accepted_quantity:
             raise ValidationError("عدد القطع المقبولة لا يطابق الكمية.")
-        gross, consumption, due = corrected_price_amounts(quantity=line.accepted_quantity,
+        gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
             price=price, calculation=calc, pieces=pieces)
-        old_due = calc.customer_due if calc else money(line.accepted_quantity * line.original_unit_price)
+        old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
         delta += due - old_due
         snapshots.append({"line_id": line_id, "old_price": str(line.original_unit_price),
-            "new_price": str(price), "old_due": str(old_due), "new_due": str(due)})
+            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_due": str(old_due), "new_due": str(due)})
         line.original_unit_price = price
-        line.save(update_fields=["original_unit_price"])
+        line.accepted_quantity = new_quantity
+        line.rejected_quantity = new_rejected
+        line.save(update_fields=["original_unit_price", "accepted_quantity", "rejected_quantity"])
         if calc:
             for piece in pieces:
                 piece.consumption_amount = corrected_piece_consumption(
@@ -157,7 +168,7 @@ def correct_posted_return_prices(*, return_id, changes, reason, actor_id, reques
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
             calc.save(update_fields=["accepted_gross", "consumption_amount", "customer_due"])
     if not snapshots:
-        raise ValidationError("لم يتغير أي سعر.")
+        raise ValidationError("لم تتغير أي بيانات.")
     if delta:
         ledger.objects.create(**{field: party, "return_header": header,
             "transaction_type": "adjustment", "amount": abs(delta),
