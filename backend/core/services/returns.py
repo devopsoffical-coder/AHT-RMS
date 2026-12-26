@@ -137,7 +137,7 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, in
     elapsed_values, tiers, types, rates, reasons = [], [], [], [], []
     for piece in pieces:
         supplied = manual_inputs.get(f"piece:{piece.pk}") or {}
-        basis = supplied.get("date_basis") or piece.consumption_date_basis or line.item.consumption_date_basis
+        basis = supplied.get("date_basis") or piece.consumption_date_basis or "invoice"
         if basis not in ("invoice", "production"):
             raise ValidationError("نوع تاريخ الاستهلاك غير صحيح.")
         start_date = piece.production_date if basis == "production" else invoice_date
