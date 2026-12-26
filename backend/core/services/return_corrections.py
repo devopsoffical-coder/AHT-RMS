@@ -186,6 +186,20 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
         if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
             continue
+        # A reason-only edit must never recalculate historical consumption using
+        # a policy that may have changed since the return was posted.
+        if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity):
+            old_reason = line.rejection_reason
+            line.rejection_reason = new_reason
+            line.save(update_fields=["rejection_reason"])
+            snapshots.append({
+                "line_id": line_id, "old_price": str(price), "new_price": str(price),
+                "old_quantity": str(old_quantity), "new_quantity": str(old_quantity),
+                "old_rejected": str(new_rejected), "new_rejected": str(new_rejected),
+                "old_rejection_reason": old_reason, "new_rejection_reason": new_reason,
+                "old_due": None, "new_due": None,
+            })
+            continue
         quantity_delta = new_quantity - old_quantity
         if quantity_delta:
             if ReturnPieceDetail.objects.filter(return_line=line).exists():
