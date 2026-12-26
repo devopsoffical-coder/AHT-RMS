@@ -172,7 +172,8 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             _prepare_return_pieces({"pieces":[{"source_customer_piece_id":p1.pk},{"source_customer_piece_id":p1.pk}]},
                 self.item.pk, Decimal("2"), date(2026,2,1), source, supplier.pk)
         purchase = ReturnHeader.objects.create(return_no=f"PR-SRC-{self.token}", return_type="purchase",
-            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10))
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10),
+            original_invoice_date=date(2026,2,1), no_invoice_reason="Customer return source")
         line = ReturnLine.objects.create(return_header=purchase, item=self.item, source_customer_return_line=source,
             requested_quantity=1, original_unit_price=20)
         reserved = ReturnPieceDetail.objects.create(return_line=line, piece_code=_next_piece_code(date(2026,2,1)),
