@@ -332,7 +332,7 @@ def supplier_source_quantity(source, supplier_id):
     """Only fully inspected customer-return lines assigned to this supplier are eligible."""
     if source.return_header.return_type != "sales" or source.return_header.status != "posted":
         return ZERO
-    pieces = source.pieces.select_for_update().filter(inspection_status="accepted")
+    pieces = source.pieces.filter(inspection_status="accepted")
     if Decimal(pieces.count()) != source.accepted_quantity:
         return ZERO
     if not source.item.supplier_links.filter(is_active=True, supplier_id=supplier_id).exists():
@@ -393,6 +393,8 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
                 raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
+        # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
+        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
         for source_id, requested_qty in requested_sources.items():
             source = sources[source_id]
             used = ReturnLine.objects.filter(source_customer_return_line_id=source_id, return_header__return_type="purchase", return_header__supplier_id=header.supplier_id, return_header__status="posted").aggregate(total=Sum("accepted_quantity"))["total"] or ZERO
