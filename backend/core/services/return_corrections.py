@@ -47,7 +47,8 @@ def validate_correction(lines, changes):
     return result
 
 from django.db import connection, transaction
-from .returns import money
+from django.db.models import Sum
+from .returns import money, supplier_source_quantity
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     ReturnCalculation, ReturnPieceDetail, ItemConsumptionTier,
     CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse)
@@ -105,7 +106,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا.")
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
     prior = AuditLog.objects.filter(entity_type="return", entity_id=return_id,
-        action="corrected", details__request_key=request_key).first()
+        action="price_corrected", details__request_key=request_key).first()
     if prior:
         raise ValidationError("مفتاح التصحيح مستخدم بالفعل؛ لا تعيد إرسال العملية.")
     if header.status != "posted":
@@ -141,7 +142,13 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if ReturnPieceDetail.objects.filter(return_line=line).exists():
                 raise ValidationError("تصحيح كمية الأصناف المسلسلة يتطلب تعديل فحص القطع أولاً.")
             if header.return_type == "purchase":
-                raise ValidationError("تصحيح كمية مرتجع المورد يتطلب مراجعة قطع المصدر أولاً.")
+                if not line.source_customer_return_line_id:
+                    raise ValidationError("مصدر مرتجع المورد غير موجود.")
+                source = ReturnLine.objects.select_for_update().select_related("return_header", "item").get(pk=line.source_customer_return_line_id)
+                eligible = supplier_source_quantity(source, header.supplier_id)
+                other_used = ReturnLine.objects.filter(source_customer_return_line_id=source.pk, return_header__return_type="purchase", return_header__supplier_id=header.supplier_id, return_header__status="posted").exclude(pk=line.pk).aggregate(total=Sum("accepted_quantity"))["total"] or Decimal("0")
+                if new_quantity + other_used > eligible:
+                    raise ValidationError("الكمية المصححة تتجاوز قطع العميل المتاحة لهذا المورد.")
             stock_deltas[line.item_id] = stock_deltas.get(line.item_id, Decimal("0")) + quantity_delta
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
