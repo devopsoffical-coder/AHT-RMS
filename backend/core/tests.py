@@ -884,7 +884,8 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             header = ReturnHeader.objects.create(
                 return_no=f"PR-SOURCE-{number}-{self.token}", return_type="purchase",
                 supplier=supplier, branch=self.branch, warehouse=self.warehouse,
-                request_date=date(2026, 2, 10),
+                request_date=date(2026, 2, 10), original_invoice_date=date(2026,2,1),
+                no_invoice_reason="Customer return source",
             )
             line = ReturnLine.objects.create(
                 return_header=header, item=self.item, requested_quantity=1,
@@ -911,7 +912,8 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         supplier = Supplier.objects.create(code=f"LOCK-S-{self.token}", name="Lock Order Supplier")
         source, pieces = self._posted_customer_source(supplier, 1)
         header = ReturnHeader.objects.create(return_no=f"LOCK-PR-{self.token}", return_type="purchase",
-            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10))
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10),
+            original_invoice_date=date(2026,2,1), no_invoice_reason="Customer return source")
         line = ReturnLine.objects.create(return_header=header, item=self.item, source_customer_return_line=source,
             requested_quantity=1, original_unit_price=20)
         piece = ReturnPieceDetail.objects.create(return_line=line, supplier=supplier, source_customer_piece=pieces[0],
@@ -933,7 +935,8 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         supplier = Supplier.objects.create(code=f"S-{self.token}", name="Test Supplier")
         source, pieces = self._posted_customer_source(supplier, 2)
         header = ReturnHeader.objects.create(return_no=f"PR-{self.token}", return_type="purchase",
-            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10))
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse, request_date=date(2026,2,10),
+            original_invoice_date=date(2026,2,1), no_invoice_reason="Customer return source")
         line = ReturnLine.objects.create(return_header=header, item=self.item, source_customer_return_line=source,
             requested_quantity=2, original_unit_price=20)
         returned = [ReturnPieceDetail.objects.create(return_line=line, supplier=supplier,
