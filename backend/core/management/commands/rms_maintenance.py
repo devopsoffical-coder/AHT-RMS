@@ -3,10 +3,12 @@ import json
 import os
 import re
 import subprocess
+import tarfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
@@ -58,22 +60,38 @@ def make_backup(label):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_id = f"{stamp}-{uuid.uuid4().hex[:8]}"
     dump_path = BACKUP_DIR / f"{backup_id}.dump"
+    media_path = BACKUP_DIR / f"{backup_id}.media.tar.gz"
     try:
-        return _write_backup(backup_id, dump_path, label)
+        return _write_backup(backup_id, dump_path, media_path, label)
     except Exception:
         dump_path.unlink(missing_ok=True)
+        media_path.unlink(missing_ok=True)
         (BACKUP_DIR / f"{backup_id}.json").unlink(missing_ok=True)
         raise
 
 
-def _write_backup(backup_id, dump_path, label):
+def _write_backup(backup_id, dump_path, media_path, label):
     run_checked(["pg_dump", "--format=custom", "--no-owner", "--no-privileges", "--file", str(dump_path)])
     run_checked(["pg_restore", "--list", str(dump_path)])
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    media_root.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(media_path, "w:gz") as archive:
+        for item in sorted(media_root.rglob("*")):
+            if item.is_symlink():
+                raise CommandError("لا يمكن نسخ المرفقات التي تحتوي على روابط رمزية.")
+            if item.is_file():
+                archive.add(item, arcname=item.relative_to(media_root).as_posix(), recursive=False)
+    with tarfile.open(media_path, "r:gz") as archive:
+        for member in archive:
+            if not member.isfile() or member.name.startswith("/") or ".." in Path(member.name).parts:
+                raise CommandError("محتويات أرشيف المرفقات غير آمنة.")
     checksum = sha256_file(dump_path)
     manifest = {
         "id": backup_id, "created_at": datetime.now(timezone.utc).isoformat(),
         "label": label, "file": dump_path.name, "size_bytes": dump_path.stat().st_size,
         "sha256": checksum, "format": "postgres-custom", "verified": True,
+        "media_file": media_path.name, "media_size_bytes": media_path.stat().st_size,
+        "media_sha256": sha256_file(media_path),
     }
     manifest_path = BACKUP_DIR / f"{backup_id}.json"
     temp_path = manifest_path.with_suffix(".tmp")
@@ -116,6 +134,20 @@ def verified_backup(backup_id):
     if sha256_file(dump_path) != manifest["sha256"]:
         raise CommandError("فشل التحقق من سلامة النسخة الاحتياطية (SHA-256).")
     run_checked(["pg_restore", "--list", str(dump_path)])
+    media_name = manifest.get("media_file")
+    if media_name is not None:
+        media_path = BACKUP_DIR / f"{backup_id}.media.tar.gz"
+        if (media_name != media_path.name or not media_path.is_file()
+                or media_path.stat().st_size != manifest.get("media_size_bytes")
+                or sha256_file(media_path) != manifest.get("media_sha256")):
+            raise CommandError("فشل التحقق من سلامة نسخة المرفقات.")
+        try:
+            with tarfile.open(media_path, "r:gz") as archive:
+                for member in archive:
+                    if not member.isfile() or member.name.startswith("/") or ".." in Path(member.name).parts:
+                        raise CommandError("محتويات أرشيف المرفقات غير آمنة.")
+        except (tarfile.TarError, OSError) as exc:
+            raise CommandError("تعذر قراءة أرشيف المرفقات.") from exc
     return manifest, dump_path
 
 
