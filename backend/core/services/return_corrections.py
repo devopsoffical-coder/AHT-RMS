@@ -118,7 +118,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [return_id])
         if cursor.fetchone():
-            raise ValidationError("راجع سند التسوية قبل تصحيح السعر.")
+            raise ValidationError("لا يمكن تصحيح السعر أو الكمية لمرتجع له سند تسوية. راجع التسوية أولاً.")
     if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exclude(
             return_header__status__in=("cancelled", "rejected")).exists():
         raise ValidationError("راجع المرتجعات التابعة قبل تصحيح السعر.")
@@ -162,7 +162,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
         delta += due - old_due
         snapshots.append({"line_id": line_id, "old_price": str(line.original_unit_price),
-            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_due": str(old_due), "new_due": str(due)})
+            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_rejected": str(line.rejected_quantity), "new_rejected": str(new_rejected), "old_due": str(old_due), "new_due": str(due)})
         line.original_unit_price = price
         line.accepted_quantity = new_quantity
         line.rejected_quantity = new_rejected
