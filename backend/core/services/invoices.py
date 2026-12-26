@@ -90,6 +90,8 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
         if not quantity.is_finite() or quantity <= ZERO or not price.is_finite() or price < ZERO:
             raise ValidationError("كمية أو سعر الصنف غير صالح.")
         line_total += quantity * price
+    if line_total >= Decimal("999999999999.995"):
+        raise ValidationError("إجمالي الفاتورة يتجاوز الحد المسموح.")
     line_total = line_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if not invoice.total_amount.is_finite() or invoice.total_amount != line_total:
         raise ValidationError("إجمالي الفاتورة لا يطابق مجموع أسعار وكميات الأصناف؛ راجع الفاتورة قبل الترحيل.")
