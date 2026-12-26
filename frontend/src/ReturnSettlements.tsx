@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { matchesSearch } from "./search";
 
 type ReturnRow = {
   return_id: number; return_no: string; customer_id: number; customer_name: string;
@@ -53,6 +54,7 @@ export default function ReturnSettlements() {
   const [accountId, setAccountId] = useState("");
   const [goodsLines, setGoodsLines] = useState<GoodsLine[]>([]);
   const [busy, setBusy] = useState(false);
+  const [query,setQuery] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -164,10 +166,11 @@ export default function ReturnSettlements() {
       {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
       {notice && <div className="notice"><span>{notice}</span></div>}
       <div className="table-wrap">
+<input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
         <table>
           <thead><tr><th>رقم المرتجع</th><th>العميل</th><th>المستحق بعد الاستهلاك</th><th>النقدي</th><th>البضاعة</th><th>الرصيد المتبقي</th><th>الحالة</th><th>الإجراء</th></tr></thead>
           <tbody>
-            {rows.map(row => <tr key={row.return_id}>
+            {rows.filter(row=>matchesSearch(row,query)).map(row => <tr key={row.return_id}>
               <td><b>{row.return_no}</b></td><td>{row.customer_name}</td><td>{money(row.entitlement_amount)}</td>
               <td>{money(row.cash_amount)}</td><td>{money(row.goods_amount)}</td><td>{money(row.remaining_credit)}</td>
               <td>{row.settled ? "تمت التسوية" : "بانتظار التسوية"}</td>
