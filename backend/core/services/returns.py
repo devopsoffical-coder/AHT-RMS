@@ -342,6 +342,24 @@ def supplier_source_quantity(source, supplier_id):
     return Decimal(pieces.filter(supplier_id=supplier_id).count())
 
 
+def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
+    """Return only exact customer pieces not reserved or accepted by supplier returns."""
+    if supplier_source_quantity(source, supplier_id) == ZERO:
+        return ReturnPieceDetail.objects.none()
+    reservations = ReturnPieceDetail.objects.filter(
+        return_line__source_customer_return_line_id=source.pk,
+        return_line__return_header__return_type="purchase",
+    ).filter(
+        Q(return_line__return_header__status__in=["received", "inspecting", "calculated", "approved"]) |
+        Q(return_line__return_header__status="posted", inspection_status="accepted")
+    )
+    if exclude_line_id:
+        reservations = reservations.exclude(return_line_id=exclude_line_id)
+    return source.pieces.filter(inspection_status="accepted", supplier_id=supplier_id).exclude(
+        pk__in=reservations.values("source_customer_piece_id")
+    ).order_by("pk")
+
+
 @transaction.atomic
 def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     if not idempotency_key or len(idempotency_key) > 100:
