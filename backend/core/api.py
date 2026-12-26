@@ -847,6 +847,8 @@ class ReturnListCreateAPIView(APIView):
                     if line_date > request_date:
                         raise ValueError("تاريخ الفاتورة لا يمكن أن يكون بعد تاريخ طلب المرتجع.")
                     line_invoice_no = str(raw.get("external_invoice_no") or data.get("external_invoice_no") or "").strip()
+                    if invoice and not line_invoice_no:
+                        return _error("أدخل رقم الفاتورة الخارجية للصنف.")
                     if len(line_invoice_no) > 60:
                         return _error("رقم الفاتورة لا يتجاوز 60 حرفًا.")
                     line_key = (line_invoice_no, line_date, item_id)
