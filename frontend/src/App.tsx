@@ -176,6 +176,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [reversalReason, setReversalReason] = useState("");
   const [adminNotes, setAdminNotes] = useState("");
   const [adminNotesReason, setAdminNotesReason] = useState("");
+  const [adminReferences, setAdminReferences] = useState<Record<string, {value: string; reason: string}>>({});
   const nextManualRowId = useRef(1);
   const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ rowId: 0, invoiceGroup: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -296,6 +297,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       setReversalReason("");
       setAdminNotes(data.notes || "");
       setAdminNotesReason("");
+      setAdminReferences(Object.fromEntries(data.lines.filter(line => !line.source_invoice_id && line.external_invoice_no).map(line => [line.external_invoice_no!, {value: line.external_invoice_no!, reason: ""}])));
       const initialManual: Record<number, { amount: string; reason: string }> = {};
       const initialInspection: Record<number, { accepted: string; rejected: string; reason: string }> = {};
       data.lines.forEach(line => {
@@ -781,7 +783,13 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
             {isSuperuser && <div className="form-grid"><label>تصحيح ملاحظات المرتجع<textarea maxLength={5000} value={adminNotes} onChange={e=>setAdminNotes(e.target.value)}/></label><label>سبب تعديل الملاحظات<input maxLength={500} value={adminNotesReason} onChange={e=>setAdminNotesReason(e.target.value)}/></label><button className="secondary" disabled={busy || !adminNotesReason.trim() || adminNotes === (selected.notes || "")} onClick={()=>void editReturn({action:"admin_correct_notes",notes:adminNotes,reason:adminNotesReason})}>حفظ تصحيح الملاحظات</button></div>}
-            {selected.status === "posted" && isSuperuser && <div className="form-grid"><label>سبب عكس المرتجع المرحّل<input maxLength={500} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="سبب التصحيح الإلزامي"/></label><button className="secondary" disabled={busy || !reversalReason.trim()} onClick={()=>void action("reverse", {reason: reversalReason})}>عكس المرتجع بحركات مقابلة</button></div>}
+            {isSuperuser && Object.entries(adminReferences).map(([oldNo, draft]) => <div className="form-grid" key={oldNo}>
+          <label>رقم الفاتورة الخارجية الحالي<input value={oldNo} readOnly /></label>
+          <label>الرقم الصحيح<input maxLength={60} value={draft.value} onChange={e=>setAdminReferences(p=>({...p,[oldNo]:{...draft,value:e.target.value}}))} /></label>
+          <label>سبب تصحيح رقم الفاتورة<input maxLength={500} value={draft.reason} onChange={e=>setAdminReferences(p=>({...p,[oldNo]:{...draft,reason:e.target.value}}))} /></label>
+          <button className="secondary" disabled={busy || !draft.reason.trim() || !draft.value.trim() || draft.value.trim()===oldNo} onClick={()=>void editReturn({action:"admin_correct_external_reference",old_external_invoice_no:oldNo,external_invoice_no:draft.value,reason:draft.reason})}>حفظ تصحيح رقم الفاتورة</button>
+        </div>)}
+        {selected.status === "posted" && isSuperuser && <div className="form-grid"><label>سبب عكس المرتجع المرحّل<input maxLength={500} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="سبب التصحيح الإلزامي"/></label><button className="secondary" disabled={busy || !reversalReason.trim()} onClick={()=>void action("reverse", {reason: reversalReason})}>عكس المرتجع بحركات مقابلة</button></div>}
             {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: قيمة المقبول {money(x.calculation.accepted_gross)} · الاستهلاك {money(x.calculation.consumption_amount)} · الصافي {money(x.calculation.customer_due)} · مدة الاستخدام {x.calculation.elapsed_months} شهر · {x.calculation.consumption_type === "manual" ? "استهلاك يدوي" : x.calculation.consumption_type === "fixed" ? "مبلغ ثابت للوحدة" : x.calculation.consumption_type === "mixed" ? "استهلاك حسب كل قطعة" : "نسبة مئوية"} · قيمة السياسة {x.calculation.consumption_rate_or_unit} {x.calculation.consumption_type === "percent" ? "%" : "جنيه"} {x.calculation.applied_tier ? `· الشريحة ${x.calculation.applied_tier}` : ""} · تاريخ الفاتورة {x.calculation.invoice_date_snapshot} · تاريخ الحساب {x.calculation.calculation_date}{x.calculation.manual_reason ? ` · السبب: ${x.calculation.manual_reason}` : ""}</small>)}</div> : null}
             {selected.return_type === "sales" && selected.status === "posted" && visibleTabs.has("return-settlements") && <button className="primary" onClick={() => { setSelected(null); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
