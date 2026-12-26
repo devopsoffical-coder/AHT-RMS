@@ -210,6 +210,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementRow[]>([]);
   const [stockSearch, setStockSearch] = useState("");
+  const [returnSearch, setReturnSearch] = useState("");
+  const [reportSearch, setReportSearch] = useState("");
   const [stockBranchId, setStockBranchId] = useState("");
   const [reportBranchId, setReportBranchId] = useState("");
   const [reportType, setReportType] = useState("");
@@ -828,16 +830,16 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               </>}
             </div>}
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>
-              {returns.map(row => <tr key={row.id}><td><b>{row.return_no}</b><small>{row.source_type === "external" ? "فواتير خارجية" : row.source_type === "manual" ? "بدون فاتورة" : "مرتبط بفاتورة"}</small></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
-              {!returns.length && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
+              <label>بحث في المرتجعات<input value={returnSearch} onChange={e=>setReturnSearch(e.target.value)} placeholder="رقم المرتجع أو أي قيمة"/></label>{returns.filter(row=>matchesSearch(row, returnSearch)).map(row => <tr key={row.id}><td><b>{row.return_no}</b><small>{row.source_type === "external" ? "فواتير خارجية" : row.source_type === "manual" ? "بدون فاتورة" : "مرتبط بفاتورة"}</small></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح</button></td></tr>)}
+              {!returns.some(row=>matchesSearch(row, returnSearch)) && <tr><td colSpan={7} className="empty">لا توجد طلبات مرتجعات حتى الآن.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "inspection" ? (
           <section className="panel">
             <div className="panel-head"><div><span className="eyebrow">INSPECTION QUEUE</span><h2>المرتجعات التي تنتظر الفحص</h2><p>اعرض الطلبات المستلمة وتحت الفحص، وافتح الطلب لتسجيل المقبول والمرفوض لكل صنف.</p></div><button className="secondary" onClick={() => void refresh()}>تحديث القائمة ↻</button></div>
             <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>تاريخ الاستلام</th><th>الحالة</th><th></th></tr></thead><tbody>
-              {returns.filter(row => ["received", "inspecting"].includes(row.status)).map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح للفحص</button></td></tr>)}
-              {!returns.some(row => ["received", "inspecting"].includes(row.status)) && <tr><td colSpan={7} className="empty">لا توجد مرتجعات بانتظار الفحص.</td></tr>}
+              {returns.filter(row => ["received", "inspecting"].includes(row.status) && matchesSearch(row, returnSearch)).map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.customer || row.supplier || "—"}</td><td>{row.branch}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td><button className="small-primary" onClick={() => void openReturn(row.id)}>فتح للفحص</button></td></tr>)}
+              {!returns.some(row => ["received", "inspecting"].includes(row.status) && matchesSearch(row, returnSearch)) && <tr><td colSpan={7} className="empty">لا توجد مرتجعات بانتظار الفحص.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "policies" ? (
@@ -909,7 +911,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="panel-head"><div><span className="eyebrow">RETURNS REPORTS</span><h2>ملخص حركة المرتجعات</h2><p>تقرير حسب تاريخ طلب المرتجع، مع فصل مستحق العميل عن مستحق المورد.</p></div><button className="secondary" disabled={busy} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحديث التقرير."))}>تحديث التقرير ↻</button></div>
             <div className="form-grid"><label>من تاريخ<input type="date" value={reportFrom} onChange={e => setReportFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={reportTo} onChange={e => setReportTo(e.target.value)}/></label><label>الفرع<select value={reportBranchId} onChange={e => setReportBranchId(e.target.value)}><option value="">كل الفروع</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label></div>
             <div className="form-grid"><label>نوع المرتجع<select value={reportType} onChange={e => setReportType(e.target.value)}><option value="">كل الأنواع</option><option value="sales">مرتجعات العملاء</option><option value="purchase">مرتجعات الموردين</option></select></label><label>حالة المرتجع<select value={reportStatus} onChange={e => setReportStatus(e.target.value)}><option value="">كل الحالات</option>{["received","inspecting","calculated","approved","posted","rejected","cancelled"].map(status => <option key={status} value={status}>{labels[status] || status}</option>)}</select></label></div>
-            <button className="secondary" type="button" disabled={!reportCurrent || !reportRows.length} onClick={() => exportReturnsReport(reportRows)}>تصدير CSV متوافق مع Excel</button>
+            <button className="secondary" type="button" disabled={!reportCurrent || !reportRows.some(row=>matchesSearch(row, reportSearch))} onClick={() => exportReturnsReport(reportRows)}>تصدير CSV متوافق مع Excel</button>
             <button className="primary" disabled={busy || reportFrom > reportTo} onClick={() => void loadReports().catch(e => setError(e instanceof Error ? e.message : "تعذر تحميل التقرير."))}>عرض التقرير</button>
             {!reportCurrent && <p className="muted">تم تغيير الفلاتر أو جارٍ تحميل التقرير. انتظر ظهور النتائج قبل التصدير.</p>}
             {reportCurrent && reportSummary && <div className="stats">
@@ -920,8 +922,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               <article><span>استهلاك المرتجعات</span><strong>{money(reportSummary.consumption_total)}</strong><small>مرتجعات المبيعات</small></article>
               <article><span>مستحقات الموردين</span><strong>{money(reportSummary.supplier_credit_total)}</strong><small>مرتجعات المشتريات</small></article>
             </div>}
-            <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th>مقبول</th><th>مرفوض</th><th>مستحق العميل</th><th>مستحق المورد</th></tr></thead><tbody>
-              {reportCurrent && reportRows.map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.party_name}</td><td>{row.branch_name}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td>{row.accepted_quantity}</td><td>{row.rejected_quantity}</td><td>{money(row.customer_due)}</td><td>{money(row.supplier_credit_total)}</td></tr>)}
+            <label>بحث في التقرير<input value={reportSearch} onChange={e=>setReportSearch(e.target.value)} placeholder="ابحث في كل قيم التقرير"/></label><div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>النوع</th><th>العميل / المورد</th><th>الفرع</th><th>التاريخ</th><th>الحالة</th><th>مقبول</th><th>مرفوض</th><th>مستحق العميل</th><th>مستحق المورد</th></tr></thead><tbody>
+              {reportCurrent && reportRows.filter(row=>matchesSearch(row, reportSearch)).map(row => <tr key={row.id}><td><b>{row.return_no}</b></td><td>{row.return_type === "sales" ? "مبيعات" : "مشتريات"}</td><td>{row.party_name}</td><td>{row.branch_name}</td><td>{row.request_date}</td><td><span className="status">{labels[row.status] || row.status}</span></td><td>{row.accepted_quantity}</td><td>{row.rejected_quantity}</td><td>{money(row.customer_due)}</td><td>{money(row.supplier_credit_total)}</td></tr>)}
               {reportCurrent && !reportRows.length && <tr><td colSpan={10} className="empty">لا توجد مرتجعات في الفترة المحددة.</td></tr>}
             </tbody></table></div>
             <DetailedReports from={reportFrom} to={reportTo} branch={reportBranchId}/>
