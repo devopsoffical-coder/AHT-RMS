@@ -35,11 +35,18 @@ def _money(value: Decimal) -> Decimal:
 def _positive_decimal(value, label: str, places: Decimal) -> Decimal:
     try:
         result = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
+        if not result.is_finite() or result < 0:
+            raise ValidationError(f"قيمة {label} يجب ألا تكون سالبة.")
+        # Decimal.quantize can itself raise InvalidOperation for extreme exponents
+        # or precision. Convert that into a field validation error, not a 500.
+        normalized = result.quantize(places, rounding=ROUND_HALF_UP)
+    except ValidationError:
+        raise
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        raise ValidationError(f"قيمة {label} غير صحيحة أو تتجاوز الدقة المسموحة.")
+    if not normalized.is_finite():
         raise ValidationError(f"قيمة {label} غير صحيحة.")
-    if not result.is_finite() or result < 0:
-        raise ValidationError(f"قيمة {label} يجب ألا تكون سالبة.")
-    return result.quantize(places, rounding=ROUND_HALF_UP)
+    return normalized
 
 
 def _positive_id(value, label: str) -> int:
@@ -51,8 +58,8 @@ def _positive_id(value, label: str) -> int:
         result = int(value)
     else:
         raise ValidationError(f"معرّف {label} غير صحيح.")
-    if result <= 0:
-        raise ValidationError(f"معرّف {label} يجب أن يكون رقمًا موجبًا.")
+    if result <= 0 or result > 9223372036854775807:
+        raise ValidationError(f"معرّف {label} يجب أن يكون رقمًا موجبًا صالحًا.")
     return result
 
 
