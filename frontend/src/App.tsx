@@ -190,6 +190,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   useEffect(() => { let active = true; setSelectedSources({}); setCustomerSources([]); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(rows => { if (active) setCustomerSources(rows); }).catch(() => { if (active) setCustomerSources([]); }); } return () => { active = false; }; }, [returnType, warehouseId, selectedSupplierId]);
   const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>{const value=e.target.value;setSelectedSources(p=>({...p,[itemId]:value}));setPieceInputs(p=>Object.fromEntries(Object.entries(p).map(([key,rows])=>[key,rows?.map(piece=>({...piece,source_customer_piece_id:undefined}))])));}}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity} · أكواد مؤهلة: {x.eligible_piece_codes.join("، ")}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [correctionDrafts, setCorrectionDrafts] = useState<Record<number, {accepted:string; rejected:string; price:string; reason:string}>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [pieceInspection, setPieceInspection] = useState<Record<number, { inspection_status: string; rejection_reason: string }>>({});
   const [piecePreviews, setPiecePreviews] = useState<Record<number,{manual:boolean;amount:string|null;months:number}>>({});
@@ -423,6 +424,19 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
     finally { setBusy(false); }
+  };
+
+  const correctLine = async (line: ReturnLine) => {
+    if (!selected) return;
+    const draft = correctionDrafts[line.id];
+    if (!draft?.reason.trim()) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:draft.accepted,rejected_quantity:draft.rejected,original_unit_price:draft.price}},reason:draft.reason,request_key:crypto.randomUUID()})});
+      setCorrectionDrafts(p=>{const next={...p}; delete next[line.id]; return next;});
+      await openReturn(selected.id); await refresh();
+    } catch(e) {setError(e instanceof Error ? e.message : "تعذر تصحيح المرتجع.");}
+    finally {setBusy(false);}
   };
 
   const editReturn = async (body: unknown): Promise<boolean> => {
@@ -750,6 +764,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 const draft = lineEditDrafts[line.id] || { item_id: String(line.item_id), original_unit_price: line.original_unit_price, original_unit_cost: line.original_unit_cost || "" };
                 const canEdit = ["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader");
                 const canEditLine = canEdit && isReturnLineEditable(line);
+                const postedEdit = selected.status === "posted" && isSuperuser;
+                const correction = correctionDrafts[line.id] || {accepted:line.accepted_quantity,rejected:line.rejected_quantity,price:line.original_unit_price,reason:""};
+                const updateCorrection = (field: keyof typeof correction, value:string) => setCorrectionDrafts(p=>({...p,[line.id]:{...correction,[field]:value}}));
                 return <tr key={line.id}>
                   <td>
                     {!line.source_invoice_id && !line.source_customer_return_line_id && canEditLine
@@ -760,10 +777,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     {line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}
                   </td>
                   <td>{line.requested_quantity}</td>
-                  <td>{!line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
+                  <td>{postedEdit ? <input aria-label="سعر الوحدة المصحح" type="number" min="0" step="0.01" value={correction.price} onChange={e=>updateCorrection("price",e.target.value)}/> : !line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
                   <td>{!line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.0001" value={draft.original_unit_cost} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_cost:e.target.value}}))}/> : line.original_unit_cost === null ? "—" : money(line.original_unit_cost)}</td>
-                  <td><input disabled={!!line.pieces?.length || !canEdit} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
-                  <td><input disabled={!canEdit} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
+                  <td>{postedEdit ? <input aria-label="الكمية المقبولة المصححة" type="number" min="0" step="0.001" disabled={!!line.pieces?.length} value={correction.accepted} onChange={e=>updateCorrection("accepted",e.target.value)}/> : <input disabled={!!line.pieces?.length || !canEdit} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/>}</td>
+                  <td>{postedEdit ? <input aria-label="الكمية المرفوضة المصححة" type="number" min="0" step="0.001" disabled={!!line.pieces?.length} value={correction.rejected} onChange={e=>updateCorrection("rejected",e.target.value)}/> : <input disabled={!canEdit} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/>}</td>
                   <td><input disabled={!!line.pieces?.length || !canEdit} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
                   <td><input type="number" min="0" step="0.01" disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
                   <td><input disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
@@ -771,7 +788,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     {canEdit ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button>
                       {!line.source_invoice_id && <button className="secondary" disabled={busy || !canEditLine} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
                       <button className="secondary" disabled={busy || !canEditLine} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
-                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
+                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : postedEdit ? <><input aria-label="سبب التصحيح" maxLength={500} placeholder="سبب التصحيح" value={correction.reason} onChange={e=>updateCorrection("reason",e.target.value)}/><button className="secondary" disabled={busy || !correction.reason.trim() || (correction.price===line.original_unit_price && correction.accepted===line.accepted_quantity && correction.rejected===line.rejected_quantity)} onClick={()=>void correctLine(line)}>حفظ التصحيح</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
                   </td>
                 </tr>;
               })}
