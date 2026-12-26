@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -5,7 +6,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice, ReturnHeader
 
 
 class InvoiceManagementApiTests(APITestCase):
@@ -479,6 +480,28 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(response.data["lines"][0]["source_line_id"], None)
         self.assertEqual(response.data["lines"][0]["original_unit_price"], "15.00")
         self.assertEqual(response.data["lines"][0]["original_unit_cost"], "6.2500")
+
+    def test_external_sales_return_accepts_same_item_from_two_invoice_dates(self):
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales",
+            "request_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "no_invoice_reason": "فواتير خارجية",
+            "lines": [
+                {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "15.00", "unit_cost": "6.25", "external_invoice_no": "OLD-1", "original_invoice_date": "2026-06-01", "pieces": [{}]},
+                {"item_id": self.item.pk, "requested_quantity": "1", "unit_price": "16.00", "unit_cost": "6.25", "external_invoice_no": "OLD-2", "original_invoice_date": "2026-07-01", "pieces": [{}]},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        from core.models import ReturnLine
+        lines = list(ReturnLine.objects.filter(return_header_id=response.data["id"]).order_by("id"))
+        self.assertEqual([line.external_invoice_no for line in lines], ["OLD-1", "OLD-2"])
+        self.assertEqual([str(line.original_invoice_date) for line in lines], ["2026-06-01", "2026-07-01"])
+        header = ReturnHeader.objects.get(pk=response.data["id"])
+        self.assertEqual(header.external_invoice_no, "OLD-1")
+        self.assertEqual(header.original_invoice_date, date(2026, 6, 1))
 
     def test_manual_purchase_return_rejects_stock_without_customer_return_source(self):
         supplier = Supplier.objects.create(

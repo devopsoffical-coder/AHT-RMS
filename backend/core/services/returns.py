@@ -111,9 +111,17 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
         if status not in ("accepted", "rejected") or (status == "rejected" and not reason):
             raise ValidationError("حدد نتيجة فحص كل قطعة وسبب رفض القطعة المرفوضة.")
         piece = existing[piece_id]
+        active_suppliers = set(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
+        if active_suppliers and piece.supplier_id not in active_suppliers:
+            if len(active_suppliers) == 1:
+                piece.supplier_id = next(iter(active_suppliers))
+            else:
+                raise ValidationError(f"القطعة {piece.piece_code}: اختر الشركة المسؤولة عن القطعة.")
+        if status == "accepted" and line.item.consumption_date_basis == "production" and not piece.production_date:
+            raise ValidationError(f"القطعة {piece.piece_code}: تاريخ الإنتاج مطلوب قبل قبول القطعة.")
         piece.inspection_status = status
         piece.rejection_reason = reason if status == "rejected" else None
-        piece.save(update_fields=["inspection_status", "rejection_reason"])
+        piece.save(update_fields=["inspection_status", "rejection_reason", "supplier"])
         if status == "accepted": accepted += 1
         else:
             rejected += 1
@@ -191,7 +199,7 @@ def calculate_return(
     base_invoice_date = invoice_date
     results: list[ReturnCalculation] = []
     for line in lines:
-        line_invoice_date = base_invoice_date
+        line_invoice_date = line.original_invoice_date or base_invoice_date
         if line.original_invoice_line_id:
             source_model = SalesInvoiceLine if header.return_type == "sales" else PurchaseInvoiceLine
             line_invoice_date = source_model.objects.get(pk=line.original_invoice_line_id).invoice.invoice_date
