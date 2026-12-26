@@ -35,8 +35,12 @@ def validate_correction(lines, changes):
         requested, old_accepted, old_rejected, old_price = lines[line_id]
         def parse(field, old, quantum):
             try:
-                value = Decimal(str(change.get(field, old)))
-                if not value.is_finite() or value < 0 or value != value.quantize(quantum):
+                raw = change.get(field, old)
+                if isinstance(raw, bool):
+                    raise ValueError()
+                value = Decimal(str(raw))
+                limit = Decimal("100000000000") if quantum == QTY else Decimal("1000000000000")
+                if not value.is_finite() or value < 0 or value >= limit or value != value.quantize(quantum):
                     raise ValueError()
                 return value.quantize(quantum)
             except (InvalidOperation, ValueError, TypeError):
