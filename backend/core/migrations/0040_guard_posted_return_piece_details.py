@@ -31,22 +31,23 @@ BEGIN
 
   v_correction_key := current_setting('aht_rms.correction_key', true);
 
-  IF TG_OP = 'UPDATE'
-     AND OLD.return_line_id = NEW.return_line_id
-     AND v_correction_key IS NOT NULL
-     AND length(trim(v_correction_key)) > 0
-     AND (to_jsonb(NEW) - 'consumption_amount')
-         = (to_jsonb(OLD) - 'consumption_amount')
-     AND EXISTS (
-       SELECT 1 FROM audit_logs
-       WHERE entity_type = 'return'
-         AND entity_id = v_return_id
-         AND action = 'correction_started'
-         AND details->>'request_key' = v_correction_key
-         AND details->'line_ids' @> jsonb_build_array(v_line_id)
-     )
-  THEN
-    RETURN NEW;
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.return_line_id = NEW.return_line_id
+       AND v_correction_key IS NOT NULL
+       AND length(trim(v_correction_key)) > 0
+       AND (to_jsonb(NEW) - 'consumption_amount')
+           = (to_jsonb(OLD) - 'consumption_amount')
+       AND EXISTS (
+         SELECT 1 FROM audit_logs
+         WHERE entity_type = 'return'
+           AND entity_id = v_return_id
+           AND action = 'correction_started'
+           AND details->>'request_key' = v_correction_key
+           AND details->'line_ids' @> jsonb_build_array(v_line_id)
+       )
+    THEN
+      RETURN NEW;
+    END IF;
   END IF;
 
   RAISE EXCEPTION 'Pieces of a posted return are immutable outside an audited correction'
