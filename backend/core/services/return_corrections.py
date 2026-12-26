@@ -16,8 +16,12 @@ def validate_correction(lines, changes):
     changes maps integer IDs to dictionaries containing accepted_quantity,
     rejected_quantity and original_unit_price.
     """
+    if not isinstance(lines, dict) or not isinstance(changes, dict):
+        raise ValidationError("بيانات التصحيح غير صالحة.")
     if not changes:
         raise ValidationError("يجب تحديد صنف واحد على الأقل للتصحيح.")
+    if len(changes) > 200:
+        raise ValidationError("لا يمكن تصحيح أكثر من 200 صنف في العملية الواحدة.")
     result = {}
     for line_id, change in changes.items():
         if line_id not in lines:
