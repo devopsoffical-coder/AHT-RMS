@@ -2084,3 +2084,9 @@ class PostedReturnCorrectionStockTests(SimpleTestCase):
         with self.assertRaises(ValidationError):
             corrected_stock_delta(return_type="sales", old_quantity=Decimal("3"),
                 new_quantity=Decimal("1"), current_stock=Decimal("1"))
+
+    def test_rejects_unknown_return_type(self):
+        from .services.return_corrections import corrected_stock_delta
+        with self.assertRaises(ValidationError):
+            corrected_stock_delta(return_type="invalid", old_quantity=Decimal("0"),
+                new_quantity=Decimal("1"), current_stock=Decimal("5"))
