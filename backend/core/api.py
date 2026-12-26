@@ -8,7 +8,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction, models
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -23,6 +23,7 @@ from .models import (
 )
 from .services.invoices import post_invoice
 from .services.returns import (
+    _months_elapsed, money,
     approve_return, calculate_return, customer_available_credit,
     inspect_return_line, inspect_return_pieces, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
@@ -73,6 +74,17 @@ def _decimal(value, field):
     return result
 
 
+def _invoice_decimal(value, field, places):
+    result = _decimal(value, field)
+    quantum = Decimal("1").scaleb(-places)
+    try:
+        if result.quantize(quantum) != result:
+            raise ValidationError(f"قيمة {field} تقبل {places} منازل عشرية كحد أقصى.")
+    except InvalidOperation:
+        raise ValidationError(f"قيمة {field} خارج النطاق المسموح.")
+    return result
+
+
 def _return_data(header):
     lines = []
     for line in header.lines.select_related("item").all().order_by("id"):
@@ -94,7 +106,7 @@ def _return_data(header):
             "original_unit_price": str(line.original_unit_price),
             "original_unit_cost": str(line.original_unit_cost) if line.original_unit_cost is not None else None,
             "rejection_reason": line.rejection_reason,
-            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason} for p in line.pieces.select_related("supplier").all().order_by("id")],
+            "pieces": [{"id": p.id, "piece_code": p.piece_code, "production_date": p.production_date.isoformat() if p.production_date else None, "supplier_id": p.supplier_id, "supplier_name": p.supplier.name if p.supplier_id else None, "inspection_status": p.inspection_status, "rejection_reason": p.rejection_reason, "consumption_date_basis": p.consumption_date_basis or line.item.consumption_date_basis, "consumption_amount": str(p.consumption_amount) if p.consumption_amount is not None else None} for p in line.pieces.select_related("supplier").all().order_by("id")],
             "calculation": None if calc is None else {
                 "elapsed_months": calc.elapsed_months, "applied_tier": calc.applied_tier,
                 "consumption_type": calc.consumption_type,
@@ -411,8 +423,8 @@ class InvoiceManagementAPIView(APIView):
                     return _error("لا يمكن تكرار الصنف مرتين في الفاتورة نفسها.")
                 seen.add(item_id)
                 item = get_object_or_404(Item, pk=item_id, is_active=True)
-                quantity = _decimal(entry.get("quantity"), "الكمية")
-                price = _decimal(entry.get(price_key), "سعر الوحدة")
+                quantity = _invoice_decimal(entry.get("quantity"), "الكمية", 3)
+                price = _invoice_decimal(entry.get(price_key), "سعر الوحدة", 2)
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
                 total += quantity * price
@@ -425,9 +437,10 @@ class InvoiceManagementAPIView(APIView):
             }
             values["warehouse"] = warehouse
             if kind == "sales":
-                values["currency_code"] = str(data.get("currency_code") or "EGP").upper()
-                if len(values["currency_code"]) != 3:
-                    return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+                currency = str(data.get("currency_code") or "EGP").strip().upper()
+                if currency != "EGP":
+                    return _error("الفواتير تدعم الجنيه المصري فقط.")
+                values["currency_code"] = currency
             invoice = model.objects.create(**values)
             for item, quantity, price in prepared:
                 line_values = {"invoice": invoice, "item": item, "quantity": quantity}
@@ -905,6 +918,37 @@ class ReturnDetailAPIView(APIView):
     def get(self, request, return_id):
         header = get_object_or_404(ReturnHeader, pk=return_id)
         return Response(_return_data(header))
+
+    def post(self, request, return_id):
+        header = get_object_or_404(ReturnHeader, pk=return_id)
+        if header.status != "inspecting" or header.return_type != "sales":
+            return _error("المعاينة متاحة أثناء فحص مرتجع المبيعات فقط.")
+        try:
+            piece = get_object_or_404(ReturnPieceDetail.objects.select_related("return_line__item"), pk=int(request.data["piece_id"]), return_line__return_header=header)
+            line = piece.return_line
+            basis = request.data.get("date_basis")
+            if basis not in ("invoice", "production"):
+                raise ValueError("نوع تاريخ الاستهلاك غير صحيح.")
+            calc_date = date.fromisoformat(str(request.data["calculation_date"]))
+            invoice_date = line.original_invoice_date or header.original_invoice_date or header.request_date
+            if line.original_invoice_line_id:
+                invoice_date = SalesInvoiceLine.objects.get(pk=line.original_invoice_line_id).invoice.invoice_date
+            start = piece.production_date if basis == "production" else invoice_date
+            if not start:
+                raise ValueError("تاريخ الإنتاج غير مسجل للقطعة.")
+            if start > calc_date:
+                raise ValueError("تاريخ البداية بعد تاريخ الحساب.")
+            rule = ItemConsumptionRule.objects.filter(item=line.item, effective_from__lte=invoice_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice_date)).order_by("-effective_from").first()
+            if not rule:
+                raise ValueError("لا توجد سياسة استهلاك سارية.")
+            months = _months_elapsed(start, calc_date)
+            if months > 12:
+                return Response({"manual": True, "amount": None, "months": months})
+            tier = ItemConsumptionTier.objects.get(rule=rule, month_number=min(12, max(1, months)))
+            amount = money(line.original_unit_price * tier.value / Decimal("100")) if tier.value_type == "percent" else min(money(tier.value), money(line.original_unit_price))
+            return Response({"manual": False, "amount": str(amount), "months": months})
+        except (ValueError, KeyError, ItemConsumptionTier.DoesNotExist) as exc:
+            return _error(str(exc) or "لا توجد شريحة استهلاك لهذا الشهر.")
 
     @transaction.atomic
     def patch(self, request, return_id):
