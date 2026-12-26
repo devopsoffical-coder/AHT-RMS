@@ -430,7 +430,30 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const correctLine = async (line: ReturnLine) => {
     if (!selected) return;
     const draft = correctionDrafts[line.id];
-    if (!draft?.reason.trim()) return;
+    if (!draft?.reason.trim()) { setError("اكتب سبب التصحيح قبل الحفظ."); return; }
+    const accepted = Number(draft.accepted);
+    const rejected = Number(draft.rejected);
+    const price = Number(draft.price);
+    const requested = Number(line.requested_quantity);
+    if (![accepted, rejected, price, requested].every(Number.isFinite) ||
+        accepted < 0 || rejected < 0 || price < 0 ||
+        Math.abs(accepted + rejected - requested) > 0.0005) {
+      setError("راجع الكميات والسعر: يجب أن تكون القيم غير سالبة ومجموع المقبول والمرفوض مساويًا للكمية المطلوبة.");
+      return;
+    }
+    if (rejected > 0 && !draft.rejectionReason.trim()) {
+      setError("اكتب سبب رفض الكمية المرفوضة قبل حفظ التصحيح.");
+      return;
+    }
+    if (line.pieces?.length && (accepted !== Number(line.accepted_quantity) || rejected !== Number(line.rejected_quantity))) {
+      setError("لا يمكن تعديل كميات الصنف المسلسل من شاشة تصحيح السطر؛ صحح بيانات القطع أولًا.");
+      return;
+    }
+    if (selected.return_type === "purchase" &&
+        (accepted !== Number(line.accepted_quantity) || rejected !== Number(line.rejected_quantity))) {
+      setError("تعديل كمية مرتجع المورد يتطلب تحديد قطع العميل المصدر.");
+      return;
+    }
     setBusy(true); setError("");
     try {
       await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:draft.accepted,rejected_quantity:draft.rejected,original_unit_price:draft.price,rejection_reason:draft.rejectionReason}},reason:draft.reason,request_key:newIdempotencyToken()})});
