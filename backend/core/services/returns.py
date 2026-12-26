@@ -531,6 +531,68 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
     return header
 
 
+
+@transaction.atomic
+def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> ReturnHeader:
+    """Reverse an unconsumed posted return using compensating ledger entries."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    if header.status != "posted":
+        raise ValidationError("لا يمكن عكس مرتجع غير مرحّل.")
+    if AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="reversed").exists():
+        raise ValidationError("تم عكس هذا المرتجع مسبقًا.")
+    if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exists():
+        raise ValidationError("يوجد مرتجع مورد مرتبط بهذا المرتجع؛ صحح المستندات التابعة أولًا.")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [header.pk])
+        if cursor.fetchone():
+            raise ValidationError("يوجد سند تسوية مرتبط؛ صحح التسوية أولًا.")
+    party_model = Customer if header.return_type == "sales" else Supplier
+    ledger_model = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
+    party_field = "customer_id" if header.return_type == "sales" else "supplier_id"
+    party_id = getattr(header, party_field)
+    party_model.objects.select_for_update().get(pk=party_id)
+    originals = list(ledger_model.objects.select_for_update().filter(return_header=header))
+    if originals:
+        last = max(x.created_at for x in originals)
+        if ledger_model.objects.filter(**{party_field: party_id}, created_at__gt=last).exclude(return_header=header).exists():
+            raise ValidationError("توجد حركات مالية لاحقة؛ يلزم مراجعتها قبل التصحيح.")
+    movements = list(StockMovement.objects.select_for_update().filter(return_header=header).order_by("pk"))
+    warehouse_ids = sorted({x.warehouse_id for x in movements})
+    list(Warehouse.objects.select_for_update().filter(pk__in=warehouse_ids).order_by("pk"))
+    for movement in movements:
+        if movement.direction == 1:
+            balance = sum((x.quantity * x.direction for x in StockMovement.objects.filter(
+                warehouse_id=movement.warehouse_id, item_id=movement.item_id)), ZERO)
+            if balance < movement.quantity:
+                raise ValidationError("الرصيد الحالي لا يسمح بعكس المرتجع دون رصيد مخزون سالب.")
+    stock_ids = []
+    for movement in movements:
+        reversal = StockMovement.objects.create(
+            warehouse_id=movement.warehouse_id, item_id=movement.item_id,
+            return_header=header, movement_type="reversal", quantity=movement.quantity,
+            direction=-movement.direction, unit_cost=movement.unit_cost,
+            reference_no=f"REV-{header.pk}", idempotency_key=f"return-reversal:{header.pk}:stock:{movement.pk}",
+        )
+        stock_ids.append(reversal.pk)
+    ledger_ids = []
+    for original in originals:
+        values = {party_field: party_id, "return_header": header, "transaction_type": "reversal",
+                  "amount": original.amount, "direction": -original.direction,
+                  "reference_no": f"REV-{header.pk}", "notes": reason.strip(),
+                  "idempotency_key": f"return-reversal:{header.pk}:ledger:{original.pk}"}
+        ledger_ids.append(ledger_model.objects.create(**values).pk)
+    previous = header.status
+    header.status = "cancelled"
+    header.save(update_fields=["status"])
+    AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="reversed", details={
+        "actor_id": actor_id, "reason": reason.strip(), "old_status": previous,
+        "new_status": header.status, "stock_reversal_ids": stock_ids, "ledger_reversal_ids": ledger_ids,
+    })
+    return header
+
+
 def customer_available_credit(*, customer_id: int) -> Decimal:
     customer = Customer.objects.get(pk=customer_id)
     signed_total = ZERO
