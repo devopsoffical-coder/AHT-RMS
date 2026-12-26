@@ -75,20 +75,28 @@ from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
 
 
 
-def corrected_piece_consumption(*, piece, price, rule_id):
+def corrected_piece_consumption(*, piece, price, calculation):
+    """Reprice only from the posted calculation snapshot, never a live tier."""
+    amount = piece.consumption_amount
     if piece.consumption_type == "manual":
-        amount = piece.consumption_amount
+        pass
+    elif piece.consumption_type in ("percent", "fixed"):
+        month = min(12, max(1, piece.elapsed_months)) if piece.elapsed_months is not None else None
+        if (month is None or calculation is None
+                or month != calculation.applied_tier
+                or piece.consumption_type != calculation.consumption_type):
+            raise ValidationError(
+                "لا يمكن إعادة تسعير القطعة دون لقطة سياسة الاستهلاك التاريخية؛ "
+                "راجع سعر المرتجع قبل حفظ التصحيح."
+            )
+        rate = calculation.consumption_rate_or_unit
+        if rate is None or not rate.is_finite() or rate < 0:
+            raise ValidationError("لقطة سياسة الاستهلاك غير صالحة.")
+        amount = (money(price * rate / Decimal("100"))
+                  if piece.consumption_type == "percent"
+                  else min(money(rate), money(price)))
     else:
-        if piece.elapsed_months is None:
-            raise ValidationError("مدة استهلاك القطعة غير موجودة.")
-        month = min(12, max(1, piece.elapsed_months))
-        tier = ItemConsumptionTier.objects.filter(
-            rule_id=rule_id, month_number=month).first()
-        if not tier or tier.value_type != piece.consumption_type:
-            raise ValidationError("تعذر استعادة سياسة استهلاك القطعة.")
-        amount = (money(price * tier.value / Decimal("100"))
-                  if tier.value_type == "percent"
-                  else min(money(tier.value), money(price)))
+        raise ValidationError("نوع استهلاك القطعة غير صالح.")
     if amount is None or not amount.is_finite() or amount < 0 or amount > price:
         raise ValidationError("استهلاك القطعة يتجاوز السعر المصحح.")
     return amount
@@ -100,7 +108,7 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
         return gross, Decimal("0.00"), gross
     if pieces:
         consumption = sum((corrected_piece_consumption(
-            piece=piece, price=price, rule_id=calculation.policy_rule_id
+            piece=piece, price=price, calculation=calculation
         ) for piece in pieces), Decimal("0.00"))
     elif calculation.consumption_type == "manual":
         consumption = calculation.consumption_amount
@@ -121,6 +129,8 @@ def restore_zero_quantity_policy(*, line, calculation):
     """Restore the historical policy when a fully rejected line becomes accepted."""
     if calculation.consumption_type is not None or calculation.policy_rule_id is not None:
         return
+    if calculation.elapsed_months is None:
+        raise ValidationError("مدة الاستهلاك التاريخية غير موجودة.")
     if calculation.elapsed_months > 12:
         raise ValidationError("يلزم تحديد الاستهلاك اليدوي قبل تصحيح صنف تجاوز 12 شهرًا.")
     invoice_date = calculation.invoice_date_snapshot
@@ -282,7 +292,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         if calc:
             for piece in pieces:
                 piece.consumption_amount = corrected_piece_consumption(
-                    piece=piece, price=price, rule_id=calc.policy_rule_id)
+                    piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
             calc.save(update_fields=["policy_rule_id", "applied_tier", "consumption_type", "consumption_rate_or_unit", "accepted_gross", "consumption_amount", "customer_due"])
