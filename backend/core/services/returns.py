@@ -915,8 +915,8 @@ def receive_supplier_credit_settlement(
     if cash == ZERO and (payment_method or financial_account_id):
         raise ValidationError("لا تحدد حسابًا أو طريقة دفع عند عدم وجود مبلغ نقدي.")
 
-    if not isinstance(goods_lines, list):
-        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
+    if not isinstance(goods_lines, list) or len(goods_lines) > 200:
+        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة ولا تتجاوز 200 بند.")
     supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
     if cash > ZERO:
         with connection.cursor() as cursor:
