@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import MasterData from "./MasterData";
+import { matchesSearch } from "./search";
 import ReturnPieceFields, { type PieceInput } from "./ReturnPieceFields";
 import DetailedReports from "./DetailedReports";
 import Invoices from "./Invoices";
@@ -629,9 +630,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
 
   const totalDue = useMemo(() => selected?.lines.reduce((sum, line) => sum + Number(line.calculation?.customer_due || 0), 0) || 0, [selected]);
   const filteredStockRows = useMemo(() => {
-    const term = stockSearch.trim().toLowerCase();
+    const term = stockSearch.trim();
     if (!term) return stockRows;
-    return stockRows.filter(row => [row.item_code, row.item_name, row.item_model || "", row.branch_name, row.warehouse_name].some(value => value.toLowerCase().includes(term)));
+    return stockRows.filter(row => matchesSearch(row, term));
   }, [stockRows, stockSearch]);
   const stockValueTotal = useMemo(
     () => filteredStockRows.reduce((sum, row) => sum + Number(row.stock_value || 0), 0),
