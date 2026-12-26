@@ -82,7 +82,7 @@ def maintenance_backups(request):
         except (OSError, ValueError, TypeError):
             continue
     rows.sort(key=lambda row: row.get("created_at", ""), reverse=True)
-    return JsonResponse({"backups": rows[:200]})
+    return JsonResponse({"backups": rows[:200], "recovery_required": (BACKUP_DIR / ".restore-pending").is_file()})
 
 
 @require_GET
@@ -111,16 +111,19 @@ def maintenance_start(request):
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse({"error": "الطلب غير صالح."}, status=400)
     action = payload.get("action") if isinstance(payload, dict) else None
-    if action not in ("backup", "reset", "restore"):
+    if action not in ("backup", "reset", "restore", "recover"):
         return JsonResponse({"error": "نوع العملية غير مدعوم."}, status=400)
+    if action == "recover" and payload.get("confirmation") != "استعادة نسخة الأمان":
+        return JsonResponse({"error": "اكتب عبارة التأكيد المطلوبة حرفيًا."}, status=400)
     if action == "reset" and payload.get("confirmation") != "إعادة ضبط البرنامج":
         return JsonResponse({"error": "اكتب عبارة التأكيد المطلوبة حرفيًا."}, status=400)
     if action == "restore" and not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}", str(payload.get("backup_id", ""))):
         return JsonResponse({"error": "اختر نسخة احتياطية صحيحة."}, status=400)
 
     JOB_DIR.mkdir(parents=True, exist_ok=True)
-    if (BACKUP_DIR / ".restore-pending").exists():
-        return JsonResponse({"error": "استعادة سابقة غير مكتملة؛ راجع مدير النظام قبل بدء عملية جديدة."}, status=409)
+    pending = (BACKUP_DIR / ".restore-pending").is_file()
+    if pending != (action == "recover"):
+        return JsonResponse({"error": "حالة الاستعادة المعلقة لا تسمح بهذه العملية."}, status=409)
     # A single lock prevents overlapping destructive operations.
     lock_path = BACKUP_DIR / ".maintenance.lock"
     try:
