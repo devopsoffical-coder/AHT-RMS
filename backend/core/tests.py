@@ -2020,6 +2020,43 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.data["summary"]["customer_due"], "18.00")
 
 
+    def test_posted_correction_is_audited_and_updates_stock_and_credit(self):
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000")
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00", original_unit_cost="7.5000")
+        inspect_return_line(return_id=header.pk, line_id=line.pk,
+                            accepted_quantity="1.000", rejected_quantity="1.000")
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ReturnLine.objects.filter(pk=line.pk).update(original_unit_price=Decimal("30"))
+
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "accepted_quantity": "2", "rejected_quantity": "0",
+            "original_unit_price": "30.00",
+        }}, reason="تصحيح بيانات", actor_id=1, request_key=f"fix-{self.token}")
+
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("2"))
+        self.assertEqual(line.original_unit_price, Decimal("30"))
+        self.assertEqual(ReturnCalculation.objects.get(return_line=line).customer_due, Decimal("54"))
+        self.assertEqual(CustomerBalanceTransaction.objects.get(
+            return_header=header, transaction_type="adjustment").amount, Decimal("36"))
+        self.assertEqual(StockMovement.objects.get(
+            return_header=header, movement_type="adjustment").quantity, Decimal("1"))
+        self.assertTrue(AuditLog.objects.filter(
+            entity_id=header.pk, action="price_corrected").exists())
+
+
 class PostedReturnCorrectionValidationTests(SimpleTestCase):
     def setUp(self):
         self.lines = {1: (Decimal("3.000"), Decimal("2.000"),
