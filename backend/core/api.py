@@ -445,13 +445,15 @@ class InvoiceManagementAPIView(APIView):
                 price = _decimal(entry.get(price_key), "سعر الوحدة")
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+                if quantity >= Decimal("100000000000") or price >= Decimal("1000000000000"):
+                    return _error("الكمية أو السعر يتجاوز الحد المسموح.")
                 if quantity != quantity.quantize(Decimal("0.001")) or price != price.quantize(Decimal("0.01")):
                     return _error("الكمية تقبل حتى 3 منازل عشرية والسعر حتى منزلتين عشريتين.")
                 total += quantity * price
                 prepared.append((item, quantity, price))
-            total = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            if total >= Decimal("1000000000000"):
+            if total >= Decimal("999999999999.995"):
                 return _error("إجمالي الفاتورة يتجاوز الحد المسموح.")
+            total = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             values = {
                 "invoice_no": _next_document_number(number_key),
                 "branch": branch, "invoice_date": invoice_date,
