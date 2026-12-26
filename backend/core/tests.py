@@ -1,10 +1,12 @@
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
-from django.test import TransactionTestCase
+from django.test import SimpleTestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from .models import (
@@ -14,11 +16,34 @@ from .models import (
     SupplierCreditSettlement, SupplierRefund, CustomerCreditUsage, CustomerRefund, Unit, Warehouse,
 )
 from .services.returns import (
-    approve_return, calculate_return, customer_available_credit,
+    approve_return, calculate_return, customer_available_credit, supplier_source_quantity,
     inspect_return_line, post_return, refund_customer_credit, use_customer_credit,
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
+
+
+class SupplierReturnSourceUnitTests(SimpleTestCase):
+    def test_mixed_supplier_line_counts_only_selected_supplier(self):
+        source = SimpleNamespace(
+            return_header=SimpleNamespace(return_type="sales", status="posted"),
+            accepted_quantity=Decimal("5"), pieces=MagicMock(), item=MagicMock(),
+        )
+        accepted = source.pieces.filter.return_value
+        accepted.count.return_value = 5
+        accepted.filter.return_value.count.return_value = 2
+        source.item.supplier_links.filter.return_value.exists.return_value = True
+        self.assertEqual(supplier_source_quantity(source, 17), Decimal("2"))
+        accepted.filter.assert_called_once_with(supplier_id=17)
+
+    def test_incomplete_piece_inspection_is_not_eligible(self):
+        source = SimpleNamespace(
+            return_header=SimpleNamespace(return_type="sales", status="posted"),
+            accepted_quantity=Decimal("5"), pieces=MagicMock(), item=MagicMock(),
+        )
+        source.pieces.filter.return_value.count.return_value = 4
+        self.assertEqual(supplier_source_quantity(source, 17), Decimal("0"))
+        source.item.supplier_links.filter.assert_not_called()
 
 
 class PostgreSQLSchemaSmokeTests(TransactionTestCase):
