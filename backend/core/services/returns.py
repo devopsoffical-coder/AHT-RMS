@@ -899,10 +899,12 @@ def receive_supplier_credit_settlement(
     goods_lines: list[dict], idempotency_key: str,
 ):
     """Receive replacement goods and/or cash against an existing supplier credit."""
-    if not idempotency_key or len(idempotency_key) > 70:
-        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
-    if not document_reference.strip() or len(document_reference.strip()) > 45:
-        raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
+    if (not isinstance(idempotency_key, str) or not idempotency_key
+            or idempotency_key != idempotency_key.strip() or len(idempotency_key) > 70):
+        raise ValidationError("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 70 حرفًا.")
+    if (not isinstance(document_reference, str) or not document_reference.strip()
+            or document_reference != document_reference.strip() or len(document_reference) > 45):
+        raise ValidationError("مرجع التسوية مطلوب دون مسافات زائدة وبحد أقصى 45 حرفًا.")
     cash = money(Decimal(cash_amount))
     if cash < ZERO:
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
