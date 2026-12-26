@@ -73,6 +73,17 @@ def _decimal(value, field):
     return result
 
 
+def _invoice_decimal(value, field, places):
+    result = _decimal(value, field)
+    quantum = Decimal("1").scaleb(-places)
+    try:
+        if result.quantize(quantum) != result:
+            raise ValidationError(f"قيمة {field} تقبل {places} منازل عشرية كحد أقصى.")
+    except InvalidOperation:
+        raise ValidationError(f"قيمة {field} خارج النطاق المسموح.")
+    return result
+
+
 def _return_data(header):
     lines = []
     for line in header.lines.select_related("item").all().order_by("id"):
@@ -411,8 +422,8 @@ class InvoiceManagementAPIView(APIView):
                     return _error("لا يمكن تكرار الصنف مرتين في الفاتورة نفسها.")
                 seen.add(item_id)
                 item = get_object_or_404(Item, pk=item_id, is_active=True)
-                quantity = _decimal(entry.get("quantity"), "الكمية")
-                price = _decimal(entry.get(price_key), "سعر الوحدة")
+                quantity = _invoice_decimal(entry.get("quantity"), "الكمية", 3)
+                price = _invoice_decimal(entry.get(price_key), "سعر الوحدة", 2)
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
                 total += quantity * price
@@ -425,9 +436,10 @@ class InvoiceManagementAPIView(APIView):
             }
             values["warehouse"] = warehouse
             if kind == "sales":
-                values["currency_code"] = str(data.get("currency_code") or "EGP").upper()
-                if len(values["currency_code"]) != 3:
-                    return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+                currency = str(data.get("currency_code") or "EGP").strip().upper()
+                if currency != "EGP":
+                    return _error("الفواتير تدعم الجنيه المصري فقط.")
+                values["currency_code"] = currency
             invoice = model.objects.create(**values)
             for item, quantity, price in prepared:
                 line_values = {"invoice": invoice, "item": item, "quantity": quantity}
