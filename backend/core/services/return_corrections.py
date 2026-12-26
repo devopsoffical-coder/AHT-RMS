@@ -214,6 +214,14 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             continue
         quantity_delta = new_quantity - old_quantity
         if quantity_delta:
+            if header.return_type == "sales" and (
+                line.original_unit_cost is None
+                or not line.original_unit_cost.is_finite()
+                or line.original_unit_cost < 0
+            ):
+                raise ValidationError(
+                    "لا يمكن تصحيح كمية مرتجع العميل دون تكلفة مخزون أصلية صالحة للصنف."
+                )
             if ReturnPieceDetail.objects.filter(return_line=line).exists():
                 raise ValidationError("تصحيح كمية الأصناف المسلسلة يتطلب تعديل فحص القطع أولاً.")
             if header.return_type == "purchase":
