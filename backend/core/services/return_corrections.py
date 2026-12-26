@@ -67,7 +67,7 @@ def validate_correction(lines, changes):
             for entry in piece_changes:
                 if (not isinstance(entry, dict) or set(entry) != {"id", "status", "reason"}
                         or isinstance(entry["id"], bool) or not isinstance(entry["id"], int) or entry["id"] <= 0
-                        or entry["id"] in seen or entry["status"] not in ("accepted", "rejected")
+                        or entry["id"] in seen or not isinstance(entry["status"], str) or entry["status"] not in ("accepted", "rejected")
                         or not isinstance(entry["reason"], str) or len(entry["reason"].strip()) > 500
                         or (entry["status"] == "rejected" and not entry["reason"].strip())
                         or (entry["status"] == "accepted" and entry["reason"].strip())):
@@ -324,6 +324,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if piece.pk in newly_accepted:
                 piece.consumption_amount = corrected_piece_consumption(piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
+        if not piece_audit and (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
+            continue
         price_changed = price != line.original_unit_price
         if all_pieces and not pieces:
             gross, consumption, due = Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
