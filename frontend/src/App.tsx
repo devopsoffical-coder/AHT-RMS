@@ -116,7 +116,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (["view_itemconsumptionrule", "view_item", "add_itemconsumptionrule", "change_itemconsumptionrule"].every(hasPermission)) tabs.add("policies");
     if (["view_financialaccount", "add_financialaccount", "change_financialaccount"].every(hasPermission)) tabs.add("financial-accounts");
     if (hasPermission("view_stockmovement")) tabs.add("stock");
-    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); }
+    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); tabs.add("maintenance"); }
     return tabs;
   }, [permissions, isSuperuser, balanceTypes, settlementTypes]);
   useEffect(() => {
