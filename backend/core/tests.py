@@ -2057,6 +2057,32 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             entity_id=header.pk, action="price_corrected").exists())
 
 
+    def test_fully_rejected_posted_line_restores_consumption_policy(self):
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000")
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000")
+        inspect_return_line(return_id=header.pk, line_id=line.pk,
+                            accepted_quantity="0.000", rejected_quantity="1.000",
+                            rejection_reason="فحص أولي")
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "accepted_quantity": "1", "rejected_quantity": "0",
+        }}, reason="إعادة مراجعة", actor_id=1, request_key=f"fix-{self.token}")
+        calc = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calc.policy_rule_id, rule.pk)
+        self.assertEqual(calc.consumption_amount, Decimal("2"))
+        self.assertEqual(calc.customer_due, Decimal("18"))
+
+
 class PostedReturnCorrectionValidationTests(SimpleTestCase):
     def setUp(self):
         self.lines = {1: (Decimal("3.000"), Decimal("2.000"),
