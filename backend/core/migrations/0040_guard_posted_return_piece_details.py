@@ -9,6 +9,7 @@ AS $$
 DECLARE
   v_return_id BIGINT;
   v_return_status TEXT;
+  v_old_return_status TEXT;
   v_line_id BIGINT;
   v_correction_key TEXT;
 BEGIN
@@ -24,7 +25,16 @@ BEGIN
     JOIN return_headers ON return_headers.id = return_lines.return_id
     WHERE return_lines.id = v_line_id;
 
-  IF v_return_status IS DISTINCT FROM 'posted' THEN
+  IF TG_OP = 'UPDATE' THEN
+    SELECT return_headers.status
+      INTO v_old_return_status
+      FROM return_lines
+      JOIN return_headers ON return_headers.id = return_lines.return_id
+      WHERE return_lines.id = OLD.return_line_id;
+  END IF;
+
+  IF v_return_status IS DISTINCT FROM 'posted'
+     AND v_old_return_status IS DISTINCT FROM 'posted' THEN
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
   END IF;
