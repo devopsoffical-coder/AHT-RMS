@@ -203,7 +203,17 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     if header.return_type == "purchase":
         source_ids = sorted({lines[k].source_customer_return_line_id for k in normalized if lines[k].source_customer_return_line_id})
         list(ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk"))
-        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids).order_by("pk"))
+        # Match the reservation trigger's advisory-lock-before-piece-lock order.
+        # Acquire keys individually in stable order to avoid opposite-order deadlocks.
+        customer_piece_ids = list(ReturnPieceDetail.objects.filter(
+            return_line_id__in=source_ids
+        ).order_by("pk").values_list("pk", flat=True))
+        with connection.cursor() as cursor:
+            for customer_piece_id in customer_piece_ids:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [customer_piece_id])
+        list(ReturnPieceDetail.objects.select_for_update().filter(
+            pk__in=customer_piece_ids
+        ).order_by("pk"))
     party = Customer.objects.select_for_update().get(pk=header.customer_id) if header.return_type == "sales" else Supplier.objects.select_for_update().get(pk=header.supplier_id)
     ledger = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
     field = "customer" if header.return_type == "sales" else "supplier"
