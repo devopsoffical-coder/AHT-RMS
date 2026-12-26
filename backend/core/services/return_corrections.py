@@ -1,6 +1,6 @@
 """Validation primitives for atomic posted-return corrections.
 
-No database writes occur here; the caller must hold the return lock.
+Validation helpers and the transactional posted-return correction service.
 """
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
@@ -178,6 +178,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         raise ValidationError("لم تتغير أي بيانات.")
     stock_ids = []
     for item_id, quantity_delta in sorted(stock_deltas.items()):
+        # Validate the net change across all lines of the same item, not each line
+        # against the original balance independently.
         current_stock = sum((m.quantity * m.direction for m in StockMovement.objects.filter(
             warehouse_id=header.warehouse_id, item_id=item_id)), Decimal("0"))
         corrected_stock_delta(return_type=header.return_type, old_quantity=Decimal("0"),
