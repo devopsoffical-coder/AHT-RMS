@@ -124,6 +124,11 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exclude(
             return_header__status__in=("cancelled", "rejected")).exists():
         raise ValidationError("راجع المرتجعات التابعة قبل تصحيح السعر.")
+    AuditLog.objects.create(entity_type="return", entity_id=return_id,
+        action="correction_started", details={"request_key": request_key, "actor_id": actor_id,
+        "reason": reason.strip(), "line_ids": list(normalized)})
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('aht_rms.correction_key', %s, true)", [request_key])
     party = Customer.objects.select_for_update().get(pk=header.customer_id) if header.return_type == "sales" else Supplier.objects.select_for_update().get(pk=header.supplier_id)
     ledger = CustomerBalanceTransaction if header.return_type == "sales" else SupplierBalanceTransaction
     field = "customer" if header.return_type == "sales" else "supplier"
