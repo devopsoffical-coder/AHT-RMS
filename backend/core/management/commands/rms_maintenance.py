@@ -183,8 +183,3 @@ class Command(BaseCommand):
         except Exception as exc:
             write_job(job_id, status="failed", message=str(exc)[:5000])
             raise
-        finally:
-            try:
-                (BACKUP_DIR / ".maintenance.lock").unlink(missing_ok=True)
-            except OSError:
-                pass
