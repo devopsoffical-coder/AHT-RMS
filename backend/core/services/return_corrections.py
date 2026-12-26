@@ -58,7 +58,7 @@ def validate_correction(lines, changes):
         result[line_id] = {
             "accepted_quantity": accepted, "rejected_quantity": rejected,
             "original_unit_price": price,
-            **({"rejection_reason": rejection_reason.strip() or None} if "rejection_reason" in change else {}),
+            **({"rejection_reason": (rejection_reason or "").strip() or None} if "rejection_reason" in change else {}),
         }
     return result
 
