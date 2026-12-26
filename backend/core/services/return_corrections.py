@@ -82,15 +82,17 @@ def corrected_piece_consumption(*, piece, price, calculation):
         pass
     elif piece.consumption_type in ("percent", "fixed"):
         month = min(12, max(1, piece.elapsed_months)) if piece.elapsed_months is not None else None
-        if (month is None or calculation is None
-                or month != calculation.applied_tier
-                or piece.consumption_type != calculation.consumption_type):
+        rate = piece.consumption_rate_snapshot
+        if rate is None and (month is not None and calculation is not None
+                and month == calculation.applied_tier
+                and piece.consumption_type == calculation.consumption_type):
+            rate = calculation.consumption_rate_or_unit
+        if rate is None:
             raise ValidationError(
                 "لا يمكن إعادة تسعير القطعة دون لقطة سياسة الاستهلاك التاريخية؛ "
                 "راجع سعر المرتجع قبل حفظ التصحيح."
             )
-        rate = calculation.consumption_rate_or_unit
-        if rate is None or not rate.is_finite() or rate < 0:
+        if not rate.is_finite() or rate < 0:
             raise ValidationError("لقطة سياسة الاستهلاك غير صالحة.")
         amount = (money(price * rate / Decimal("100"))
                   if piece.consumption_type == "percent"
@@ -270,12 +272,6 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
                 raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
         price_changed = price != line.original_unit_price
-        if pieces and price_changed and calc and calc.consumption_type == "mixed":
-            raise ValidationError(
-                "لا يمكن تعديل سعر القطع ذات شرائح الاستهلاك المختلفة: "
-                "لم تُحفظ قيمة الشريحة التاريخية لكل قطعة. يمكن تعديل سبب الرفض "
-                "دون تغيير السعر، أو إنشاء مسار تصحيح بلقطات استهلاك لكل قطعة."
-            )
         gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
             price=price, calculation=calc, pieces=pieces, original_price=line.original_unit_price)
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
