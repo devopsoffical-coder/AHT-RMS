@@ -133,8 +133,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     """Correct posted return lines and write compensating stock and ledger entries."""
     if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
         raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
-    if not isinstance(request_key, str) or not request_key or len(request_key) > 50:
-        raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا.")
+    if not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 50 or request_key != request_key.strip():
+        raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا دون مسافات محيطة.")
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
     prior = AuditLog.objects.filter(entity_type="return", entity_id=return_id,
         action="price_corrected", details__request_key=request_key).first()
