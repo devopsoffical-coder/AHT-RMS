@@ -92,8 +92,8 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
         consumption = Decimal("0.00")
     else:
         raise ValidationError("نوع الاستهلاك غير قابل لإعادة الحساب تلقائيًا.")
-    if consumption > gross:
-        raise ValidationError("الاستهلاك يتجاوز السعر المصحح.")
+    if consumption is None or not consumption.is_finite() or consumption < 0 or consumption > gross:
+        raise ValidationError("قيمة الاستهلاك غير صالحة أو تتجاوز السعر المصحح.")
     return gross, consumption, gross - consumption
 
 
