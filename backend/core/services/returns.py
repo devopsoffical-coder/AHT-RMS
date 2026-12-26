@@ -933,13 +933,23 @@ def receive_supplier_credit_settlement(
     supplier_id = positive_id(supplier_id, "المورد")
     if cash_amount and financial_account_id is not None:
         financial_account_id = positive_id(financial_account_id, "الحساب المالي")
-    if (not isinstance(idempotency_key, str) or not idempotency_key
+    if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
             or idempotency_key != idempotency_key.strip() or len(idempotency_key) > 70):
         raise ValidationError("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 70 حرفًا.")
     if (not isinstance(document_reference, str) or not document_reference.strip()
             or document_reference != document_reference.strip() or len(document_reference) > 45):
         raise ValidationError("مرجع التسوية مطلوب دون مسافات زائدة وبحد أقصى 45 حرفًا.")
-    cash = money(Decimal(cash_amount))
+    if not isinstance(payment_method, str):
+        raise ValidationError("طريقة استلام النقد غير صحيحة.")
+    if isinstance(cash_amount, bool):
+        raise ValidationError("المبلغ النقدي غير صحيح.")
+    try:
+        cash_value = Decimal(str(cash_amount))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("المبلغ النقدي غير صحيح.")
+    if not cash_value.is_finite():
+        raise ValidationError("المبلغ النقدي يجب أن يكون رقمًا محدودًا.")
+    cash = money(cash_value)
     if cash < ZERO:
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
     if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
