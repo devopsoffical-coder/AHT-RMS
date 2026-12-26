@@ -103,10 +103,17 @@ def maintenance_start(request):
     lock_path = BACKUP_DIR / ".maintenance.lock"
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.write(fd, b"maintenance")
-        os.close(fd)
     except FileExistsError:
         return JsonResponse({"error": "هناك عملية صيانة أخرى قيد التنفيذ."}, status=409)
+    except OSError:
+        logger.exception("Failed to acquire maintenance lock")
+        return JsonResponse({"error": "تعذر حجز عملية الصيانة."}, status=500)
+    try:
+        os.close(fd)
+    except OSError:
+        lock_path.unlink(missing_ok=True)
+        logger.exception("Failed to close maintenance lock")
+        return JsonResponse({"error": "تعذر بدء عملية الصيانة."}, status=500)
 
     job_id = uuid.uuid4().hex
     job_path = JOB_DIR / f"{job_id}.json"
