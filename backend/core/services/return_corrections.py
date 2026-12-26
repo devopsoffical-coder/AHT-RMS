@@ -190,6 +190,12 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         # a policy that may have changed since the return was posted.
         if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity):
             old_reason = line.rejection_reason
+            historical_due = ReturnCalculation.objects.select_for_update().filter(
+                return_line=line).values_list("customer_due", flat=True).first()
+            if historical_due is None and header.return_type == "sales":
+                raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
+            if historical_due is None:
+                historical_due = money(old_quantity * price)
             line.rejection_reason = new_reason
             line.save(update_fields=["rejection_reason"])
             snapshots.append({
@@ -197,7 +203,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 "old_quantity": str(old_quantity), "new_quantity": str(old_quantity),
                 "old_rejected": str(new_rejected), "new_rejected": str(new_rejected),
                 "old_rejection_reason": old_reason, "new_rejection_reason": new_reason,
-                "old_due": None, "new_due": None,
+                "old_due": str(historical_due), "new_due": str(historical_due),
             })
             continue
         quantity_delta = new_quantity - old_quantity
