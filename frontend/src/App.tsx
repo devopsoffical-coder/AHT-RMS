@@ -156,7 +156,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [notice, setNotice] = useState("");
   const [manualInputs, setManualInputs] = useState<Record<number, { amount: string; reason: string; date_basis?: string }>>({});
   const [consumptionCalculationDate, setConsumptionCalculationDate] = useState(localDate());
-  const [pieceManualInputs, setPieceManualInputs] = useState<Record<number, { amount: string; reason: string }>>({});
+  const [pieceManualInputs, setPieceManualInputs] = useState<Record<number, { amount: string; reason: string; date_basis?: string }>>({});
   const [selected, setSelected] = useState<ReturnDetail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
