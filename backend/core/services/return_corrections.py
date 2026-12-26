@@ -104,6 +104,10 @@ def corrected_piece_consumption(*, piece, price, calculation):
 
 def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
     gross = money(quantity * price)
+    # Database amounts are numeric(14,2). Reject before any write instead of
+    # letting PostgreSQL abort with an overflow after partial service work.
+    if not gross.is_finite() or gross >= Decimal("1000000000000"):
+        raise ValidationError("إجمالي التصحيح يتجاوز الحد المالي المسموح.")
     if calculation is None:
         return gross, Decimal("0.00"), gross
     if pieces:
@@ -313,6 +317,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             reference_no=header.return_no,
             idempotency_key=f"correction:{header.pk}:{request_key}:stock:{line.pk}")
         stock_ids.append(movement.pk)
+    if not delta.is_finite() or abs(delta) >= Decimal("1000000000000"):
+        raise ValidationError("فرق التصحيح يتجاوز الحد المالي المسموح.")
     if delta:
         ledger.objects.create(**{field: party, "return_header": header,
             "transaction_type": "adjustment", "amount": abs(delta),
@@ -338,4 +344,6 @@ def corrected_stock_delta(*, return_type, old_quantity, new_quantity, current_st
     balance = current_stock + delta
     if balance < 0:
         raise ValidationError("تصحيح الكمية يؤدي إلى رصيد مخزون سالب.")
+    if balance >= Decimal("100000000000"):
+        raise ValidationError("رصيد المخزون بعد التصحيح يتجاوز الحد المسموح.")
     return delta, balance
