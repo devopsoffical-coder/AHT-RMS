@@ -148,6 +148,14 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
              .filter(return_header=header).order_by("pk")}
     normalized = validate_correction({k: (v.requested_quantity, v.accepted_quantity,
         v.rejected_quantity, v.original_unit_price) for k, v in lines.items()}, changes)
+    # Supplier quantity changes require explicit allocation of source customer pieces.
+    # The quantity-only endpoint cannot safely infer which pieces to add or release.
+    if header.return_type == "purchase" and any(
+        values["accepted_quantity"] != lines[line_id].accepted_quantity
+        or values["rejected_quantity"] != lines[line_id].rejected_quantity
+        for line_id, values in normalized.items()
+    ):
+        raise ValidationError("تصحيح كميات مرتجع المورد يتطلب تحديد قطع العميل المصدر؛ استخدم تصحيح السعر فقط حاليًا.")
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [return_id])
         if cursor.fetchone():
