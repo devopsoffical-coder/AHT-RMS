@@ -1185,6 +1185,8 @@ class ReturnDetailAPIView(APIView):
                         eligible = supplier_source_quantity(source, header.supplier_id)
                         if quantity > eligible - reserved:
                             return _error("الكمية تتجاوز المتاح من مرتجع العميل المصدر أو القطع غير مخصصة للمورد.")
+                    if line.source_customer_return_line_id and quantity != line.requested_quantity:
+                        return _error("لا يمكن تغيير كمية مرتجع المورد دون إعادة اختيار القطع الأصلية؛ احذف السطر وأضفه من جديد.")
                     pieces = list(line.pieces.select_for_update().order_by("id"))
                     supplier_ids = list(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
                     piece_supplier_id = supplier_ids[0] if len(supplier_ids) == 1 else None
