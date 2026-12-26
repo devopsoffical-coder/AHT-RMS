@@ -117,8 +117,6 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
                 piece.supplier_id = next(iter(active_suppliers))
             else:
                 raise ValidationError(f"القطعة {piece.piece_code}: اختر الشركة المسؤولة عن القطعة.")
-        if status == "accepted" and line.item.consumption_date_basis == "production" and not piece.production_date:
-            raise ValidationError(f"القطعة {piece.piece_code}: تاريخ الإنتاج مطلوب قبل قبول القطعة.")
         piece.inspection_status = status
         piece.rejection_reason = reason if status == "rejected" else None
         piece.save(update_fields=["inspection_status", "rejection_reason", "supplier"])
@@ -131,14 +129,23 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
                                rejection_reason="؛ ".join(reasons))
 
 
-def _calculate_production_pieces(line, rule, calculation_date, manual_inputs):
+def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, invoice_date):
     pieces = list(ReturnPieceDetail.objects.select_for_update().filter(return_line=line, inspection_status="accepted"))
-    if len(pieces) != line.accepted_quantity or any(not p.production_date for p in pieces):
+    if len(pieces) != line.accepted_quantity:
         raise ValidationError(f"الصنف {line.item.name}: يجب فحص القطع المقبولة وتسجيل تاريخ إنتاجها.")
     total = ZERO
     elapsed_values, tiers, types, rates, reasons = [], [], [], [], []
     for piece in pieces:
-        elapsed = _months_elapsed(piece.production_date, calculation_date)
+        supplied = manual_inputs.get(f"piece:{piece.pk}") or {}
+        basis = supplied.get("date_basis") or piece.consumption_date_basis or line.item.consumption_date_basis
+        if basis not in ("invoice", "production"):
+            raise ValidationError("نوع تاريخ الاستهلاك غير صحيح.")
+        start_date = piece.production_date if basis == "production" else invoice_date
+        if not start_date:
+            raise ValidationError(f"القطعة {piece.piece_code}: تاريخ الإنتاج مطلوب.")
+        if start_date > calculation_date:
+            raise ValidationError(f"القطعة {piece.piece_code}: تاريخ بداية الاستهلاك بعد تاريخ الحساب.")
+        elapsed = _months_elapsed(start_date, calculation_date)
         elapsed_values.append(elapsed)
         if elapsed > 12:
             supplied = manual_inputs.get(f"piece:{piece.pk}")
@@ -160,9 +167,10 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs):
             if not tier: raise ValidationError(f"لا توجد شريحة استهلاك للشهر {tier_no} للقطعة {piece.piece_code}.")
             kind, rate = tier.value_type, tier.value
             amount = money(line.original_unit_price * rate / Decimal("100")) if kind == "percent" else min(money(rate), money(line.original_unit_price))
+        piece.consumption_date_basis = basis
         piece.elapsed_months, piece.consumption_type = elapsed, kind
         piece.consumption_amount, piece.manual_reason = amount, reason if kind == "manual" else None
-        piece.save(update_fields=["elapsed_months", "consumption_type", "consumption_amount", "manual_reason"])
+        piece.save(update_fields=["consumption_date_basis", "elapsed_months", "consumption_type", "consumption_amount", "manual_reason"])
         total += amount
         tiers.append(tier_no); types.append(kind); rates.append(rate)
     mixed = len(set(zip(types, tiers, rates))) > 1
@@ -234,8 +242,8 @@ def calculate_return(
                 )
 
             rule_id = rule.pk
-            if line.item.consumption_date_basis == "production":
-                consumption, elapsed, applied_tier, consumption_type, rate_or_unit, manual_reason = _calculate_production_pieces(line, rule, calculation_date, manual_inputs)
+            if line.pieces.filter(inspection_status="accepted").exists():
+                consumption, elapsed, applied_tier, consumption_type, rate_or_unit, manual_reason = _calculate_production_pieces(line, rule, calculation_date, manual_inputs, invoice_date)
             elif elapsed > 12:
                 supplied = manual_inputs.get(line.pk) or manual_inputs.get(str(line.pk))
                 if not supplied:
