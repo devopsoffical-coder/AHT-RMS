@@ -542,7 +542,7 @@ def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> Retu
         raise ValidationError("لا يمكن عكس مرتجع غير مرحّل.")
     if AuditLog.objects.filter(entity_type="return", entity_id=header.pk, action="reversed").exists():
         raise ValidationError("تم عكس هذا المرتجع مسبقًا.")
-    if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exists():
+    if ReturnLine.objects.filter(source_customer_return_line__return_header=header).exclude(return_header__status__in=("cancelled", "rejected")).exists():
         raise ValidationError("يوجد مرتجع مورد مرتبط بهذا المرتجع؛ صحح المستندات التابعة أولًا.")
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM return_settlements WHERE return_id = %s", [header.pk])
