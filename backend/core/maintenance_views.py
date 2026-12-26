@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import subprocess
@@ -7,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from django.contrib.auth.decorators import login_required
+from django.core.management.base import CommandError
 from django.http import FileResponse, JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
@@ -16,6 +18,7 @@ from .management.commands.rms_maintenance import sha256_file, verified_backup
 
 BACKUP_DIR = Path(os.getenv("RMS_BACKUP_DIR", "/backups")).resolve()
 JOB_DIR = BACKUP_DIR / "jobs"
+logger = logging.getLogger(__name__)
 
 
 def _admin(request):
@@ -46,7 +49,7 @@ def maintenance_backups(request):
             ):
                 continue
             filename = data.get("file")
-            if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".dump"):
+            if not isinstance(filename, str) or filename != f"{path.stem}.dump":
                 continue
             dump_path = (BACKUP_DIR / filename).resolve()
             if dump_path.parent != BACKUP_DIR or not dump_path.is_file():
@@ -120,7 +123,8 @@ def maintenance_start(request):
         temp_path.replace(job_path)
         subprocess.Popen(args, cwd=Path(__file__).resolve().parents[1], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError):
+        logger.exception("Failed to start maintenance job %s", job_id)
         lock_path.unlink(missing_ok=True)
         job_path.unlink(missing_ok=True)
         (JOB_DIR / f"{job_id}.tmp").unlink(missing_ok=True)
@@ -135,8 +139,54 @@ def maintenance_download(request, backup_id):
         return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
     try:
         manifest, dump_path = verified_backup(backup_id)
-    except Exception as exc:
+    except CommandError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
+    except OSError:
+        logger.exception("Failed to download backup %s", backup_id)
+        return JsonResponse({"error": "تعذر قراءة ملف النسخة."}, status=500)
     response = FileResponse(dump_path.open("rb"), as_attachment=True, filename=f"AHT-RMS-{backup_id}.dump")
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@login_required
+@csrf_protect
+@require_POST
+def maintenance_delete(request, backup_id):
+    if not _admin(request):
+        return JsonResponse({"error": "هذه الوظيفة متاحة لمدير النظام فقط."}, status=403)
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}", backup_id):
+        return JsonResponse({"error": "معرف النسخة غير صالح."}, status=400)
+    try:
+        payload = json.loads(request.body or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "الطلب غير صالح."}, status=400)
+    if not isinstance(payload, dict) or payload.get("confirmation") != backup_id:
+        return JsonResponse({"error": "تأكيد حذف النسخة غير صحيح."}, status=400)
+    lock_path = BACKUP_DIR / ".maintenance.lock"
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return JsonResponse({"error": "هناك عملية صيانة أخرى قيد التنفيذ."}, status=409)
+    except OSError:
+        logger.exception("Failed to acquire maintenance lock")
+        return JsonResponse({"error": "تعذر حجز عملية الحذف."}, status=500)
+    try:
+        os.close(fd)
+        manifest_path = BACKUP_DIR / f"{backup_id}.json"
+        dump_path = BACKUP_DIR / f"{backup_id}.dump"
+        if not manifest_path.is_file() or not dump_path.is_file():
+            return JsonResponse({"error": "النسخة غير موجودة."}, status=404)
+        # Remove the dump first; an interrupted deletion must never leave a listed
+        # backup that points to a missing or incomplete dump.
+        dump_path.unlink()
+        manifest_path.unlink()
+    except OSError:
+        logger.exception("Failed to delete backup %s", backup_id)
+        return JsonResponse({"error": "تعذر حذف النسخة بالكامل. حدّث القائمة."}, status=500)
+    finally:
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Failed to release maintenance lock")
+    return JsonResponse({"deleted": backup_id})
