@@ -397,7 +397,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                             raise ValidationError("قطعة العميل المصدر البديلة غير متاحة لهذا المورد.")
                     if new_status == "accepted" and old_status != "accepted":
                         source = ReturnLine.objects.get(pk=line.source_customer_return_line_id)
-                        if not available_supplier_source_pieces(source, header.supplier_id, exclude_line_id=line.pk).filter(pk=piece.source_customer_piece_id).exists():
+                        if not available_supplier_source_pieces(source, header.supplier_id, exclude_line_id=line.pk).filter(pk=new_source_id).exists():
                             raise ValidationError("قطعة العميل المصدر لم تعد متاحة لهذا المورد.")
                 elif new_status == "accepted" and old_status != "accepted":
                     if piece.consumption_type not in ("manual", "percent", "fixed") or piece.consumption_amount is None:
@@ -406,7 +406,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 piece.inspection_status = new_status
                 piece.rejection_reason = new_piece_reason
                 piece.source_customer_piece_id = new_source_id
-                piece.save(update_fields=["inspection_status", "rejection_reason", "source_customer_piece"])
+                update_fields = ["inspection_status", "rejection_reason"]
+                if new_source_id != old_source_id:
+                    update_fields.append("source_customer_piece")
+                piece.save(update_fields=update_fields)
                 piece_audit.append({"id": piece.pk,
                                     "old_source_customer_piece_id": old_source_id,
                                     "source_customer_piece_id": piece.source_customer_piece_id,
