@@ -997,22 +997,26 @@ class ReturnDetailAPIView(APIView):
             old_no, new_no = old_no.strip(), new_no.strip()
             if old_no == new_no:
                 return _error("لم يتغير رقم الفاتورة.")
+            try:
+                reference_date = date.fromisoformat(str(request.data.get("original_invoice_date") or ""))
+            except ValueError:
+                return _error("تاريخ الفاتورة الأصلية مطلوب.")
             rows = ReturnLine.objects.select_for_update().filter(
-                return_header=header, original_invoice_line_id__isnull=True, external_invoice_no=old_no)
+                return_header=header, original_invoice_line_id__isnull=True, external_invoice_no=old_no,
+                original_invoice_date=reference_date)
             if not rows.exists():
                 return _error("لم يتم العثور على الفاتورة الخارجية.")
-            dates = list(rows.values_list("original_invoice_date", flat=True).distinct())
             if ReturnLine.objects.filter(return_header=header, original_invoice_line_id__isnull=True,
-                                         external_invoice_no=new_no, original_invoice_date__in=dates).exists():
+                                         external_invoice_no=new_no, original_invoice_date=reference_date).exists():
                 return _error("رقم الفاتورة الجديد مستخدم لنفس التاريخ.")
             line_ids = list(rows.values_list("pk", flat=True))
             rows.update(external_invoice_no=new_no)
-            if header.external_invoice_no == old_no:
+            if header.external_invoice_no == old_no and header.original_invoice_date == reference_date:
                 header.external_invoice_no = new_no
                 header.save(update_fields=["external_invoice_no"])
             AuditLog.objects.create(entity_type="return", entity_id=header.pk, action="admin_external_reference_corrected",
                 details={"actor_id": request.user.pk, "reason": reason.strip(), "old_value": old_no,
-                         "new_value": new_no, "line_ids": line_ids})
+                         "new_value": new_no, "original_invoice_date": str(reference_date), "line_ids": line_ids})
             return Response(_return_data(header))
         if header.status not in ("received", "inspecting"):
             return _error("لا يمكن تعديل بيانات أمر المرتجع بعد حسابه أو اعتماده.")
