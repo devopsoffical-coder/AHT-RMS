@@ -917,6 +917,22 @@ def receive_supplier_credit_settlement(
     goods_lines: list[dict], idempotency_key: str,
 ):
     """Receive replacement goods and/or cash against an existing supplier credit."""
+    def positive_id(value, label):
+        if isinstance(value, bool):
+            raise ValidationError(f"معرّف {label} غير صحيح.")
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, str) and value.isascii() and value.isdigit():
+            parsed = int(value)
+        else:
+            raise ValidationError(f"معرّف {label} غير صحيح.")
+        if parsed <= 0:
+            raise ValidationError(f"معرّف {label} يجب أن يكون موجبًا.")
+        return parsed
+
+    supplier_id = positive_id(supplier_id, "المورد")
+    if cash_amount and financial_account_id is not None:
+        financial_account_id = positive_id(financial_account_id, "الحساب المالي")
     if (not isinstance(idempotency_key, str) or not idempotency_key
             or idempotency_key != idempotency_key.strip() or len(idempotency_key) > 70):
         raise ValidationError("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 70 حرفًا.")
@@ -953,13 +969,13 @@ def receive_supplier_credit_settlement(
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
+        item_id = positive_id(raw.get("item_id"), "الصنف")
+        warehouse_id = positive_id(raw.get("warehouse_id"), "المخزن")
         try:
-            item_id = int(raw.get("item_id"))
-            warehouse_id = int(raw.get("warehouse_id"))
             quantity = Decimal(str(raw.get("quantity")))
             unit_cost = Decimal(str(raw.get("unit_cost")))
         except (TypeError, ValueError, InvalidOperation):
-            raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
+            raise ValidationError("بيانات الكمية أو التكلفة غير صحيحة.")
         if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
             raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
         quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
