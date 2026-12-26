@@ -53,26 +53,34 @@ from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     CustomerBalanceTransaction, SupplierBalanceTransaction)
 
 
+
+def corrected_piece_consumption(*, piece, price, rule_id):
+    if piece.consumption_type == "manual":
+        amount = piece.consumption_amount
+    else:
+        if piece.elapsed_months is None:
+            raise ValidationError("مدة استهلاك القطعة غير موجودة.")
+        month = min(12, max(1, piece.elapsed_months))
+        tier = ItemConsumptionTier.objects.filter(
+            rule_id=rule_id, month_number=month).first()
+        if not tier or tier.value_type != piece.consumption_type:
+            raise ValidationError("تعذر استعادة سياسة استهلاك القطعة.")
+        amount = (money(price * tier.value / Decimal("100"))
+                  if tier.value_type == "percent"
+                  else min(money(tier.value), money(price)))
+    if amount is None or amount > price:
+        raise ValidationError("استهلاك القطعة يتجاوز السعر المصحح.")
+    return amount
+
+
 def corrected_price_amounts(*, quantity, price, calculation, pieces=()):
     gross = money(quantity * price)
     if calculation is None:
         return gross, Decimal("0.00"), gross
     if pieces:
-        consumption = Decimal("0.00")
-        for piece in pieces:
-            if piece.consumption_type == "manual":
-                amount = piece.consumption_amount
-            else:
-                month = min(12, max(1, piece.elapsed_months))
-                tier = ItemConsumptionTier.objects.filter(
-                    rule_id=calculation.policy_rule_id, month_number=month).first()
-                if not tier or tier.value_type != piece.consumption_type:
-                    raise ValidationError("تعذر استعادة سياسة استهلاك القطعة.")
-                amount = (money(price * tier.value / Decimal("100"))
-                          if tier.value_type == "percent" else min(money(tier.value), money(price)))
-            if amount is None or amount > price:
-                raise ValidationError("استهلاك القطعة يتجاوز السعر المصحح.")
-            consumption += amount
+        consumption = sum((corrected_piece_consumption(
+            piece=piece, price=price, rule_id=calculation.policy_rule_id
+        ) for piece in pieces), Decimal("0.00"))
     elif calculation.consumption_type == "manual":
         consumption = calculation.consumption_amount
     elif calculation.consumption_type == "percent":
@@ -142,6 +150,10 @@ def correct_posted_return_prices(*, return_id, changes, reason, actor_id, reques
         line.original_unit_price = price
         line.save(update_fields=["original_unit_price"])
         if calc:
+            for piece in pieces:
+                piece.consumption_amount = corrected_piece_consumption(
+                    piece=piece, price=price, rule_id=calc.policy_rule_id)
+                piece.save(update_fields=["consumption_amount"])
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
             calc.save(update_fields=["accepted_gross", "consumption_amount", "customer_due"])
     if not snapshots:
