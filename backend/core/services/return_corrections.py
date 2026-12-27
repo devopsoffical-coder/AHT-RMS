@@ -293,7 +293,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
     # The quantity-only endpoint cannot safely infer which pieces to add or release.
     if header.return_type == "purchase" and any(
         (values["accepted_quantity"] != lines[line_id].accepted_quantity
-         or values["rejected_quantity"] != lines[line_id].rejected_quantity) and not values.get("pieces")
+         or values["rejected_quantity"] != lines[line_id].rejected_quantity)
+        and not values.get("pieces") and line_id not in force_line_ids
         for line_id, values in normalized.items()
     ):
         raise ValidationError("تصحيح كميات مرتجع المورد يتطلب تحديد قطع العميل المصدر؛ استخدم تصحيح السعر فقط حاليًا.")
@@ -375,7 +376,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
                 raise ValidationError(
                     "لا يمكن تصحيح كمية مرتجع العميل دون تكلفة مخزون أصلية صالحة للصنف."
                 )
-            if ReturnPieceDetail.objects.filter(return_line=line).exists() and not piece_changes:
+            if (ReturnPieceDetail.objects.filter(return_line=line).exists()
+                    and not piece_changes and line_id not in force_line_ids):
                 raise ValidationError("تصحيح كمية الأصناف المسلسلة يتطلب تعديل فحص القطع أولاً.")
             if header.return_type == "purchase":
                 if not line.source_customer_return_line_id:
@@ -395,7 +397,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
-        if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0 and not piece_changes:
+        if (header.return_type == "sales" and old_quantity == 0 and new_quantity > 0
+                and not piece_changes and line_id not in force_line_ids):
             restore_zero_quantity_policy(line=line, calculation=calc)
         all_pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
             return_line=line).order_by("pk"))
@@ -753,7 +756,7 @@ def _new_sales_piece_snapshot(*, line, calculation, status, production_date,
         }
     if not calculation:
         raise ValidationError("نتيجة الحساب الأصلية غير موجودة للقطعة الجديدة.")
-    start_date = production_date if date_basis == "production" else line.original_invoice_date
+    start_date = production_date if date_basis == "production" else calculation.invoice_date_snapshot
     if not start_date:
         raise ValidationError("تاريخ بداية الاستهلاك غير متاح للقطعة الجديدة.")
     if start_date > calculation.calculation_date:
@@ -910,6 +913,10 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
             piece.delete()
 
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
+        used_source_ids = {
+            piece.source_customer_piece_id for piece in current_pieces
+            if piece.pk not in delete_ids and piece.source_customer_piece_id is not None
+        }
         for raw in operation["add_pieces"]:
             allowed = {
                 "status", "reason", "production_date", "consumption_date_basis",
@@ -942,6 +949,8 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
                 "consumption_rate_snapshot": None, "manual_reason": None,
             }
             if header.return_type == "sales":
+                if source_piece_id is not None:
+                    raise ValidationError("لا يمكن ربط قطعة مرتجع المبيعات بمصدر قطعة مورد.")
                 basis = raw.get("consumption_date_basis", "invoice")
                 if basis not in ("invoice", "production"):
                     raise ValidationError("أساس تاريخ الاستهلاك غير صالح.")
@@ -977,10 +986,13 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
                         or source_line.item_id != line.item_id
                         or source_line.return_header.warehouse_id != header.warehouse_id):
                     raise ValidationError("مصدر قطعة المورد لا يطابق الصنف أو المخزن.")
+                if source_piece_id in used_source_ids:
+                    raise ValidationError("قطعة العميل المصدر مكررة داخل التصحيح.")
                 if not available_supplier_source_pieces(
                     source_line, header.supplier_id, exclude_line_id=line.pk
                 ).filter(pk=source_piece_id).exists():
                     raise ValidationError("قطعة العميل المصدر غير متاحة لهذا المورد أو سبق تخصيصها.")
+                used_source_ids.add(source_piece_id)
                 source_piece = ReturnPieceDetail.objects.select_for_update().get(pk=source_piece_id)
                 if status == "accepted" and source_piece.inspection_status != "accepted":
                     raise ValidationError("لا يمكن قبول قطعة مورد إذا كانت قطعة العميل المصدر مرفوضة.")
