@@ -41,22 +41,57 @@ if ((Split-Path $mediaPath -Leaf) -cne "media-$timestamp") {
 $manifestPath = Join-Path (Split-Path $dumpPath -Parent) "manifest-$timestamp.json"
 if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Matching backup manifest is missing: $manifestPath" }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-if ([string]$manifest.database -cne $db) { throw "Backup database '$($manifest.database)' does not match configured database '$db'." }
+if ($null -eq $manifest -or [string]$manifest.database -cne $db) { throw "Backup database '$($manifest.database)' does not match configured database '$db'." }
+if ([string]$manifest.database_dump -cne $dumpLeaf) { throw "Manifest database dump name does not match the selected dump file." }
+if ([string]$manifest.media_folder -cne (Split-Path $mediaPath -Leaf)) { throw "Manifest media folder does not match the selected media folder." }
+
 $actualHash = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash
 if ($actualHash -cne [string]$manifest.database_dump_sha256) { throw "Database dump SHA-256 does not match its backup manifest. Restore refused." }
-$actualMediaCount = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -Force -ErrorAction SilentlyContinue).Count
-if ($actualMediaCount -ne [int]$manifest.media_file_count) { throw "Media file count does not match its backup manifest. Restore refused." }
+
+# Reject reparse points so the restore cannot follow links outside the selected backup.
+$mediaRootItem = Get-Item -LiteralPath $mediaPath -Force
+if ($mediaRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+  throw "Media backup folder cannot be a symbolic link or reparse point."
+}
+$mediaEntries = @(Get-ChildItem -LiteralPath $mediaPath -Force -Recurse)
+if (@($mediaEntries | Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint }).Count -gt 0) {
+  throw "Media backup contains a symbolic link or reparse point. Restore refused."
+}
+$actualMediaFiles = @($mediaEntries | Where-Object { -not $_.PSIsContainer })
+$actualMediaCount = $actualMediaFiles.Count
+if ($null -eq $manifest.media_file_count -or [long]$manifest.media_file_count -ne $actualMediaCount) {
+  throw "Media file count does not match its backup manifest. Restore refused."
+}
+
 $legacyMedia = [int]$manifest.media_integrity_version -ne 1
 if (-not $legacyMedia) {
+  if ($null -eq $manifest.media_files) { throw "Media integrity inventory is missing. Restore refused." }
   $expected = @{}
-  foreach ($entry in @($manifest.media_files)) { if ($null -ne $entry) { $expected[[string]$entry.path] = $entry } }
+  foreach ($entry in @($manifest.media_files)) {
+    if ($null -eq $entry) { throw "Media inventory contains an invalid entry. Restore refused." }
+    $entryPath = [string]$entry.path
+    $parts = $entryPath.Split('/')
+    if ([string]::IsNullOrWhiteSpace($entryPath) -or $entryPath.StartsWith('/') -or
+        $entryPath.Contains('\') -or $entryPath.Contains(':') -or
+        @($parts | Where-Object { $_ -in @('', '.', '..') -or $_.StartsWith('.rms-media-') }).Count -gt 0) {
+      throw "Media inventory contains an unsafe path. Restore refused."
+    }
+    if ($null -eq $entry.size -or [long]$entry.size -lt 0 -or
+        [string]$entry.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
+      throw "Media inventory contains invalid integrity metadata. Restore refused."
+    }
+    if ($expected.ContainsKey($entryPath)) { throw "Media inventory contains a duplicate path. Restore refused." }
+    $expected[$entryPath] = $entry
+  }
   if ($expected.Count -ne $actualMediaCount) { throw "Media inventory count mismatch. Restore refused." }
   $mediaRoot = $mediaPath.TrimEnd('\', '/')
-  foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force)) {
+  foreach ($file in $actualMediaFiles) {
     $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\', '/').Replace('\', '/')
     if (-not $expected.ContainsKey($relative)) { throw "Unexpected media file: $relative. Restore refused." }
     $entry = $expected[$relative]
-    if ($file.Length -ne [long]$entry.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne [string]$entry.sha256) { throw "Media SHA-256 or size mismatch: $relative. Restore refused." }
+    if ($file.Length -ne [long]$entry.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne [string]$entry.sha256) {
+      throw "Media SHA-256 or size mismatch: $relative. Restore refused."
+    }
   }
 } else {
   Write-Warning "Legacy backup: media integrity can only be checked by file count, not by content hash."
