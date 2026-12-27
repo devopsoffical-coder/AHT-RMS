@@ -194,7 +194,9 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=(), original
 
 def supplier_corrected_amounts(*, quantity, price, calculation):
     """Supplier credit is always accepted quantity times unit price, never consumption."""
-    if calculation is not None:
+    if calculation is not None and (calculation.consumption_type is not None
+            or calculation.consumption_amount != Decimal("0.00")
+            or calculation.policy_rule_id is not None):
         raise ValidationError("مرتجع المورد يحتوي على حساب استهلاك غير متوقع؛ راجع بياناته قبل التصحيح.")
     return corrected_price_amounts(quantity=quantity, price=price, calculation=None)
 
