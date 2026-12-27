@@ -55,7 +55,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not stop application services for a consistent backup." }
   }
 
-  docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
+  docker compose exec -T db pg_dump -U $user -d $db -Fc -f "/tmp/$dumpName"
   if ($LASTEXITCODE -ne 0) { throw "PostgreSQL custom-format backup failed." }
 
   docker compose cp "db:/tmp/$dumpName" $dumpPath
