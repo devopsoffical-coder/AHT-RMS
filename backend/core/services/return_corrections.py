@@ -642,7 +642,17 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if all_pieces and pieces:
                 corrected_piece_policy_metadata(pieces, calc, all_pieces)
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
-            calc.save(update_fields=["policy_rule_id", "applied_tier", "consumption_type", "consumption_rate_or_unit", "accepted_gross", "consumption_amount", "customer_due"])
+            if calc.consumption_type == "manual":
+                manual_reasons = sorted({
+                    piece.manual_reason.strip()
+                    for piece in pieces
+                    if piece.consumption_type == "manual" and piece.manual_reason and piece.manual_reason.strip()
+                })
+                if manual_reasons:
+                    calc.manual_reason = "؛ ".join(manual_reasons)
+            else:
+                calc.manual_reason = None
+            calc.save(update_fields=["policy_rule_id", "applied_tier", "consumption_type", "consumption_rate_or_unit", "accepted_gross", "consumption_amount", "customer_due", "manual_reason"])
         if piece_audit:
             final_piece_amounts = {piece.pk: piece.consumption_amount for piece in all_pieces}
             for audited_piece in piece_audit:
