@@ -1,6 +1,7 @@
 param(
   [string]$BackupRoot = "E:/المرتجعات/AHT-RMS-BACKUP",
-  [switch]$PassThru
+  [switch]$PassThru,
+  [System.IO.FileStream]$RestoreLock
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +32,21 @@ Get-Content ".env" | ForEach-Object {
 }
 $db = if ($values.POSTGRES_DB) { $values.POSTGRES_DB } else { "aht_rms" }
 $user = if ($values.POSTGRES_USER) { $values.POSTGRES_USER } else { "aht_rms" }
+
+# Serialize standalone backups with destructive restores. The restore caller
+# passes its already-held handle so its mandatory safety snapshot cannot deadlock.
+$backupLock = $null
+if ($null -eq $RestoreLock) {
+  $lockPath = Join-Path ([System.IO.Path]::GetTempPath()) "aht-rms-windows-restore.lock"
+  try {
+    $backupLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+  } catch {
+    throw "Another backup or restore is running. No backup was started."
+  }
+} elseif (-not $RestoreLock.CanRead) {
+  throw "The restore lock is not held."
+}
+try {
 
 $running = @(docker compose ps --services --status running)
 if ($LASTEXITCODE -ne 0) { throw "Could not inspect Docker Compose service status." }
@@ -129,3 +145,7 @@ Write-Host "Manifest includes the database SHA-256. Keep all three together and 
 
 # Machine-readable completion signal for restore; never emitted on failure.
 if ($PassThru) { [pscustomobject]@{ DumpFile = $dumpPath; MediaFolder = $mediaPath; ManifestFile = $manifestPath } }
+
+} finally {
+  if ($null -ne $backupLock) { $backupLock.Dispose() }
+}
