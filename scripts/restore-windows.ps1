@@ -173,7 +173,7 @@ if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services 
 # until the entire volume copy succeeds; no client can observe mixed generations.
 $mediaHelper = $null
 try {
-  $mediaHelper = (docker compose run -d --no-deps --entrypoint tail backend -f /dev/null | Select-Object -Last 1).Trim()
+  $mediaHelper = (docker compose run -d --no-deps --user root --entrypoint tail backend -f /dev/null | Select-Object -Last 1).Trim()
   if ($LASTEXITCODE -ne 0 -or $mediaHelper -notmatch '^[a-f0-9]{64}$') {
     throw "Could not start isolated media restore helper. Application services remain stopped."
   }
@@ -181,6 +181,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Could not clear media volume. Application services remain stopped." }
   docker cp "$mediaPath/." "${mediaHelper}:/app/media/"
   if ($LASTEXITCODE -ne 0) { throw "Media copy failed. Application services remain stopped; use the safety backup to recover." }
+  # docker cp creates root-owned files. Restore ownership so the unprivileged API
+  # can read, update and delete restored attachments.
+  docker exec $mediaHelper sh -c "chown -R appuser:appuser /app/media"
+  if ($LASTEXITCODE -ne 0) { throw "Could not restore media ownership. Application services remain stopped; use the safety backup to recover." }
 } finally {
   if ($mediaHelper -match '^[a-f0-9]{64}$') {
     docker rm -f $mediaHelper 2>$null | Out-Null
@@ -203,7 +207,10 @@ $healthy = $false
 while ((Get-Date) -lt $deadline) {
   try {
     $response = Invoke-WebRequest -UseBasicParsing -Uri $healthUrl -TimeoutSec 4
-    if ($response.StatusCode -eq 200) { $healthy = $true; break }
+    if ($response.StatusCode -eq 200) {
+      $health = $response.Content | ConvertFrom-Json
+      if ($health.status -eq "ok" -and $health.database -eq "connected") { $healthy = $true; break }
+    }
   } catch { Start-Sleep -Seconds 3 }
 }
 if (-not $healthy) {
