@@ -832,6 +832,11 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
         if prior.details.get("payload_hash") == payload_hash:
             return header
         raise ValidationError("مفتاح التصحيح مستخدم بالفعل لبيانات مختلفة.")
+    if AuditLog.objects.filter(
+        entity_type="return", entity_id=return_id,
+        action="price_corrected", details__request_key=request_key,
+    ).exists():
+        raise ValidationError("مفتاح التصحيح مستخدم بالفعل في تصحيح سابق من نوع آخر.")
     if header.status != "posted" or header.return_type not in ("sales", "purchase"):
         raise ValidationError("تصحيح القطع متاح للمرتجعات المرحّلة فقط.")
     lines = {
@@ -1067,7 +1072,7 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
             raise ValidationError("إجمالي أسباب رفض القطع يتجاوز 500 حرف.")
         line.requested_quantity = requested
         line.save(update_fields=["requested_quantity"])
-        financial_changes[str(line_id)] = {
+        financial_changes[line_id] = {
             "accepted_quantity": str(accepted), "rejected_quantity": str(rejected),
             "original_unit_price": str(operation["original_unit_price"]),
             "rejection_reason": combined_reason or "",
