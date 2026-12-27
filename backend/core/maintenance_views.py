@@ -220,6 +220,11 @@ def maintenance_delete(request, backup_id):
         logger.exception("Failed to acquire maintenance lock")
         return JsonResponse({"error": "تعذر حجز عملية الحذف."}, status=500)
     try:
+        if (BACKUP_DIR / ".restore-pending").is_file():
+            return JsonResponse(
+                {"error": "لا يمكن حذف النسخ الاحتياطية أثناء وجود استعادة معلقة؛ احتفظ بنسخة الأمان حتى اكتمال المعالجة."},
+                status=409,
+            )
         manifest_path = BACKUP_DIR / f"{backup_id}.json"
         dump_path = BACKUP_DIR / f"{backup_id}.dump"
         if not manifest_path.is_file() or not dump_path.is_file():
