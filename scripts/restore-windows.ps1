@@ -173,7 +173,7 @@ if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services 
 # until the entire volume copy succeeds; no client can observe mixed generations.
 $mediaHelper = $null
 try {
-  $mediaHelper = (docker compose run -d --no-deps --entrypoint sleep backend 600 | Select-Object -Last 1).Trim()
+  $mediaHelper = (docker compose run -d --no-deps --entrypoint tail backend -f /dev/null | Select-Object -Last 1).Trim()
   if ($LASTEXITCODE -ne 0 -or $mediaHelper -notmatch '^[a-f0-9]{64}$') {
     throw "Could not start isolated media restore helper. Application services remain stopped."
   }
