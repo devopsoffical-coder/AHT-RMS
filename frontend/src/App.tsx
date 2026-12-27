@@ -177,6 +177,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [adminNotes, setAdminNotes] = useState("");
   const [adminNotesReason, setAdminNotesReason] = useState("");
   const [adminReferences, setAdminReferences] = useState<Record<string, {oldNo: string; date: string; value: string; reason: string}>>({});
+  const [postedPieceDrafts, setPostedPieceDrafts] = useState<Record<number, {inspection_status: string; rejection_reason: string; piece_code: string; production_date: string; manual_consumption_amount: string; manual_reason: string}>>({});
+  const [postedCorrectionReason, setPostedCorrectionReason] = useState("");
   const nextManualRowId = useRef(1);
   const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ rowId: 0, invoiceGroup: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -439,6 +441,47 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const isReturnLineEditable = (line: ReturnLine) =>
     !Number(line.accepted_quantity) && !Number(line.rejected_quantity) &&
     !line.pieces?.some(piece => piece.inspection_status !== "pending");
+
+  const savePostedPieceCorrections = async () => {
+    if (!selected || !postedCorrectionReason.trim()) return;
+    const changes: Record<string, unknown> = {};
+    for (const line of selected.lines) {
+      const pieces = line.pieces || [];
+      const edited = pieces.filter(piece => postedPieceDrafts[piece.id]);
+      if (!edited.length) continue;
+      const next = pieces.map(piece => ({...piece, ...(postedPieceDrafts[piece.id] || {})}));
+      const accepted = next.filter(piece => piece.inspection_status === "accepted").length;
+      const rejected = next.filter(piece => piece.inspection_status === "rejected").length;
+      const rejectionReason = next.filter(piece => piece.inspection_status === "rejected")
+        .map(piece => piece.rejection_reason?.trim()).filter(Boolean).join("؛ ");
+      changes[String(line.id)] = {
+        accepted_quantity: accepted.toFixed(3),
+        rejected_quantity: rejected.toFixed(3),
+        original_unit_price: line.original_unit_price,
+        rejection_reason: rejectionReason,
+        pieces: edited.map(piece => {
+          const draft = postedPieceDrafts[piece.id]!;
+          return {
+            id: piece.id,
+            status: draft.inspection_status,
+            reason: draft.inspection_status === "rejected" ? draft.rejection_reason.trim() : "",
+            piece_code: draft.piece_code.trim(),
+            production_date: draft.production_date || null,
+            ...(draft.manual_consumption_amount.trim() || draft.manual_reason.trim()
+              ? {manual_consumption_amount: draft.manual_consumption_amount, manual_reason: draft.manual_reason}
+              : {}),
+          };
+        }),
+      };
+    }
+    if (!Object.keys(changes).length) return;
+    await action("correct", {
+      changes, reason: postedCorrectionReason.trim(),
+      request_key: `ui-${crypto.randomUUID()}`,
+    });
+    setPostedPieceDrafts({});
+    setPostedCorrectionReason("");
+  };
 
   const savePieceDetails = async (line: ReturnLine, piece: NonNullable<ReturnLine["pieces"]>[number]) => {
     const draft = pieceEditDrafts[piece.id] || {
@@ -793,6 +836,36 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {selected.status === "inspecting" && hasPermission("change_returnheader") && <div className="form-grid"><label>تاريخ حساب الاستهلاك<input type="date" required value={consumptionCalculationDate} onChange={e=>{setPiecePreviews({});setPieceManualInputs(p=>Object.fromEntries(Object.entries(p).map(([id,value])=>[id,{...value,amount:"",reason:""}])));setConsumptionCalculationDate(e.target.value);}}/></label></div>}{selected.status === "inspecting" && hasPermission("change_returnheader") && <button className="primary" disabled={busy || !consumptionCalculationDate} onClick={() => { const manual: Record<string, { amount: string; reason: string; date_basis?: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); Object.entries(pieceManualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim() || value.date_basis) manual["piece:"+id] = value; }); void action("calculate", { manual_inputs: manual, calculation_date: consumptionCalculationDate }); }}>احتساب الاستهلاك والمستحقات</button>}
             {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
+            {selected.status === "posted" && isSuperuser && <section className="create-box">
+              <h3>تصحيح قطع المرتجع المرحّل</h3>
+              <p>عدّل حالة القطعة أو كودها أو تاريخ إنتاجها. كل تغيير يُسجل بسبب تصحيح مستقل ويُعاد احتساب الأرصدة وفق الحركات المقابلة.</p>
+              {selected.lines.filter(line => (line.pieces || []).length > 0).map(line => <div className="table-wrap" key={line.id}>
+                <h4>{line.item_name} · المطلوب {line.requested_quantity}</h4>
+                <table><thead><tr><th>كود القطعة</th><th>الحالة</th><th>سبب الرفض</th><th>تاريخ الإنتاج</th><th>استهلاك يدوي</th><th>سبب الاستهلاك اليدوي</th></tr></thead>
+                  <tbody>{(line.pieces || []).map(piece => {
+                    const draft = postedPieceDrafts[piece.id] || {
+                      inspection_status: piece.inspection_status,
+                      rejection_reason: piece.rejection_reason || "",
+                      piece_code: piece.piece_code,
+                      production_date: piece.production_date || "",
+                      manual_consumption_amount: "",
+                      manual_reason: "",
+                    };
+                    return <tr key={piece.id}>
+                      <td><input value={draft.piece_code} maxLength={15} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,piece_code:e.target.value}}))}/></td>
+                      <td><select value={draft.inspection_status} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,inspection_status:e.target.value}}))}><option value="accepted">مقبول</option><option value="rejected">مرفوض</option></select></td>
+                      <td><input value={draft.rejection_reason} maxLength={500} disabled={draft.inspection_status!=="rejected"} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,rejection_reason:e.target.value}}))}/></td>
+                      <td><input type="date" value={draft.production_date} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,production_date:e.target.value}}))}/></td>
+                      <td><input type="number" min="0" step="0.01" value={draft.manual_consumption_amount} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,manual_consumption_amount:e.target.value}}))}/></td>
+                      <td><input value={draft.manual_reason} maxLength={500} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,manual_reason:e.target.value}}))}/></td>
+                    </tr>;
+                  })}</tbody>
+                </table>
+              </div>)}
+              <div className="form-grid"><label>سبب تصحيح القطع<input maxLength={500} value={postedCorrectionReason} onChange={e=>setPostedCorrectionReason(e.target.value)}/></label>
+                <button className="primary" disabled={busy || !postedCorrectionReason.trim() || !Object.keys(postedPieceDrafts).length} onClick={()=>void savePostedPieceCorrections()}>حفظ تصحيح القطع والحسابات</button>
+              </div>
+            </section>}
             {isSuperuser && <div className="form-grid"><label>تصحيح ملاحظات المرتجع<textarea maxLength={5000} value={adminNotes} onChange={e=>setAdminNotes(e.target.value)}/></label><label>سبب تعديل الملاحظات<input maxLength={500} value={adminNotesReason} onChange={e=>setAdminNotesReason(e.target.value)}/></label><button className="secondary" disabled={busy || !adminNotesReason.trim() || adminNotes === (selected.notes || "")} onClick={()=>void editReturn({action:"admin_correct_notes",notes:adminNotes,reason:adminNotesReason})}>حفظ تصحيح الملاحظات</button></div>}
             {isSuperuser && Object.entries(adminReferences).map(([referenceKey, draft]) => <div className="form-grid" key={referenceKey}>
           <label>رقم الفاتورة الخارجية الحالي<input value={draft.oldNo} readOnly /></label><label>تاريخ الفاتورة<input value={draft.date} readOnly /></label>
