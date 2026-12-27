@@ -4,6 +4,8 @@ Validation helpers and the transactional posted-return correction service.
 """
 from decimal import Decimal, InvalidOperation
 import re
+import hashlib
+import json
 from django.core.exceptions import ValidationError
 
 QTY = Decimal("0.001")
@@ -219,11 +221,20 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
     if not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 50 or request_key != request_key.strip():
         raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا دون مسافات محيطة.")
+    try:
+        payload_hash = hashlib.sha256(json.dumps(
+            {"changes": changes, "reason": reason.strip(), "actor_id": actor_id},
+            sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError):
+        raise ValidationError("بيانات التصحيح غير قابلة للمعالجة.")
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
     prior = AuditLog.objects.filter(entity_type="return", entity_id=return_id,
         action="price_corrected", details__request_key=request_key).first()
     if prior:
-        raise ValidationError("مفتاح التصحيح مستخدم بالفعل؛ لا تعيد إرسال العملية.")
+        if prior.details.get("payload_hash") == payload_hash:
+            return header
+        raise ValidationError("مفتاح التصحيح مستخدم بالفعل لبيانات مختلفة.")
     if header.status != "posted":
         raise ValidationError("المرتجع غير مرحّل.")
     if header.return_type not in ("sales", "purchase"):
@@ -530,7 +541,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             "reference_no": header.return_no, "notes": reason.strip(),
             "idempotency_key": f"correction:{header.pk}:{request_key}"})
     AuditLog.objects.create(entity_type="return", entity_id=header.pk,
-        action="price_corrected", details={"request_key": request_key, "actor_id": actor_id,
+        action="price_corrected", details={"request_key": request_key, "payload_hash": payload_hash, "actor_id": actor_id,
         "reason": reason.strip(), "delta": str(delta), "stock_ids": stock_ids, "lines": snapshots})
     # Do not leave correction authorization active in an enclosing transaction.
     with connection.cursor() as cursor:
