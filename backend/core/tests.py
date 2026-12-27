@@ -2073,17 +2073,27 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
 
         with self.assertRaises(IntegrityError), transaction.atomic():
             ReturnLine.objects.filter(pk=line.pk).update(original_unit_price=Decimal("31"))
+        # First create a rejected quantity; changing only its reason afterwards
+        # must not reprice consumption or create another stock/ledger entry.
         correct_posted_return(return_id=header.pk, changes={line.pk: {
             "accepted_quantity": "1", "rejected_quantity": "1",
+            "rejection_reason": "فحص أولي",
+        }}, reason="إعادة الفحص", actor_id=1, request_key=f"quantity-{self.token}")
+        correction_count = CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment").count()
+        stock_count = StockMovement.objects.filter(
+            return_header=header, movement_type="adjustment").count()
+        historical_due = ReturnCalculation.objects.get(return_line=line).customer_due
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
             "rejection_reason": "إعادة فحص القطعة",
         }}, reason="تعديل سبب الرفض", actor_id=1, request_key=f"reason-{self.token}")
         line.refresh_from_db()
         self.assertEqual(line.rejection_reason, "إعادة فحص القطعة")
-        self.assertEqual(ReturnCalculation.objects.get(return_line=line).customer_due, Decimal("54"))
+        self.assertEqual(ReturnCalculation.objects.get(return_line=line).customer_due, historical_due)
         self.assertEqual(CustomerBalanceTransaction.objects.filter(
-            return_header=header, transaction_type="adjustment").count(), 1)
+            return_header=header, transaction_type="adjustment").count(), correction_count)
         self.assertEqual(StockMovement.objects.filter(
-            return_header=header, movement_type="adjustment").count(), 1)
+            return_header=header, movement_type="adjustment").count(), stock_count)
 
 
     def test_fully_rejected_posted_line_restores_consumption_policy(self):
