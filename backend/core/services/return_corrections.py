@@ -546,7 +546,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                         if not available_supplier_source_pieces(source, header.supplier_id, exclude_line_id=line.pk).filter(pk=new_source_id).exists():
                             raise ValidationError("قطعة العميل المصدر لم تعد متاحة لهذا المورد.")
                 elif new_status == "accepted" and old_status != "accepted":
-                    if piece.consumption_type not in ("manual", "percent", "fixed") or piece.consumption_amount is None:
+                    if recalculated_values is None and (
+                        piece.consumption_type not in ("manual", "percent", "fixed")
+                        or piece.consumption_amount is None
+                    ):
                         raise ValidationError("القطعة لا تحتوي على لقطة استهلاك تاريخية؛ لا يمكن إعادة قبولها تلقائيًا.")
                     newly_accepted.add(piece.pk)
                 piece.inspection_status = new_status
