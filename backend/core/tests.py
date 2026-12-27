@@ -2160,6 +2160,14 @@ class PostedReturnCorrectionPriceTests(SimpleTestCase):
             price=Decimal("150"), calculation=calc),
             (Decimal("300.00"), Decimal("30.00"), Decimal("270.00")))
 
+    def test_invalid_historical_rates_raise_validation_error(self):
+        from .services.return_corrections import corrected_price_amounts
+        for kind, rate in (("percent", None), ("percent", Decimal("101")),
+                           ("percent", Decimal("NaN")), ("fixed", Decimal("-1"))):
+            calc = SimpleNamespace(consumption_type=kind, consumption_rate_or_unit=rate)
+            with self.subTest(kind=kind, rate=rate), self.assertRaises(ValidationError):
+                corrected_price_amounts(quantity=Decimal("2"), price=Decimal("100"), calculation=calc)
+
     def test_manual_consumption_is_preserved(self):
         from .services.return_corrections import corrected_price_amounts
         calc = SimpleNamespace(manual_reason="reviewed", consumption_type="manual",
