@@ -144,8 +144,12 @@ if ($confirmation -cne $requiredConfirmation) {
 
 # Take a verified rollback snapshot of the current database and media before replacing anything.
 Write-Host "Creating an automatic safety backup of the current installation before restore..."
-& (Join-Path $PSScriptRoot "backup-windows.ps1")
-if ($LASTEXITCODE -ne 0) { throw "Safety backup failed. Restore was not started." }
+$safety = & (Join-Path $PSScriptRoot "backup-windows.ps1") -PassThru
+if ($null -eq $safety -or -not (Test-Path -LiteralPath $safety.DumpFile -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $safety.MediaFolder -PathType Container) -or
+    -not (Test-Path -LiteralPath $safety.ManifestFile -PathType Leaf)) {
+  throw "Safety backup did not produce all required artifacts. Restore was not started."
+}
 
 # Stop only running application services before replacing the database.
 # Record the full target set first because Compose may partially stop services and fail.
@@ -192,7 +196,11 @@ try {
   }
 }
 docker compose start backend
-if ($LASTEXITCODE -ne 0) { throw "Database and media restored, but backend did not start. Review logs before use." }
+if ($LASTEXITCODE -ne 0) {
+  docker compose stop frontend backend | Out-Null
+  if ($LASTEXITCODE -ne 0) { Write-Warning "Could not stop all application services after backend startup failed. Inspect docker compose ps immediately." }
+  throw "Database and media restored, but backend did not start. Application stop was attempted; review logs before use."
+}
 
 docker compose start frontend
 if ($LASTEXITCODE -ne 0) {
