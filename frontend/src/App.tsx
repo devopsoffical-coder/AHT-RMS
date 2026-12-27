@@ -195,6 +195,12 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [customerSources, setCustomerSources] = useState<CustomerReturnSource[]>([]);
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
   const selectedSupplierId = returnType === "purchase" ? (sourceMode === "invoice" ? invoice?.party_id : manualPartyId) : undefined;
+  useEffect(() => {
+    setPostedPieceAdds({});
+    setPostedPieceDeletes({});
+    setPostedPieceSetReason("");
+  }, [selected?.id]);
+
   useEffect(() => { let active = true; setSelectedSources({}); setCustomerSources([]); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(rows => { if (active) setCustomerSources(rows); }).catch(() => { if (active) setCustomerSources([]); }); } return () => { active = false; }; }, [returnType, warehouseId, selectedSupplierId]);
   useEffect(() => {
     let active = true;
