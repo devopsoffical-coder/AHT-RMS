@@ -191,5 +191,5 @@ Write-Host "Database and media restore completed and the health check passed."
 Write-Host "Verify login, return history, attachments, customer/supplier balances, and stock balances before returning the system to service."
 } finally {
   if ($stagingDump) { docker compose exec -T db sh -c "rm -f $stagingDump" 2>$null }
-  $restoreLock.Dispose()
+  if ($restoreLock) { $restoreLock.Dispose() }
 }
