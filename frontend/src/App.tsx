@@ -458,13 +458,13 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       setError("راجع الكميات والسعر: يجب أن تكون القيم غير سالبة ومجموع المقبول والمرفوض مساويًا للكمية المطلوبة.");
       return;
     }
-    const rejectionReason = line.pieces?.length ? (line.pieces.map(piece => pieceCorrectionDrafts[piece.id]?.status === "rejected" ? pieceCorrectionDrafts[piece.id].reason : pieceCorrectionDrafts[piece.id]?.status === "accepted" ? "" : piece.rejection_reason || "").filter(Boolean).join("؛ ").slice(0,500)) : draft.rejectionReason;
-    if (rejected > 0 && !rejectionReason.trim()) {
-      setError("اكتب سبب رفض الكمية المرفوضة قبل حفظ التصحيح.");
+    const rejectionReason = line.pieces?.length ? line.pieces.map(piece => pieceCorrectionDrafts[piece.id]?.status === "rejected" ? pieceCorrectionDrafts[piece.id].reason.trim() : pieceCorrectionDrafts[piece.id]?.status === "accepted" ? "" : (piece.rejection_reason || "").trim()).filter(Boolean).join("؛ ") : draft.rejectionReason.trim();
+    if (rejectionReason.length > 500) {
+      setError("مجموع أسباب رفض القطع يتجاوز 500 حرف. اختصر الأسباب قبل حفظ التصحيح.");
       return;
     }
-    if (line.pieces?.length && selected.return_type === "purchase" && (accepted !== Number(line.accepted_quantity) || rejected !== Number(line.rejected_quantity))) {
-      setError("لا يمكن تعديل كميات الصنف المسلسل من شاشة تصحيح السطر؛ صحح بيانات القطع أولًا.");
+    if (rejected > 0 && !rejectionReason.trim()) {
+      setError("اكتب سبب رفض الكمية المرفوضة قبل حفظ التصحيح.");
       return;
     }
     if (selected.return_type === "purchase" && !pieceChanges.length &&
@@ -833,7 +833,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                     {canEdit ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button>
                       {!line.source_invoice_id && <button className="secondary" disabled={busy || !canEditLine} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
                       <button className="secondary" disabled={busy || !canEditLine} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
-                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : postedEdit ? <><input aria-label="سبب التصحيح" maxLength={500} placeholder="سبب التصحيح" value={correction.reason} onChange={e=>updateCorrection("reason",e.target.value)}/>{line.pieces?.length ? <small>{selected.return_type==="purchase" ? "عدّل حالة القطع المرتبطة بمرتجع العميل وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح. لا يمكن إضافة قطعة مصدر جديدة من هذه الشاشة." : "عدّل حالة القطعة وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح."}</small> : selected.return_type==="purchase" ? <small>يمكن تصحيح السعر وسبب الرفض فقط؛ تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر.</small> : null}<button className="secondary" disabled={busy || !correction.reason.trim() || (correction.price===line.original_unit_price && correction.accepted===line.accepted_quantity && correction.rejected===line.rejected_quantity && correction.rejectionReason===(line.rejection_reason || "") && !hasPieceCorrections)} onClick={()=>void correctLine(line)}>حفظ التصحيح</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
+                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : postedEdit ? <><input aria-label="سبب التصحيح" maxLength={500} placeholder="سبب التصحيح" value={correction.reason} onChange={e=>updateCorrection("reason",e.target.value)}/>{line.pieces?.length ? <small>{selected.return_type==="purchase" ? "عدّل حالة القطع المرتبطة بمرتجع العميل وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح. يمكن إعادة قبول قطعة مرفوضة إذا كان مصدرها ما زال متاحًا؛ إضافة سجل قطعة جديد غير متاحة من هذه الشاشة." : "عدّل حالة القطعة وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح."}</small> : selected.return_type==="purchase" ? <small>يمكن تصحيح السعر وسبب الرفض فقط؛ تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر.</small> : null}<button className="secondary" disabled={busy || !correction.reason.trim() || (correction.price===line.original_unit_price && correction.accepted===line.accepted_quantity && correction.rejected===line.rejected_quantity && correction.rejectionReason===(line.rejection_reason || "") && !hasPieceCorrections)} onClick={()=>void correctLine(line)}>حفظ التصحيح</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
                   </td>
                 </tr>;
               })}
