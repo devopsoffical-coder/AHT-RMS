@@ -241,6 +241,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [loadedReportKey, setLoadedReportKey] = useState("");
   const reportRequest = useRef(0);
   const correctionRetry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const returnDetailRequest = useRef(0);
+  const loadedReturnId = useRef<number | null>(null);
   const reportKey = JSON.stringify([reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
   const reportCurrent = loadedReportKey === reportKey && reportFrom <= reportTo;
 
@@ -305,12 +307,16 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   }, [tab, loadStock, loadReports]);
 
   const openReturn = async (id: number) => {
+    const request = ++returnDetailRequest.current;
     setError("");
     try {
       const data = await api<ReturnDetail>(`/api/returns/${id}/`);
+      if (request !== returnDetailRequest.current) return;
+      const sameReturn = loadedReturnId.current === id;
+      loadedReturnId.current = id;
       setSelected(data);
-      setCorrectionDrafts(previous => selected?.id === id ? Object.fromEntries(Object.entries(previous).filter(([lineId]) => data.lines.some(line => line.id === Number(lineId)))) : {});
-      setPieceCorrectionDrafts(previous => selected?.id === id
+      setCorrectionDrafts(previous => sameReturn ? Object.fromEntries(Object.entries(previous).filter(([lineId]) => data.lines.some(line => line.id === Number(lineId)))) : {});
+      setPieceCorrectionDrafts(previous => sameReturn
         ? Object.fromEntries(Object.entries(previous).filter(([pieceId]) => data.lines.some(line => line.pieces?.some(piece => piece.id === Number(pieceId)))))
         : {});
       setReversalReason("");
@@ -326,7 +332,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       setManualInputs(initialManual); setPieceManualInputs({});
       setInspection(initialInspection);
       setPieceInspection(Object.fromEntries(data.lines.flatMap(line => (line.pieces || []).map(piece => [piece.id, { inspection_status: piece.inspection_status, rejection_reason: piece.rejection_reason || "" }]))));
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
+    } catch (e) {
+      if (request === returnDetailRequest.current) setError(e instanceof Error ? e.message : "تعذر فتح المرتجع.");
+    }
   };
 
   const loadInvoices = useCallback(async () => {
