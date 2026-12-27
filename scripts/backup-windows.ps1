@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $backupDrive -PathType Container)) {
 }
 New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
 
-$timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
+$timestamp = (Get-Date -Format "yyyyMMdd-HHmmss-fff") + "-" + [guid]::NewGuid().ToString("N")
 
 if (-not (Test-Path ".env" -PathType Leaf)) { throw "Missing .env file. Configure the application before taking a backup." }
 $values = @{}
