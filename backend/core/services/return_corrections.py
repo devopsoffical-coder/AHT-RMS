@@ -379,6 +379,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     raise ValidationError("قطعة التصحيح لا تتبع السطر.")
                 old_status, old_reason = piece.inspection_status, piece.rejection_reason
                 old_source_id = piece.source_customer_piece_id
+                old_consumption_amount = piece.consumption_amount
                 new_source_id = entry.get("source_customer_piece_id", old_source_id)
                 if "source_customer_piece_id" in entry:
                     if header.return_type != "purchase" or old_status != "rejected" or entry["status"] != "rejected":
@@ -415,7 +416,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                                     "old_source_customer_piece_id": old_source_id,
                                     "source_customer_piece_id": piece.source_customer_piece_id,
                                     "old_status": old_status, "new_status": new_status,
-                                    "old_reason": old_reason, "new_reason": new_piece_reason})
+                                    "old_reason": old_reason, "new_reason": new_piece_reason,
+                                    "old_consumption_amount": str(old_consumption_amount) if old_consumption_amount is not None else None,
+                                    "consumption_amount_after_status_change": str(piece.consumption_amount) if piece.consumption_amount is not None else None})
             pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
             rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
             if Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected:
