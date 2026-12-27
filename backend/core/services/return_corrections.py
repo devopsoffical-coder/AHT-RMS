@@ -3,6 +3,7 @@
 Validation helpers and the transactional posted-return correction service.
 """
 from decimal import Decimal, InvalidOperation
+from datetime import date
 import re
 import hashlib
 import json
@@ -73,7 +74,7 @@ def validate_correction(lines, changes):
                 raise ValidationError("لا يمكن تصحيح أكثر من 200 قطعة في العملية الواحدة.")
             seen = set()
             for entry in piece_changes:
-                if (not isinstance(entry, dict) or not {"id", "status", "reason"}.issubset(entry) or set(entry) - {"id", "status", "reason", "source_customer_piece_id", "piece_code"}
+                if (not isinstance(entry, dict) or not {"id", "status", "reason"}.issubset(entry) or set(entry) - {"id", "status", "reason", "source_customer_piece_id", "piece_code", "production_date"}
                         or isinstance(entry["id"], bool) or not isinstance(entry["id"], int) or entry["id"] <= 0
                         or entry["id"] in seen or ("source_customer_piece_id" in entry and (isinstance(entry["source_customer_piece_id"], bool) or not isinstance(entry["source_customer_piece_id"], int) or entry["source_customer_piece_id"] <= 0)) or not isinstance(entry["status"], str) or entry["status"] not in ("accepted", "rejected")
                         or not isinstance(entry["reason"], str) or len(entry["reason"].strip()) > 500
@@ -81,6 +82,12 @@ def validate_correction(lines, changes):
                         or (entry["status"] == "accepted" and entry["reason"].strip())
                         or ("piece_code" in entry and (not isinstance(entry["piece_code"], str) or not re.fullmatch(r"[0-9]{2}-[0-9]{2}-[0-9]{6}", entry["piece_code"])))):
                     raise ValidationError("بيانات فحص القطعة المصححة غير صالحة.")
+                if "production_date" in entry and entry["production_date"] is not None:
+                    try:
+                        if not isinstance(entry["production_date"], str) or date.fromisoformat(entry["production_date"]).isoformat() != entry["production_date"]:
+                            raise ValueError()
+                    except (TypeError, ValueError):
+                        raise ValidationError("تاريخ الإنتاج المصحح غير صالح.")
                 seen.add(entry["id"])
                 if "piece_code" in entry:
                     if entry["piece_code"] in corrected_codes:
@@ -427,6 +434,16 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 old_source_id = piece.source_customer_piece_id
                 old_code = piece.piece_code
                 new_code = entry.get("piece_code", old_code)
+                old_production_date = piece.production_date
+                raw_production_date = entry.get("production_date", old_production_date)
+                new_production_date = date.fromisoformat(raw_production_date) if isinstance(raw_production_date, str) else raw_production_date
+                if new_production_date != old_production_date:
+                    if header.return_type != "sales":
+                        raise ValidationError("تاريخ قطعة المورد مرتبط بمصدر مرتجع العميل.")
+                    if new_production_date and new_production_date > header.request_date:
+                        raise ValidationError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ المرتجع.")
+                    if piece.consumption_date_basis == "production" or (old_status == "rejected" and piece.consumption_type):
+                        raise ValidationError("لا يمكن تعديل تاريخ مرتبط بلقطة استهلاك تاريخية دون إعادة حساب موثقة.")
                 if new_code != old_code:
                     if (not re.fullmatch(r"[0-9]{2}-[0-9]{2}-[0-9]{6}", new_code)
                             or new_code[:5] != header.request_date.strftime("%y-%m")):
@@ -442,7 +459,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                         raise ValidationError("قطعة العميل المصدر مرتبطة بالفعل بقطعة أخرى في السطر.")
                 new_status = entry["status"]
                 new_piece_reason = entry["reason"].strip() or None
-                if old_status == new_status and old_reason == new_piece_reason and old_source_id == new_source_id and old_code == new_code:
+                if old_status == new_status and old_reason == new_piece_reason and old_source_id == new_source_id and old_code == new_code and old_production_date == new_production_date:
                     continue
                 if header.return_type == "purchase":
                     if not line.source_customer_return_line_id or not new_source_id:
@@ -461,13 +478,16 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     newly_accepted.add(piece.pk)
                 piece.inspection_status = new_status
                 piece.piece_code = new_code
+                piece.production_date = new_production_date
                 piece.rejection_reason = new_piece_reason
                 piece.source_customer_piece_id = new_source_id
-                update_fields = ["inspection_status", "rejection_reason", "piece_code"]
+                update_fields = ["inspection_status", "rejection_reason", "piece_code", "production_date"]
                 if new_source_id != old_source_id:
                     update_fields.append("source_customer_piece")
                 piece.save(update_fields=update_fields)
                 piece_audit.append({"id": piece.pk, "old_piece_code": old_code, "new_piece_code": new_code,
+                                    "old_production_date": str(old_production_date) if old_production_date else None,
+                                    "new_production_date": str(new_production_date) if new_production_date else None,
                                     "old_source_customer_piece_id": old_source_id,
                                     "source_customer_piece_id": piece.source_customer_piece_id,
                                     "old_status": old_status, "new_status": new_status,
