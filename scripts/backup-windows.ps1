@@ -1,5 +1,5 @@
 param(
-  [string]$BackupRoot = "E:\\المرتجعات\\AHT-RMS-BACKUP"
+  [string]$BackupRoot = "E:/المرتجعات/AHT-RMS-BACKUP"
 )
 
 $ErrorActionPreference = "Stop"
@@ -7,8 +7,12 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 
 if ([string]::IsNullOrWhiteSpace($BackupRoot)) { throw "BackupRoot cannot be empty." }
 $backupRoot = [System.IO.Path]::GetFullPath($BackupRoot)
-$projectRoot = [System.IO.Path]::GetFullPath((Get-Location).Path).TrimEnd("\\")
-if ($backupRoot.TrimEnd("\\").StartsWith($projectRoot + "\\", [System.StringComparison]::OrdinalIgnoreCase)) {
+$separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+$projectRoot = [System.IO.Path]::GetFullPath((Get-Location).Path).TrimEnd($separators)
+$normalizedBackupRoot = $backupRoot.TrimEnd($separators)
+$projectPrefix = $projectRoot + [System.IO.Path]::DirectorySeparatorChar
+if ($normalizedBackupRoot.Equals($projectRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+    $normalizedBackupRoot.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
   throw "BackupRoot must be outside the AHT RMS project folder."
 }
 $backupDrive = [System.IO.Path]::GetPathRoot($backupRoot)
