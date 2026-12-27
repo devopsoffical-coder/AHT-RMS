@@ -2181,6 +2181,12 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(piece.consumption_amount, Decimal("5.00"))
         self.assertEqual(calculation.customer_due, Decimal("15.00"))
         self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+            ).count(),
+            2,
+        )
+        self.assertEqual(
             AuditLog.objects.filter(
                 entity_type="return", entity_id=header.pk, action="price_corrected",
             ).count(),
