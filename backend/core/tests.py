@@ -2179,6 +2179,17 @@ class PostedReturnCorrectionValidationTests(SimpleTestCase):
 
 
 class PostedReturnCorrectionPriceTests(SimpleTestCase):
+    def test_supplier_credit_uses_gross_and_rejects_consumption_calculation(self):
+        from .services.return_corrections import supplier_corrected_amounts
+        self.assertEqual(supplier_corrected_amounts(
+            quantity=Decimal("2.000"), price=Decimal("125.50"), calculation=None),
+            (Decimal("251.00"), Decimal("0.00"), Decimal("251.00")))
+        self.assertEqual(supplier_corrected_amounts(
+            quantity=Decimal("0"), price=Decimal("125.50"), calculation=None)[2], Decimal("0.00"))
+        with self.assertRaises(ValidationError):
+            supplier_corrected_amounts(quantity=Decimal("2"), price=Decimal("100"),
+                                       calculation=SimpleNamespace(consumption_amount=Decimal("20")))
+
     def test_percentage_reprices_consumption(self):
         from .services.return_corrections import corrected_price_amounts
         calc = SimpleNamespace(manual_reason=None, consumption_type="percent",
