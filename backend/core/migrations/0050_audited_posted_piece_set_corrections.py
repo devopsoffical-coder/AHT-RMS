@@ -80,6 +80,11 @@ BEGIN
     'AND NEW.accepted_quantity >= 0',
     'AND NEW.requested_quantity > 0 AND NEW.accepted_quantity >= 0'
   );
+  updated_definition := replace(
+    updated_definition,
+    'AND NEW.accepted_quantity + NEW.rejected_quantity = NEW.requested_quantity',
+    'AND NEW.accepted_quantity + NEW.rejected_quantity <= NEW.requested_quantity'
+  );
   IF updated_definition = original_definition THEN
     RAISE EXCEPTION 'Could not locate the posted return-line correction guard';
   END IF;
