@@ -1,12 +1,14 @@
 param(
   [string]$BackupRoot = "E:/المرتجعات/AHT-RMS-BACKUP",
   [switch]$PassThru,
+  [switch]$LeaveStopped,
   [System.IO.FileStream]$RestoreLock
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
+if ($LeaveStopped -and $null -eq $RestoreLock) { throw "LeaveStopped is reserved for a restore holding the exclusive lock." }
 if ([string]::IsNullOrWhiteSpace($BackupRoot)) { throw "BackupRoot cannot be empty." }
 $backupRoot = [System.IO.Path]::GetFullPath($BackupRoot)
 $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
@@ -130,7 +132,7 @@ finally {
   }
   # Clean the temporary archive before restart errors can interrupt finally.
   docker compose exec -T db sh -c "rm -f '/tmp/$dumpName'" 2>$null
-  if ($stoppedForBackup.Count -gt 0) {
+  if ($stoppedForBackup.Count -gt 0 -and (-not $completed -or -not $LeaveStopped)) {
     docker compose start @stoppedForBackup
     if ($LASTEXITCODE -ne 0) {
       Write-Error "Backup operation ended, but one or more application services could not be restarted. Run docker compose ps and inspect logs."
