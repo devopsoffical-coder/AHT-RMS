@@ -251,7 +251,7 @@ def corrected_piece_policy_metadata(pieces, calculation, historical_pieces):
 
 
 @transaction.atomic
-def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, force_line_ids=()):
+def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, force_line_ids=(), previous_line_values=None):
     """Correct posted return lines and write compensating stock and ledger entries."""
     if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
         raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
@@ -287,6 +287,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         raise ValidationError("نوع المرتجع غير صالح.")
     lines = {line.pk: line for line in ReturnLine.objects.select_for_update()
              .filter(return_header=header).order_by("pk")}
+    previous_line_values = previous_line_values or {}
     normalized = validate_correction({k: (v.requested_quantity, v.accepted_quantity,
         v.rejected_quantity, v.original_unit_price) for k, v in lines.items()}, changes)
     # Supplier quantity changes require explicit allocation of source customer pieces.
@@ -336,7 +337,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
     for line_id, values in normalized.items():
         line = lines[line_id]
         price = values["original_unit_price"]
-        old_quantity = line.accepted_quantity
+        previous = previous_line_values.get(line_id, {})
+        old_quantity = previous.get("accepted_quantity", line.accepted_quantity)
+        old_rejected = previous.get("rejected_quantity", line.rejected_quantity)
+        old_reason = previous.get("rejection_reason", line.rejection_reason)
         new_quantity = values["accepted_quantity"]
         new_rejected = values["rejected_quantity"]
         new_reason = ((values.get("rejection_reason", line.rejection_reason) or "").strip() or None) if new_rejected else None
@@ -347,8 +351,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
             continue
         # A reason-only edit must never recalculate historical consumption using
         # a policy that may have changed since the return was posted.
-        if (price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, line.rejected_quantity) and not piece_changes:
-            old_reason = line.rejection_reason
+        if ((price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, old_rejected)
+                and not piece_changes and line_id not in force_line_ids):
             historical_due = ReturnCalculation.objects.select_for_update().filter(
                 return_line=line).values_list("customer_due", flat=True).first()
             if header.return_type == "sales" and historical_due is None:
@@ -606,7 +610,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
                 piece.save(update_fields=["consumption_amount"])
         if (not piece_audit
                 and (price, new_quantity, new_rejected, new_reason) == (
-                    line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason
+                    line.original_unit_price, old_quantity, old_rejected, old_reason
                 )
                 and line_id not in force_line_ids):
             continue
@@ -622,7 +626,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         old_due = calc.customer_due if calc else money(old_quantity * line.original_unit_price)
         delta += due - old_due
         snapshots.append({"piece_changes": piece_audit, "line_id": line_id, "old_price": str(line.original_unit_price),
-            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_rejected": str(line.rejected_quantity), "new_rejected": str(new_rejected), "old_rejection_reason": line.rejection_reason, "new_rejection_reason": new_reason, "old_due": str(old_due), "new_due": str(due)})
+            "new_price": str(price), "old_quantity": str(old_quantity), "new_quantity": str(new_quantity), "old_rejected": str(old_rejected), "new_rejected": str(new_rejected), "old_rejection_reason": old_reason, "new_rejection_reason": new_reason, "old_due": str(old_due), "new_due": str(due)})
         line.original_unit_price = price
         line.accepted_quantity = new_quantity
         line.rejected_quantity = new_rejected
@@ -913,6 +917,7 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
 
     piece_snapshots = []
     financial_changes = {}
+    previous_line_values = {}
     for line_id, operation in normalized_ops.items():
         line = lines[line_id]
         current_pieces = list(ReturnPieceDetail.objects.select_for_update()
@@ -1070,8 +1075,19 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
         combined_reason = "؛ ".join(reasons) or None
         if combined_reason and len(combined_reason) > 500:
             raise ValidationError("إجمالي أسباب رفض القطع يتجاوز 500 حرف.")
+        previous_line_values[line_id] = {
+            "requested_quantity": line.requested_quantity,
+            "accepted_quantity": line.accepted_quantity,
+            "rejected_quantity": line.rejected_quantity,
+            "rejection_reason": line.rejection_reason,
+        }
         line.requested_quantity = requested
-        line.save(update_fields=["requested_quantity"])
+        line.accepted_quantity = Decimal(accepted)
+        line.rejected_quantity = Decimal(rejected)
+        line.rejection_reason = combined_reason
+        line.save(update_fields=[
+            "requested_quantity", "accepted_quantity", "rejected_quantity", "rejection_reason",
+        ])
         financial_changes[line_id] = {
             "accepted_quantity": str(accepted), "rejected_quantity": str(rejected),
             "original_unit_price": str(operation["original_unit_price"]),
@@ -1081,6 +1097,7 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
     result = correct_posted_return(
         return_id=return_id, changes=financial_changes, reason=reason,
         actor_id=actor_id, request_key=request_key, force_line_ids=set(line_ids),
+        previous_line_values=previous_line_values,
     )
     AuditLog.objects.create(
         entity_type="return", entity_id=return_id, action="piece_set_corrected",
