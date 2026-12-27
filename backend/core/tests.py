@@ -2018,3 +2018,63 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.data["summary"]["total_returns"], 1)
         self.assertEqual(report.data["summary"]["accepted_quantity"], "1.000")
         self.assertEqual(report.data["summary"]["customer_due"], "18.00")
+
+
+    def test_admin_posted_return_price_correction_is_idempotent_through_api(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnActionAPIView
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="2.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"correction-post-{self.token}")
+
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        payload = {
+            "changes": {str(line.pk): {"original_unit_price": "22.00"}},
+            "reason": "تصحيح سعر موثق",
+            "request_key": f"price-fix-{self.token}",
+        }
+        factory = APIRequestFactory()
+        request = factory.post("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        first = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data["status"], "posted")
+
+        request = factory.post("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        repeated = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return", entity_id=header.pk, action="price_corrected",
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+            ).count(),
+            1,
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.original_unit_price, Decimal("22.00"))
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calculation.customer_due, Decimal("39.60"))
