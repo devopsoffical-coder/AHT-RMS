@@ -2020,6 +2020,56 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.data["summary"]["customer_due"], "18.00")
 
 
+    def test_posted_piece_production_date_correction_preserves_consumption_snapshot(self):
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        for month in (1, 2):
+            ItemConsumptionTier.objects.create(
+                rule=rule, month_number=month, value_type="percent", value="10")
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_id": self.invoice.pk,
+            "return_no": f"DATE-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [{"source_line_id": self.invoice_line.pk, "requested_quantity": "2",
+                       "pieces": [{"production_date": "2026-01-10"},
+                                  {"production_date": "2026-01-10"}]}],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        header_id = response.data["id"]
+        line = response.data["lines"][0]
+        first, second = line["pieces"]
+        inspect_return_pieces(return_id=header_id, line_id=line["id"], pieces=[
+            {"id": p["id"], "inspection_status": "accepted", "rejection_reason": ""}
+            for p in (first, second)])
+        calculate_return(return_id=header_id, calculation_date=date(2026, 2, 10),
+                         manual_inputs={f"piece:{first['id']}": {"date_basis": "invoice"},
+                                        f"piece:{second['id']}": {"date_basis": "production"}})
+        approve_return(return_id=header_id)
+        post_return(return_id=header_id, idempotency_key=f"post-date-{self.token}")
+        before = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
+                      .order_by("pk").values_list("consumption_amount", "elapsed_months"))
+        correct_posted_return(return_id=header_id, changes={line["id"]: {
+            "pieces": [{"id": first["id"], "production_date": "2026-01-11"}],
+        }}, reason="تصحيح تاريخ الإنتاج", actor_id=1, request_key=f"date-{self.token}")
+        self.assertEqual(ReturnPieceDetail.objects.get(pk=first["id"]).production_date,
+                         date(2026, 1, 11))
+        self.assertEqual(list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
+                              .order_by("pk").values_list("consumption_amount", "elapsed_months")), before)
+        with self.assertRaises(ValidationError):
+            correct_posted_return(return_id=header_id, changes={line["id"]: {
+                "pieces": [{"id": second["id"], "production_date": "2026-01-11"}],
+            }}, reason="تاريخ مرتبط بالاستهلاك", actor_id=1, request_key=f"date-block-{self.token}")
+        with self.assertRaises(ValidationError):
+            correct_posted_return(return_id=header_id, changes={line["id"]: {
+                "pieces": [{"id": first["id"], "production_date": "2026-02-11"}],
+            }}, reason="تاريخ مستقبلي", actor_id=1, request_key=f"date-future-{self.token}")
+        self.assertEqual(ReturnPieceDetail.objects.get(pk=second["id"]).production_date,
+                         date(2026, 1, 10))
+
     def test_posted_correction_is_audited_and_updates_stock_and_credit(self):
         from .services.return_corrections import correct_posted_return
 
