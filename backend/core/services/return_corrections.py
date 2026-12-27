@@ -150,10 +150,14 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=(), original
         ) for piece in pieces), Decimal("0.00"))
     elif calculation.consumption_type == "manual":
         consumption = calculation.consumption_amount
-    elif calculation.consumption_type == "percent":
-        consumption = money(gross * calculation.consumption_rate_or_unit / Decimal("100"))
-    elif calculation.consumption_type == "fixed":
-        consumption = min(gross, money(quantity * calculation.consumption_rate_or_unit))
+    elif calculation.consumption_type in ("percent", "fixed"):
+        rate = calculation.consumption_rate_or_unit
+        if (not isinstance(rate, Decimal) or not rate.is_finite() or rate < 0
+                or (calculation.consumption_type == "percent" and rate > Decimal("100"))):
+            raise ValidationError("لقطة معدل الاستهلاك التاريخية غير صالحة.")
+        consumption = (money(gross * rate / Decimal("100"))
+                       if calculation.consumption_type == "percent"
+                       else min(gross, money(quantity * rate)))
     elif calculation.consumption_type is None and calculation.consumption_amount == 0:
         consumption = Decimal("0.00")
     else:
