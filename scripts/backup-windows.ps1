@@ -58,6 +58,10 @@ try {
 
   docker compose exec -T db pg_dump -U $user -d $db -Fc -f "/tmp/$dumpName"
   if ($LASTEXITCODE -ne 0) { throw "PostgreSQL custom-format backup failed." }
+  # A successful dump command alone is not proof that the archive can be read.
+  # Check its table of contents before marking the safety backup complete.
+  docker compose exec -T db pg_restore --list "/tmp/$dumpName" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the newly created backup archive." }
 
   docker compose cp "db:/tmp/$dumpName" $dumpPath
   if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump from PostgreSQL container." }
