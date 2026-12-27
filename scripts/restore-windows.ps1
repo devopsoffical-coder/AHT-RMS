@@ -102,6 +102,16 @@ if ($LASTEXITCODE -ne 0 -or $running -notcontains "db") { throw "Start the AHT R
 docker compose exec -T db pg_isready -U $user -d $db
 if ($LASTEXITCODE -ne 0) { throw "Database container is not ready." }
 
+# Hold an exclusive lock for the entire destructive workflow, including health verification.
+# Keep the lock file in place; closing the handle releases the lock without a delete/recreate race.
+$lockPath = Join-Path ([System.IO.Path]::GetTempPath()) "aht-rms-windows-restore.lock"
+try {
+  $restoreLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+} catch {
+  throw "Another Windows restore is running or the restore lock is unavailable. No data was changed."
+}
+try {
+
 # Use a private staging archive for this invocation; concurrent preflights must never overwrite each other.
 $stagingDump = "/tmp/aht-rms-restore-$([guid]::NewGuid().ToString('N')).dump"
 
@@ -173,7 +183,9 @@ while ((Get-Date) -lt $deadline) {
 if (-not $healthy) {
   docker compose ps
   docker compose logs --tail 80 backend
-  throw "Restore commands completed, but the health check failed. Verify the database and media before use."
+  docker compose stop frontend backend | Out-Null
+  if ($LASTEXITCODE -ne 0) { Write-Warning "Could not stop all application services after failed health verification. Inspect docker compose ps immediately." }
+  throw "Restore commands completed, but the health check failed. Application stop was attempted; verify database and media before use."
 }
 
 docker compose exec -T db sh -c "rm -f $stagingDump" | Out-Null
@@ -324,3 +336,7 @@ if (-not $healthy) {
 docker compose exec -T db sh -c "rm -f $stagingDump" | Out-Null
 Write-Host "Database and media restore completed and the health check passed."
 Write-Host "Verify login, return history, attachments, customer/supplier balances, and stock balances before returning the system to service."
+
+} finally {
+  $restoreLock.Dispose()
+}
