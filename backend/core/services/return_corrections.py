@@ -897,11 +897,15 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
         source_ids_to_lock = list(ReturnPieceDetail.objects.filter(
             return_line_id__in=source_line_ids
         ).values_list("pk", flat=True))
-        source_ids_to_lock.extend(
-            raw.get("source_customer_piece_id")
-            for op in normalized_ops.values() for raw in op["add_pieces"]
-            if isinstance(raw, dict) and raw.get("source_customer_piece_id") is not None
-        )
+        for op in normalized_ops.values():
+            for raw in op["add_pieces"]:
+                if not isinstance(raw, dict):
+                    raise ValidationError("بيانات القطعة الجديدة غير صالحة.")
+                source_id = raw.get("source_customer_piece_id")
+                if source_id is not None:
+                    if isinstance(source_id, bool) or not isinstance(source_id, int) or source_id <= 0:
+                        raise ValidationError("معرّف قطعة العميل المصدر غير صالح.")
+                    source_ids_to_lock.append(source_id)
     advisory_ids = sorted(set(delete_ids + source_ids_to_lock))
     if advisory_ids:
         with connection.cursor() as cursor:
@@ -1050,6 +1054,9 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
                     raise ValidationError("قطعة العميل المصدر غير متاحة لهذا المورد أو سبق تخصيصها.")
                 used_source_ids.add(source_piece_id)
                 source_piece = ReturnPieceDetail.objects.select_for_update().get(pk=source_piece_id)
+                if production_date is not None and production_date != source_piece.production_date:
+                    raise ValidationError("تاريخ الإنتاج لا يطابق قطعة العميل المصدر.")
+                production_date = source_piece.production_date
                 if status == "accepted" and source_piece.inspection_status != "accepted":
                     raise ValidationError("لا يمكن قبول قطعة مورد إذا كانت قطعة العميل المصدر مرفوضة.")
                 supplier_id = header.supplier_id
