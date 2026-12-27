@@ -1221,6 +1221,22 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             request_key=f"piece-add-{self.token}",
         )
         self.assertEqual(result.status, "posted")
+        retry = correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "accepted", "reason": "", "consumption_date_basis": "invoice",
+            }]}},
+            reason="إضافة قطعة فاتت عند تسجيل المرتجع",
+            actor_id=123, request_key=f"piece-add-{self.token}",
+        )
+        self.assertEqual(retry.pk, header.pk)
+        with self.assertRaises(ValidationError):
+            correct_posted_return_piece_set(
+                return_id=header.pk,
+                changes={str(line.pk): {"add_pieces": [{"status": "rejected", "reason": "تالف"}]}},
+                reason="إضافة قطعة فاتت عند تسجيل المرتجع",
+                actor_id=123, request_key=f"piece-add-{self.token}",
+            )
         line.refresh_from_db()
         self.assertEqual(line.requested_quantity, Decimal("2.000"))
         self.assertEqual(line.accepted_quantity, Decimal("2.000"))
