@@ -1181,6 +1181,124 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
 
 
 
+    def test_audited_posted_customer_return_can_add_piece_and_reconcile_stock_and_credit(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+        )
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}],
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"piece-add-post-{self.token}")
+
+        result = correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "accepted", "reason": "", "consumption_date_basis": "invoice",
+            }]}},
+            reason="إضافة قطعة فاتت عند تسجيل المرتجع",
+            actor_id=123,
+            request_key=f"piece-add-{self.token}",
+        )
+        self.assertEqual(result.status, "posted")
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("2.000"))
+        self.assertEqual(line.accepted_quantity, Decimal("2.000"))
+        self.assertEqual(line.rejected_quantity, Decimal("0.000"))
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calculation.accepted_gross, Decimal("40.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculation.customer_due, Decimal("36.00"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 2)
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+            ).count(), 1,
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return", entity_id=header.pk, action="piece_set_corrected",
+            ).count(), 1,
+        )
+
+    def test_audited_posted_customer_return_can_delete_piece_with_compensating_entries(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        pieces = [
+            ReturnPieceDetail.objects.create(
+                return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+            ) for _ in range(2)
+        ]
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": item.pk, "inspection_status": "accepted"} for item in pieces],
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"piece-delete-post-{self.token}")
+
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"delete_piece_ids": [pieces[0].pk]}},
+            reason="حذف قطعة مكررة من المرتجع",
+            actor_id=123,
+            request_key=f"piece-delete-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("1.000"))
+        self.assertEqual(line.accepted_quantity, Decimal("1.000"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calculation.accepted_gross, Decimal("20.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
+        self.assertEqual(calculation.customer_due, Decimal("18.00"))
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+                direction=-1,
+            ).count(), 1,
+        )
+        audit = AuditLog.objects.get(
+            entity_type="return", entity_id=header.pk, action="piece_set_corrected",
+        )
+        self.assertEqual(audit.details["pieces"][0]["operation"], "delete")
+        self.assertEqual(audit.details["pieces"][0]["piece_id"], pieces[0].pk)
+
+
 class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def setUp(self):
         super().setUp()
