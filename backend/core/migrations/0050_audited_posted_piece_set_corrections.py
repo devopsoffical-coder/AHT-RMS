@@ -83,7 +83,7 @@ BEGIN
   updated_definition := replace(
     updated_definition,
     'AND NEW.accepted_quantity + NEW.rejected_quantity = NEW.requested_quantity',
-    'AND NEW.accepted_quantity + NEW.rejected_quantity <= NEW.requested_quantity'
+    'AND (NEW.accepted_quantity + NEW.rejected_quantity = NEW.requested_quantity OR (NEW.requested_quantity > 0 AND EXISTS (SELECT 1 FROM audit_logs WHERE entity_type = ''return'' AND entity_id = v_return_id AND action = ''correction_started'' AND details->>''request_key'' = current_setting(''aht_rms.correction_key'', true) AND details ? ''piece_set_payload_hash'')))'
   );
   IF updated_definition = original_definition THEN
     RAISE EXCEPTION 'Could not locate the posted return-line correction guard';
