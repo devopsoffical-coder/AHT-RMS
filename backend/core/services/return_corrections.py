@@ -120,7 +120,7 @@ from django.db.models import Sum
 from .returns import _months_elapsed, money, supplier_source_quantity, available_supplier_source_pieces
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     ReturnCalculation, ReturnPieceDetail, ItemConsumptionRule, ItemConsumptionTier,
-    CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse)
+    CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse, ItemSupplierLink)
 
 
 
@@ -251,7 +251,7 @@ def corrected_piece_policy_metadata(pieces, calculation, historical_pieces):
 
 
 @transaction.atomic
-def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
+def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, force_line_ids=()):
     """Correct posted return lines and write compensating stock and ledger entries."""
     if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
         raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
@@ -601,7 +601,11 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if piece.pk in newly_accepted and piece.pk not in recalculated_piece_ids:
                 piece.consumption_amount = corrected_piece_consumption(piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
-        if not piece_audit and (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
+        if (not piece_audit
+                and (price, new_quantity, new_rejected, new_reason) == (
+                    line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason
+                )
+                and line_id not in force_line_ids):
             continue
         price_changed = price != line.original_unit_price
         if header.return_type == "purchase":
@@ -720,6 +724,317 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                        [previous_correction_key])
     return header
 
+
+
+def _new_piece_code(request_date):
+    period = request_date.strftime("%y-%m")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO return_piece_code_sequences(period,last_number) VALUES (%s,1)
+               ON CONFLICT(period) DO UPDATE
+               SET last_number=return_piece_code_sequences.last_number+1
+               WHERE return_piece_code_sequences.last_number < 999999
+               RETURNING last_number""",
+            [period],
+        )
+        row = cursor.fetchone()
+    if not row:
+        raise ValidationError("تم استنفاد أكواد القطع لهذا الشهر.")
+    return f"{period}-{row[0]:06d}"
+
+
+def _new_sales_piece_snapshot(*, line, calculation, status, production_date,
+                              date_basis, manual_amount=None, manual_reason=None):
+    if status != "accepted":
+        return {
+            "consumption_date_basis": date_basis, "elapsed_months": None,
+            "consumption_type": None, "consumption_amount": None,
+            "consumption_rate_snapshot": None, "manual_reason": None,
+        }
+    if not calculation:
+        raise ValidationError("نتيجة الحساب الأصلية غير موجودة للقطعة الجديدة.")
+    start_date = production_date if date_basis == "production" else line.original_invoice_date
+    if not start_date:
+        raise ValidationError("تاريخ بداية الاستهلاك غير متاح للقطعة الجديدة.")
+    if start_date > calculation.calculation_date:
+        raise ValidationError("تاريخ بداية الاستهلاك لا يمكن أن يكون بعد تاريخ الحساب.")
+    if date_basis == "production" and production_date is None:
+        raise ValidationError("تاريخ الإنتاج مطلوب عند اختيار تاريخ الإنتاج أساسًا للاستهلاك.")
+    elapsed = _months_elapsed(start_date, calculation.calculation_date)
+    if calculation.policy_rule_id is None:
+        return {
+            "consumption_date_basis": date_basis, "elapsed_months": elapsed,
+            "consumption_type": "fixed", "consumption_amount": Decimal("0.00"),
+            "consumption_rate_snapshot": Decimal("0.0000"), "manual_reason": None,
+        }
+    if elapsed > 12:
+        try:
+            if isinstance(manual_amount, bool) or manual_amount is None:
+                raise ValueError()
+            amount = Decimal(str(manual_amount))
+            if not amount.is_finite() or amount < 0 or amount != amount.quantize(PRICE):
+                raise ValueError()
+            amount = amount.quantize(PRICE)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationError("القطعة المقبولة بعد 12 شهرًا تتطلب قيمة استهلاك يدوي صحيحة.")
+        if (amount > line.original_unit_price or not isinstance(manual_reason, str)
+                or not manual_reason.strip() or len(manual_reason.strip()) > 500):
+            raise ValidationError("قيمة وسبب الاستهلاك اليدوي مطلوبان ولا تتجاوز القيمة سعر القطعة.")
+        return {
+            "consumption_date_basis": date_basis, "elapsed_months": elapsed,
+            "consumption_type": "manual", "consumption_amount": amount,
+            "consumption_rate_snapshot": None, "manual_reason": manual_reason.strip(),
+        }
+    tier_number = min(12, max(1, elapsed))
+    tier = ItemConsumptionTier.objects.filter(
+        rule_id=calculation.policy_rule_id, month_number=tier_number
+    ).first()
+    if not tier:
+        raise ValidationError(f"لا توجد شريحة استهلاك تاريخية للشهر {tier_number}.")
+    amount = (
+        money(line.original_unit_price * tier.value / Decimal("100"))
+        if tier.value_type == "percent"
+        else min(money(tier.value), money(line.original_unit_price))
+    )
+    return {
+        "consumption_date_basis": date_basis, "elapsed_months": elapsed,
+        "consumption_type": tier.value_type, "consumption_amount": amount,
+        "consumption_rate_snapshot": tier.value, "manual_reason": None,
+    }
+
+
+@transaction.atomic
+def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, request_key):
+    """Add/remove serialized pieces atomically, then reconcile posted stock and balances."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
+    if not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 50 or request_key != request_key.strip():
+        raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا دون مسافات محيطة.")
+    if not isinstance(changes, dict) or not changes or len(changes) > 200:
+        raise ValidationError("بيانات تصحيح القطع غير صالحة.")
+    try:
+        payload_hash = hashlib.sha256(json.dumps(
+            {"changes": changes, "reason": reason.strip(), "actor_id": actor_id},
+            sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError):
+        raise ValidationError("بيانات تصحيح القطع غير قابلة للمعالجة.")
+
+    header = ReturnHeader.objects.select_for_update().get(pk=return_id)
+    prior = AuditLog.objects.filter(
+        entity_type="return", entity_id=return_id,
+        action="piece_set_corrected", details__request_key=request_key,
+    ).first()
+    if prior:
+        if prior.details.get("payload_hash") == payload_hash:
+            return header
+        raise ValidationError("مفتاح التصحيح مستخدم بالفعل لبيانات مختلفة.")
+    if header.status != "posted" or header.return_type not in ("sales", "purchase"):
+        raise ValidationError("تصحيح القطع متاح للمرتجعات المرحّلة فقط.")
+    lines = {
+        line.pk: line for line in ReturnLine.objects.select_for_update()
+        .filter(return_header=header).order_by("pk")
+    }
+    normalized_ops = {}
+    line_ids = []
+    total_ops = 0
+    for raw_line_id, operation in changes.items():
+        try:
+            line_id = int(raw_line_id)
+        except (TypeError, ValueError):
+            raise ValidationError("معرّف سطر التصحيح غير صالح.")
+        if line_id not in lines or not isinstance(operation, dict) or set(operation) - {
+            "add_pieces", "delete_piece_ids", "original_unit_price"
+        }:
+            raise ValidationError("بيانات عمليات القطع غير صالحة.")
+        additions = operation.get("add_pieces", [])
+        deletions = operation.get("delete_piece_ids", [])
+        if not isinstance(additions, list) or not isinstance(deletions, list):
+            raise ValidationError("قوائم إضافة وحذف القطع غير صالحة.")
+        if len(additions) + len(deletions) == 0:
+            raise ValidationError("يجب تحديد قطع للإضافة أو الحذف.")
+        total_ops += len(additions) + len(deletions)
+        if total_ops > 200:
+            raise ValidationError("لا يمكن إضافة أو حذف أكثر من 200 قطعة في العملية الواحدة.")
+        if len(set(deletions)) != len(deletions) or any(
+            isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            for value in deletions
+        ):
+            raise ValidationError("معرّفات القطع المطلوب حذفها غير صالحة أو مكررة.")
+        normalized_ops[line_id] = {
+            "add_pieces": additions, "delete_piece_ids": deletions,
+            "original_unit_price": operation.get("original_unit_price", lines[line_id].original_unit_price),
+        }
+        line_ids.append(line_id)
+
+    if header.return_type == "sales":
+        delete_ids = [piece_id for op in normalized_ops.values() for piece_id in op["delete_piece_ids"]]
+        if delete_ids and ReturnPieceDetail.objects.filter(source_customer_piece_id__in=delete_ids).exists():
+            raise ValidationError("لا يمكن حذف قطعة عميل مرتبطة بقطعة مرتجع مورد؛ راجع تخصيصات المورد أولاً.")
+
+    AuditLog.objects.create(
+        entity_type="return", entity_id=return_id, action="correction_started",
+        details={"request_key": request_key, "actor_id": actor_id,
+                 "reason": reason.strip(), "line_ids": line_ids,
+                 "piece_set_payload_hash": payload_hash},
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('aht_rms.correction_key', true)")
+        previous_key = cursor.fetchone()[0] or ""
+        cursor.execute("SELECT set_config('aht_rms.correction_key', %s, true)", [request_key])
+
+    piece_snapshots = []
+    financial_changes = {}
+    for line_id, operation in normalized_ops.items():
+        line = lines[line_id]
+        current_pieces = list(ReturnPieceDetail.objects.select_for_update()
+                              .filter(return_line=line).order_by("pk"))
+        by_id = {piece.pk: piece for piece in current_pieces}
+        delete_ids = operation["delete_piece_ids"]
+        if any(piece_id not in by_id for piece_id in delete_ids):
+            raise ValidationError("قطعة الحذف لا تتبع سطر المرتجع المحدد.")
+        if len(current_pieces) - len(delete_ids) + len(operation["add_pieces"]) <= 0:
+            raise ValidationError("لا يمكن حذف جميع القطع من السطر؛ يجب أن يبقى سطر بقطعة واحدة على الأقل.")
+
+        for piece_id in delete_ids:
+            piece = by_id[piece_id]
+            if header.return_type == "purchase" and piece.source_customer_piece_id is None:
+                raise ValidationError("قطعة مرتجع المورد لا تحتوي على مصدر عميل صالح.")
+            piece_snapshots.append({
+                "operation": "delete", "line_id": line_id, "piece_id": piece.pk,
+                "piece_code": piece.piece_code, "status": piece.inspection_status,
+                "reason": piece.rejection_reason, "source_customer_piece_id": piece.source_customer_piece_id,
+                "production_date": piece.production_date.isoformat() if piece.production_date else None,
+                "consumption_amount": str(piece.consumption_amount) if piece.consumption_amount is not None else None,
+            })
+            piece.delete()
+
+        calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
+        for raw in operation["add_pieces"]:
+            allowed = {
+                "status", "reason", "production_date", "consumption_date_basis",
+                "manual_consumption_amount", "manual_reason", "source_customer_piece_id", "supplier_id",
+            }
+            if not isinstance(raw, dict) or set(raw) - allowed or raw.get("status") not in ("accepted", "rejected"):
+                raise ValidationError("بيانات القطعة الجديدة غير صالحة.")
+            status = raw["status"]
+            piece_reason = raw.get("reason", "")
+            if not isinstance(piece_reason, str) or len(piece_reason.strip()) > 500:
+                raise ValidationError("سبب القطعة الجديدة غير صالح.")
+            piece_reason = piece_reason.strip()
+            if (status == "rejected" and not piece_reason) or (status == "accepted" and piece_reason):
+                raise ValidationError("سبب الرفض مطلوب للقطعة المرفوضة فقط.")
+            production_date = raw.get("production_date")
+            if production_date is not None:
+                try:
+                    if not isinstance(production_date, str) or date.fromisoformat(production_date).isoformat() != production_date:
+                        raise ValueError()
+                    production_date = date.fromisoformat(production_date)
+                except (TypeError, ValueError):
+                    raise ValidationError("تاريخ إنتاج القطعة الجديدة غير صالح.")
+                if production_date > header.request_date:
+                    raise ValidationError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ المرتجع.")
+            supplier_id = raw.get("supplier_id")
+            source_piece_id = raw.get("source_customer_piece_id")
+            piece_values = {
+                "consumption_date_basis": None, "elapsed_months": None,
+                "consumption_type": None, "consumption_amount": None,
+                "consumption_rate_snapshot": None, "manual_reason": None,
+            }
+            if header.return_type == "sales":
+                basis = raw.get("consumption_date_basis", "invoice")
+                if basis not in ("invoice", "production"):
+                    raise ValidationError("أساس تاريخ الاستهلاك غير صالح.")
+                active_supplier_ids = list(ItemSupplierLink.objects.filter(
+                    item_id=line.item_id, is_active=True
+                ).values_list("supplier_id", flat=True))
+                if active_supplier_ids:
+                    if supplier_id is None and len(active_supplier_ids) == 1:
+                        supplier_id = active_supplier_ids[0]
+                    if supplier_id not in active_supplier_ids:
+                        raise ValidationError("اختر الشركة المسؤولة عن القطعة الجديدة من الشركات المرتبطة بالصنف.")
+                elif supplier_id is not None:
+                    raise ValidationError("لا يمكن ربط القطعة بشركة غير مرتبطة بالصنف.")
+                if status == "accepted":
+                    piece_values = _new_sales_piece_snapshot(
+                        line=line, calculation=calc, status=status,
+                        production_date=production_date, date_basis=basis,
+                        manual_amount=raw.get("manual_consumption_amount"),
+                        manual_reason=raw.get("manual_reason"),
+                    )
+                else:
+                    piece_values["consumption_date_basis"] = basis
+            else:
+                if not line.source_customer_return_line_id or not source_piece_id:
+                    raise ValidationError("إضافة قطعة مرتجع مورد تتطلب تحديد قطعة العميل المصدر.")
+                if supplier_id not in (None, header.supplier_id):
+                    raise ValidationError("الشركة الموردة للقطعة يجب أن تطابق المورد المحدد في المرتجع.")
+                source_line = ReturnLine.objects.select_related("return_header").get(
+                    pk=line.source_customer_return_line_id
+                )
+                if (source_line.return_header.return_type != "sales"
+                        or source_line.return_header.status != "posted"
+                        or source_line.item_id != line.item_id
+                        or source_line.return_header.warehouse_id != header.warehouse_id):
+                    raise ValidationError("مصدر قطعة المورد لا يطابق الصنف أو المخزن.")
+                if not available_supplier_source_pieces(
+                    source_line, header.supplier_id, exclude_line_id=line.pk
+                ).filter(pk=source_piece_id).exists():
+                    raise ValidationError("قطعة العميل المصدر غير متاحة لهذا المورد أو سبق تخصيصها.")
+                source_piece = ReturnPieceDetail.objects.select_for_update().get(pk=source_piece_id)
+                if status == "accepted" and source_piece.inspection_status != "accepted":
+                    raise ValidationError("لا يمكن قبول قطعة مورد إذا كانت قطعة العميل المصدر مرفوضة.")
+                supplier_id = header.supplier_id
+            piece = ReturnPieceDetail.objects.create(
+                return_line=line, piece_code=_new_piece_code(header.request_date),
+                original_invoice_line_id=line.original_invoice_line_id,
+                production_date=production_date, supplier_id=supplier_id,
+                inspection_status=status, rejection_reason=piece_reason or None,
+                source_customer_piece_id=source_piece_id, **piece_values,
+            )
+            piece_snapshots.append({
+                "operation": "add", "line_id": line_id, "piece_id": piece.pk,
+                "piece_code": piece.piece_code, "status": piece.inspection_status,
+                "reason": piece.rejection_reason, "source_customer_piece_id": piece.source_customer_piece_id,
+                "production_date": piece.production_date.isoformat() if piece.production_date else None,
+                "consumption_amount": str(piece.consumption_amount) if piece.consumption_amount is not None else None,
+            })
+
+        refreshed_pieces = list(ReturnPieceDetail.objects.filter(return_line=line).order_by("pk"))
+        requested = Decimal(len(refreshed_pieces))
+        if requested <= 0:
+            raise ValidationError("يجب أن يحتوي السطر على قطعة واحدة على الأقل.")
+        accepted = sum(piece.inspection_status == "accepted" for piece in refreshed_pieces)
+        rejected = sum(piece.inspection_status == "rejected" for piece in refreshed_pieces)
+        if any(piece.inspection_status not in ("accepted", "rejected") for piece in refreshed_pieces):
+            raise ValidationError("لا يمكن تصحيح سطر يحتوي على قطع غير مكتملة الفحص.")
+        reasons = [piece.rejection_reason.strip() for piece in refreshed_pieces
+                   if piece.inspection_status == "rejected" and piece.rejection_reason]
+        if rejected and len(reasons) != rejected:
+            raise ValidationError("كل قطعة مرفوضة يجب أن تحتوي على سبب رفض.")
+        combined_reason = "؛ ".join(reasons) or None
+        if combined_reason and len(combined_reason) > 500:
+            raise ValidationError("إجمالي أسباب رفض القطع يتجاوز 500 حرف.")
+        line.requested_quantity = requested
+        line.save(update_fields=["requested_quantity"])
+        financial_changes[str(line_id)] = {
+            "accepted_quantity": str(accepted), "rejected_quantity": str(rejected),
+            "original_unit_price": str(operation["original_unit_price"]),
+            "rejection_reason": combined_reason or "",
+        }
+
+    result = correct_posted_return(
+        return_id=return_id, changes=financial_changes, reason=reason,
+        actor_id=actor_id, request_key=request_key, force_line_ids=set(line_ids),
+    )
+    AuditLog.objects.create(
+        entity_type="return", entity_id=return_id, action="piece_set_corrected",
+        details={"request_key": request_key, "payload_hash": payload_hash,
+                 "actor_id": actor_id, "reason": reason.strip(), "pieces": piece_snapshots},
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('aht_rms.correction_key', %s, true)", [previous_key])
+    return result
 
 
 def corrected_stock_delta(*, return_type, old_quantity, new_quantity, current_stock):
