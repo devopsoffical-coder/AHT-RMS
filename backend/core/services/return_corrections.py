@@ -486,10 +486,23 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         line.rejection_reason = new_reason
         line.save(update_fields=["original_unit_price", "accepted_quantity", "rejected_quantity", "rejection_reason"])
         if calc:
+            audited_piece_ids = {entry["id"] for entry in piece_audit}
             for piece in pieces if price_changed else ():
+                previous_amount = piece.consumption_amount
                 piece.consumption_amount = corrected_piece_consumption(
                     piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
+                if piece.pk not in audited_piece_ids:
+                    piece_audit.append({
+                        "id": piece.pk, "old_piece_code": piece.piece_code,
+                        "new_piece_code": piece.piece_code,
+                        "old_source_customer_piece_id": piece.source_customer_piece_id,
+                        "source_customer_piece_id": piece.source_customer_piece_id,
+                        "old_status": piece.inspection_status, "new_status": piece.inspection_status,
+                        "old_reason": piece.rejection_reason, "new_reason": piece.rejection_reason,
+                        "old_consumption_amount": str(previous_amount) if previous_amount is not None else None,
+                        "consumption_amount_at_status_update": str(previous_amount) if previous_amount is not None else None,
+                    })
             if all_pieces and pieces:
                 corrected_piece_policy_metadata(pieces, calc, all_pieces)
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
