@@ -62,6 +62,7 @@ $dumpPath = Join-Path $backupRoot $dumpName
 $mediaPath = Join-Path $backupRoot "media-$timestamp"
 $manifestPath = Join-Path $backupRoot "manifest-$timestamp.json"
 $completed = $false
+$restartFailed = $false
 
 try {
   # Quiesce all application traffic so database and uploaded-file snapshots align.
@@ -131,16 +132,21 @@ finally {
     }
   }
   # Clean the temporary archive before restart errors can interrupt finally.
-  docker compose exec -T db sh -c "rm -f '/tmp/$dumpName'" 2>$null
+  try {
+    docker compose exec -T db sh -c "rm -f '/tmp/$dumpName'" 2>$null
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the temporary database archive from the container." }
+  } catch { Write-Warning "Could not remove the temporary database archive: $($_.Exception.Message)" }
   if ($stoppedForBackup.Count -gt 0 -and (-not $completed -or -not $LeaveStopped)) {
-    docker compose start @stoppedForBackup
-    if ($LASTEXITCODE -ne 0) {
-      Write-Error "Backup operation ended, but one or more application services could not be restarted. Run docker compose ps and inspect logs."
-    }
+    try {
+      docker compose start @stoppedForBackup
+      if ($LASTEXITCODE -ne 0) { $restartFailed = $true }
+    } catch { $restartFailed = $true }
+    if ($restartFailed) { Write-Warning "One or more application services could not be restarted. Run docker compose ps and inspect logs." }
   }
 }
 
 if (-not $completed) { throw "Backup did not complete. Check the error above and do not use partial backup files." }
+if ($restartFailed) { throw "Backup files were created, but application restart failed. Inspect Docker Compose status before using the system." }
 Write-Host "Backup completed: $dumpPath"
 Write-Host "Media copy: $mediaPath"
 Write-Host "Manifest includes the database SHA-256. Keep all three together and store a second copy on a separate disk."
