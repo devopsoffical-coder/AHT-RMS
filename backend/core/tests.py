@@ -2078,3 +2078,75 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(line.original_unit_price, Decimal("22.00"))
         calculation = ReturnCalculation.objects.get(return_line=line)
         self.assertEqual(calculation.customer_due, Decimal("39.60"))
+
+
+    def test_admin_production_date_correction_recalculates_historical_consumption(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnActionAPIView, _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=2, value_type="percent", value="20.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+            production_date=date(2026, 1, 10),
+        )
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}],
+        )
+        calculate_return(
+            return_id=header.pk,
+            manual_inputs={f"piece:{piece.pk}": {"date_basis": "production"}},
+            calculation_date=date(2026, 2, 10),
+        )
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"production-post-{self.token}")
+
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        payload = {
+            "changes": {
+                str(line.pk): {
+                    "pieces": [{
+                        "id": piece.pk, "status": "accepted", "reason": "",
+                        "production_date": "2025-12-10",
+                    }],
+                },
+            },
+            "reason": "تصحيح تاريخ الإنتاج",
+            "request_key": f"production-date-{self.token}",
+        }
+        request = APIRequestFactory().post("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        response = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        piece.refresh_from_db()
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(piece.production_date, date(2025, 12, 10))
+        self.assertEqual(piece.elapsed_months, 2)
+        self.assertEqual(piece.consumption_rate_snapshot, Decimal("20.0000"))
+        self.assertEqual(piece.consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculation.customer_due, Decimal("16.00"))
+        audit = AuditLog.objects.get(
+            entity_type="return", entity_id=header.pk, action="price_corrected",
+        )
+        piece_audit = audit.details["lines"][0]["piece_changes"][0]
+        self.assertEqual(piece_audit["old_consumption_amount"], "2.00")
+        self.assertEqual(piece_audit["final_consumption_amount"], "4.00")
