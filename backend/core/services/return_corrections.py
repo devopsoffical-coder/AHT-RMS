@@ -535,6 +535,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     if not snapshots:
         raise ValidationError("لم تتغير أي بيانات.")
     stock_ids = []
+    stock_balances = {}
     for item_id, quantity_delta in sorted(stock_deltas.items()):
         # Validate the net change across all lines of the same item, not each line
         # against the original balance independently.
@@ -551,12 +552,22 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         )
         corrected_stock_delta(return_type=header.return_type, old_quantity=Decimal("0"),
             new_quantity=quantity_delta, current_stock=current_stock)
-    for snapshot in snapshots:
+        stock_balances[item_id] = current_stock
+    # Preserve each line's historical unit cost, but post inbound adjustments first.
+    # A net-zero exchange must not temporarily drive stock below zero.
+    stock_snapshots = sorted(snapshots, key=lambda snapshot: (
+        -((Decimal(snapshot["new_quantity"]) - Decimal(snapshot["old_quantity"]))
+          * (1 if header.return_type == "sales" else -1)), snapshot["line_id"]))
+    for snapshot in stock_snapshots:
         quantity_delta = Decimal(snapshot["new_quantity"]) - Decimal(snapshot["old_quantity"])
         if not quantity_delta:
             continue
         line = lines[snapshot["line_id"]]
         signed = quantity_delta if header.return_type == "sales" else -quantity_delta
+        next_balance = stock_balances[line.item_id] + signed
+        if next_balance < 0 or next_balance >= Decimal("100000000000"):
+            raise ValidationError("الرصيد المرحلي للمخزون خارج الحدود المسموحة أثناء التصحيح.")
+        stock_balances[line.item_id] = next_balance
         movement = StockMovement.objects.create(
             warehouse_id=header.warehouse_id, item_id=line.item_id, return_header=header,
             movement_type="adjustment", quantity=abs(signed), direction=1 if signed > 0 else -1,
