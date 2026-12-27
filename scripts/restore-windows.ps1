@@ -169,16 +169,26 @@ if ($LASTEXITCODE -ne 0) { throw "Could not recreate the application database. A
 docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db $stagingDump
 if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services remain stopped; restore from the automatic safety backup if needed." }
 
-# Start the backend container before touching its named media volume. docker compose cp
-# requires a running service container; the previous stopped-container sequence could fail.
+# Restore media through an isolated one-off container. The API stays stopped
+# until the entire volume copy succeeds; no client can observe mixed generations.
+$mediaHelper = $null
+try {
+  $mediaHelper = (docker compose run -d --no-deps --entrypoint sleep backend 600 | Select-Object -Last 1).Trim()
+  if ($LASTEXITCODE -ne 0 -or $mediaHelper -notmatch '^[a-f0-9]{64}$') {
+    throw "Could not start isolated media restore helper. Application services remain stopped."
+  }
+  docker exec $mediaHelper sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
+  if ($LASTEXITCODE -ne 0) { throw "Could not clear media volume. Application services remain stopped." }
+  docker cp "$mediaPath/." "${mediaHelper}:/app/media/"
+  if ($LASTEXITCODE -ne 0) { throw "Media copy failed. Application services remain stopped; use the safety backup to recover." }
+} finally {
+  if ($mediaHelper -match '^[a-f0-9]{64}$') {
+    docker rm -f $mediaHelper 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove isolated media helper: $mediaHelper" }
+  }
+}
 docker compose start backend
-if ($LASTEXITCODE -ne 0) { throw "Database restored, but backend did not start. Review logs before restoring media." }
-
-# Clear stale media files in the mounted named volume, then copy the selected backup.
-docker compose exec -T backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
-if ($LASTEXITCODE -ne 0) { docker compose stop backend | Out-Null; throw "Could not clear the media volume safely. Backend stopped; keep the safety backup and inspect the media volume." }
-docker compose cp "$mediaPath/." "backend:/app/media/"
-if ($LASTEXITCODE -ne 0) { docker compose stop backend | Out-Null; throw "Database restored, but media restore failed. Backend stopped; keep the safety backup and resolve the media copy before use." }
+if ($LASTEXITCODE -ne 0) { throw "Database and media restored, but backend did not start. Review logs before use." }
 
 docker compose start frontend
 if ($LASTEXITCODE -ne 0) {
