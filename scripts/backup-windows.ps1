@@ -107,13 +107,14 @@ finally {
       }
     }
   }
+  # Clean the temporary archive before restart errors can interrupt finally.
+  docker compose exec -T db sh -c "rm -f '/tmp/$dumpName'" 2>$null
   if ($stoppedForBackup.Count -gt 0) {
     docker compose start @stoppedForBackup
     if ($LASTEXITCODE -ne 0) {
       Write-Error "Backup operation ended, but one or more application services could not be restarted. Run docker compose ps and inspect logs."
     }
   }
-  docker compose exec -T db sh -c "rm -f '/tmp/$dumpName'" 2>$null
 }
 
 if (-not $completed) { throw "Backup did not complete. Check the error above and do not use partial backup files." }
