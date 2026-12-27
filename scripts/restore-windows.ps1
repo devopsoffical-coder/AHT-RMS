@@ -31,7 +31,7 @@ if ($user -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,62}$') {
 $dumpPath = (Resolve-Path -LiteralPath $DumpFile).Path
 $mediaPath = (Resolve-Path -LiteralPath $MediaFolder).Path
 $dumpLeaf = Split-Path $dumpPath -Leaf
-if ($dumpLeaf -notmatch '^aht-rms-(\d{8}-\d{6}-\d{3}(?:-[0-9a-fA-F]{32})?)\.dump) {
+if ($dumpLeaf -notmatch '^aht-rms-(\d{8}-\d{6}-\d{3}(?:-[0-9a-fA-F]{32})?)\.dump$') {
   throw "Unsupported backup filename. Use a backup created by the current backup script."
 }
 $timestamp = $matches[1]
