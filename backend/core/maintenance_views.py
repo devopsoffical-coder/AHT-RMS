@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def acquire_maintenance_lock():
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     fd = os.open(BACKUP_DIR / '.maintenance.lock', os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
