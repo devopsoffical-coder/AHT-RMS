@@ -2050,6 +2050,9 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                                         f"piece:{second['id']}": {"date_basis": "production"}})
         approve_return(return_id=header_id)
         post_return(return_id=header_id, idempotency_key=f"post-date-{self.token}")
+        due_before = ReturnCalculation.objects.get(return_line_id=line["id"]).customer_due
+        ledger_before = CustomerBalanceTransaction.objects.filter(return_header_id=header_id).count()
+        stock_before = StockMovement.objects.filter(return_header_id=header_id).count()
         before = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
                       .order_by("pk").values_list("consumption_amount", "elapsed_months"))
         correct_posted_return(return_id=header_id, changes={line["id"]: {
@@ -2059,6 +2062,9 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                          date(2026, 1, 11))
         self.assertEqual(list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
                               .order_by("pk").values_list("consumption_amount", "elapsed_months")), before)
+        self.assertEqual(ReturnCalculation.objects.get(return_line_id=line["id"]).customer_due, due_before)
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(return_header_id=header_id).count(), ledger_before)
+        self.assertEqual(StockMovement.objects.filter(return_header_id=header_id).count(), stock_before)
         with self.assertRaises(ValidationError):
             correct_posted_return(return_id=header_id, changes={line["id"]: {
                 "pieces": [{"id": second["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
