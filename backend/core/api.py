@@ -30,7 +30,7 @@ from .services.returns import (
     receive_supplier_credit_settlement,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
-from .services.return_corrections import correct_posted_return
+from .services.return_corrections import correct_posted_return, correct_posted_return_piece_set
 
 
 def _error(message, status=400):
@@ -1341,13 +1341,23 @@ class ReturnActionAPIView(APIView):
                     if line_id in normalized_changes:
                         return _error("معرّفات أصناف التصحيح مكررة أو غير صالحة.")
                     normalized_changes[line_id] = values
-                result = correct_posted_return(
-                    return_id=header.pk,
-                    changes=normalized_changes,
-                    reason=request.data.get("reason"),
-                    actor_id=request.user.pk,
-                    request_key=request.data.get("request_key"),
+                reason = request.data.get("reason")
+                request_key = request.data.get("request_key")
+                has_piece_set_ops = any(
+                    isinstance(values, dict)
+                    and ("add_pieces" in values or "delete_piece_ids" in values)
+                    for values in normalized_changes.values()
                 )
+                if has_piece_set_ops:
+                    result = correct_posted_return_piece_set(
+                        return_id=header.pk, changes=normalized_changes,
+                        reason=reason, actor_id=request.user.pk, request_key=request_key,
+                    )
+                else:
+                    result = correct_posted_return(
+                        return_id=header.pk, changes=normalized_changes,
+                        reason=reason, actor_id=request.user.pk, request_key=request_key,
+                    )
                 return Response({"status": result.status})
             if action == "reverse":
                 if not request.user.is_superuser:
