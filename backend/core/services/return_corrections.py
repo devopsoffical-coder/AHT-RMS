@@ -3,6 +3,7 @@
 Validation helpers and the transactional posted-return correction service.
 """
 from decimal import Decimal, InvalidOperation
+import re
 from django.core.exceptions import ValidationError
 
 QTY = Decimal("0.001")
@@ -23,6 +24,7 @@ def validate_correction(lines, changes):
     if len(changes) > 200:
         raise ValidationError("لا يمكن تصحيح أكثر من 200 صنف في العملية الواحدة.")
     result = {}
+    corrected_codes = set()
     for line_id, change in changes.items():
         if isinstance(line_id, bool) or not isinstance(line_id, int) or line_id <= 0:
             raise ValidationError("معرّف صنف التصحيح غير صالح.")
@@ -71,9 +73,13 @@ def validate_correction(lines, changes):
                         or not isinstance(entry["reason"], str) or len(entry["reason"].strip()) > 500
                         or (entry["status"] == "rejected" and not entry["reason"].strip())
                         or (entry["status"] == "accepted" and entry["reason"].strip())
-                        or ("piece_code" in entry and (not isinstance(entry["piece_code"], str) or len(entry["piece_code"]) != 12))):
+                        or ("piece_code" in entry and (not isinstance(entry["piece_code"], str) or not re.fullmatch(r"[0-9]{2}-[0-9]{2}-[0-9]{6}", entry["piece_code"])))):
                     raise ValidationError("بيانات فحص القطعة المصححة غير صالحة.")
                 seen.add(entry["id"])
+                if "piece_code" in entry:
+                    if entry["piece_code"] in corrected_codes:
+                        raise ValidationError("لا يمكن تكرار كود القطعة في طلب التصحيح.")
+                    corrected_codes.add(entry["piece_code"])
         result[line_id] = {
             "accepted_quantity": accepted, "rejected_quantity": rejected,
             "original_unit_price": price,
@@ -383,7 +389,6 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 old_code = piece.piece_code
                 new_code = entry.get("piece_code", old_code)
                 if new_code != old_code:
-                    import re
                     if (not re.fullmatch(r"[0-9]{2}-[0-9]{2}-[0-9]{6}", new_code)
                             or new_code[:5] != header.request_date.strftime("%y-%m")):
                         raise ValidationError("كود القطعة المصحح يجب أن يطابق شهر المرتجع.")
