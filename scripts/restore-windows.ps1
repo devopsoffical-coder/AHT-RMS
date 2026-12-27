@@ -112,6 +112,12 @@ try {
 }
 try {
 
+# Recheck after acquiring the lock; pre-lock service state may be stale.
+$running = @(docker compose ps --services --status running)
+if ($LASTEXITCODE -ne 0 -or $running -notcontains "db" -or $running -notcontains "backend") {
+  throw "Database and backend must be running to create the mandatory safety backup. Start AHT RMS and retry; no data was changed."
+}
+
 # Use a private staging archive for this invocation; concurrent preflights must never overwrite each other.
 $stagingDump = "/tmp/aht-rms-restore-$([guid]::NewGuid().ToString('N')).dump"
 
