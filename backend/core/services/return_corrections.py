@@ -74,7 +74,7 @@ def validate_correction(lines, changes):
                 raise ValidationError("لا يمكن تصحيح أكثر من 200 قطعة في العملية الواحدة.")
             seen = set()
             for entry in piece_changes:
-                if (not isinstance(entry, dict) or not {"id", "status", "reason"}.issubset(entry) or set(entry) - {"id", "status", "reason", "source_customer_piece_id", "piece_code", "production_date"}
+                if (not isinstance(entry, dict) or not {"id", "status", "reason"}.issubset(entry) or set(entry) - {"id", "status", "reason", "source_customer_piece_id", "piece_code", "production_date", "manual_consumption_amount", "manual_reason"}
                         or isinstance(entry["id"], bool) or not isinstance(entry["id"], int) or entry["id"] <= 0
                         or entry["id"] in seen or ("source_customer_piece_id" in entry and (isinstance(entry["source_customer_piece_id"], bool) or not isinstance(entry["source_customer_piece_id"], int) or entry["source_customer_piece_id"] <= 0)) or not isinstance(entry["status"], str) or entry["status"] not in ("accepted", "rejected")
                         or not isinstance(entry["reason"], str) or len(entry["reason"].strip()) > 500
@@ -103,7 +103,7 @@ def validate_correction(lines, changes):
 
 from django.db import connection, transaction
 from django.db.models import Sum
-from .returns import money, supplier_source_quantity, available_supplier_source_pieces
+from .returns import _months_elapsed, money, supplier_source_quantity, available_supplier_source_pieces
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     ReturnCalculation, ReturnPieceDetail, ItemConsumptionRule, ItemConsumptionTier,
     CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse)
@@ -422,6 +422,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 raise ValidationError("لا يمكن اعتماد قطعة مورد إذا كانت قطعة العميل المصدر غير مقبولة.")
         piece_audit = []
         newly_accepted = set()
+        recalculated_piece_ids = set()
         if piece_changes:
             if not all_pieces:
                 raise ValidationError("لا توجد سجلات قطع في هذا السطر. تصحيح القطع يتطلب قطعًا مسجلة ومصدرًا صالحًا لمرتجع المورد.")
@@ -444,8 +445,6 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                         raise ValidationError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ المرتجع.")
                     if piece.consumption_date_basis == "production" and entry["status"] == "accepted" and new_production_date is None:
                         raise ValidationError("تاريخ الإنتاج مطلوب للقطعة المقبولة عند احتساب الاستهلاك بتاريخ الإنتاج.")
-                    if piece.consumption_date_basis == "production" or (old_status == "rejected" and piece.consumption_type):
-                        raise ValidationError("لا يمكن تعديل تاريخ مرتبط بلقطة استهلاك تاريخية دون إعادة حساب موثقة.")
                 if new_code != old_code:
                     if (not re.fullmatch(r"[0-9]{2}-[0-9]{2}-[0-9]{6}", new_code)
                             or new_code[:5] != header.request_date.strftime("%y-%m")):
@@ -464,7 +463,58 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                         and new_status == "accepted" and new_production_date is None):
                     raise ValidationError("تاريخ الإنتاج مطلوب للقطعة المقبولة عند احتساب الاستهلاك بتاريخ الإنتاج.")
                 new_piece_reason = entry["reason"].strip() or None
-                if old_status == new_status and old_reason == new_piece_reason and old_source_id == new_source_id and old_code == new_code and old_production_date == new_production_date:
+                recalculated_values = None
+                if (
+                    new_production_date != old_production_date
+                    and piece.consumption_date_basis == "production"
+                    and new_status == "accepted"
+                ):
+                    if not calc or not calc.policy_rule_id or not calc.calculation_date:
+                        raise ValidationError("لا توجد لقطة سياسة وتاريخ حساب تاريخيان لإعادة احتساب استهلاك القطعة.")
+                    elapsed = _months_elapsed(new_production_date, calc.calculation_date)
+                    if elapsed > 12:
+                        raw_amount = entry.get("manual_consumption_amount")
+                        manual_reason = entry.get("manual_reason")
+                        try:
+                            if isinstance(raw_amount, bool) or raw_amount is None:
+                                raise ValueError()
+                            amount = Decimal(str(raw_amount))
+                            if not amount.is_finite() or amount < 0 or amount != amount.quantize(PRICE):
+                                raise ValueError()
+                            amount = amount.quantize(PRICE)
+                        except (InvalidOperation, TypeError, ValueError):
+                            raise ValidationError("تغيير تاريخ الإنتاج إلى أكثر من 12 شهرًا يتطلب استهلاكًا يدويًا صحيحًا.")
+                        if (
+                            amount > price
+                            or not isinstance(manual_reason, str)
+                            or not manual_reason.strip()
+                            or len(manual_reason.strip()) > 500
+                        ):
+                            raise ValidationError("الاستهلاك اليدوي وسببه مطلوبان وبقيمة لا تتجاوز سعر القطعة.")
+                        recalculated_values = {
+                            "elapsed_months": elapsed, "consumption_type": "manual",
+                            "consumption_amount": amount, "consumption_rate_snapshot": None,
+                            "manual_reason": manual_reason.strip(),
+                        }
+                    else:
+                        tier_number = min(12, max(1, elapsed))
+                        tier = ItemConsumptionTier.objects.filter(
+                            rule_id=calc.policy_rule_id, month_number=tier_number
+                        ).first()
+                        if not tier:
+                            raise ValidationError(f"لا توجد شريحة استهلاك تاريخية للشهر {tier_number}.")
+                        amount = (
+                            money(price * tier.value / Decimal("100"))
+                            if tier.value_type == "percent"
+                            else min(money(tier.value), money(price))
+                        )
+                        recalculated_values = {
+                            "elapsed_months": elapsed, "consumption_type": tier.value_type,
+                            "consumption_amount": amount, "consumption_rate_snapshot": tier.value,
+                            "manual_reason": None,
+                        }
+                    recalculated_piece_ids.add(piece.pk)
+                if old_status == new_status and old_reason == new_piece_reason and old_source_id == new_source_id and old_code == new_code and old_production_date == new_production_date and recalculated_values is None:
                     continue
                 if header.return_type == "purchase":
                     if not line.source_customer_return_line_id or not new_source_id:
@@ -489,7 +539,11 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 update_fields = ["inspection_status", "rejection_reason", "piece_code", "production_date"]
                 if new_source_id != old_source_id:
                     update_fields.append("source_customer_piece")
-                piece.save(update_fields=update_fields)
+                if recalculated_values is not None:
+                    for field, value in recalculated_values.items():
+                        setattr(piece, field, value)
+                    update_fields.extend(recalculated_values)
+                piece.save(update_fields=list(dict.fromkeys(update_fields)))
                 piece_audit.append({"id": piece.pk, "old_piece_code": old_code, "new_piece_code": new_code,
                                     "old_production_date": str(old_production_date) if old_production_date else None,
                                     "new_production_date": str(new_production_date) if new_production_date else None,
@@ -497,8 +551,15 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                                     "source_customer_piece_id": piece.source_customer_piece_id,
                                     "old_status": old_status, "new_status": new_status,
                                     "old_reason": old_reason, "new_reason": new_piece_reason,
+                                    "old_elapsed_months": piece.elapsed_months if recalculated_values is None else None,
+                                    "new_elapsed_months": piece.elapsed_months,
+                                    "old_consumption_type": piece.consumption_type if recalculated_values is None else None,
+                                    "new_consumption_type": piece.consumption_type,
+                                    "old_consumption_rate_snapshot": str(piece.consumption_rate_snapshot) if recalculated_values is None and piece.consumption_rate_snapshot is not None else None,
+                                    "new_consumption_rate_snapshot": str(piece.consumption_rate_snapshot) if piece.consumption_rate_snapshot is not None else None,
                                     "old_consumption_amount": str(old_consumption_amount) if old_consumption_amount is not None else None,
-                                    "consumption_amount_at_status_update": str(piece.consumption_amount) if piece.consumption_amount is not None else None})
+                                    "consumption_amount_at_status_update": str(piece.consumption_amount) if piece.consumption_amount is not None else None,
+                                    "manual_reason": piece.manual_reason})
             pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
             rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
             if Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected:
@@ -516,7 +577,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         elif all_pieces and (Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected):
             raise ValidationError("كميات السطر لا تطابق حالات القطع.")
         for piece in pieces:
-            if piece.pk in newly_accepted:
+            if piece.pk in newly_accepted and piece.pk not in recalculated_piece_ids:
                 piece.consumption_amount = corrected_piece_consumption(piece=piece, price=price, calculation=calc)
                 piece.save(update_fields=["consumption_amount"])
         if not piece_audit and (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
