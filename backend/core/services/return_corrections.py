@@ -418,7 +418,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                                     "old_status": old_status, "new_status": new_status,
                                     "old_reason": old_reason, "new_reason": new_piece_reason,
                                     "old_consumption_amount": str(old_consumption_amount) if old_consumption_amount is not None else None,
-                                    "consumption_amount_after_status_change": str(piece.consumption_amount) if piece.consumption_amount is not None else None})
+                                    "consumption_amount_at_status_update": str(piece.consumption_amount) if piece.consumption_amount is not None else None})
             pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
             rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
             if Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected:
@@ -461,6 +461,13 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 corrected_piece_policy_metadata(pieces, calc, all_pieces)
             calc.accepted_gross, calc.consumption_amount, calc.customer_due = gross, consumption, due
             calc.save(update_fields=["policy_rule_id", "applied_tier", "consumption_type", "consumption_rate_or_unit", "accepted_gross", "consumption_amount", "customer_due"])
+        if piece_audit:
+            final_piece_amounts = {piece.pk: piece.consumption_amount for piece in all_pieces}
+            for audited_piece in piece_audit:
+                final_amount = final_piece_amounts.get(audited_piece["id"])
+                audited_piece["final_consumption_amount"] = (
+                    str(final_amount) if final_amount is not None else None
+                )
     if not snapshots:
         raise ValidationError("لم تتغير أي بيانات.")
     stock_ids = []
