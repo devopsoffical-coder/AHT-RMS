@@ -171,6 +171,13 @@ def corrected_price_amounts(*, quantity, price, calculation, pieces=(), original
     return gross, consumption, gross - consumption
 
 
+def supplier_corrected_amounts(*, quantity, price, calculation):
+    """Supplier credit is always accepted quantity times unit price, never consumption."""
+    if calculation is not None:
+        raise ValidationError("مرتجع المورد يحتوي على حساب استهلاك غير متوقع؛ راجع بياناته قبل التصحيح.")
+    return corrected_price_amounts(quantity=quantity, price=price, calculation=None)
+
+
 def restore_zero_quantity_policy(*, line, calculation):
     """Require a posted snapshot; current item tiers cannot prove historical terms."""
     if calculation.consumption_type is not None and calculation.policy_rule_id is not None:
@@ -325,7 +332,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             if header.return_type == "sales" and historical_due is None:
                 raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
             if header.return_type == "purchase":
-                historical_due = money(old_quantity * price)
+                historical_due = supplier_corrected_amounts(
+                    quantity=old_quantity, price=price, calculation=historical_due)[2]
             line.rejection_reason = new_reason
             line.save(update_fields=["rejection_reason"])
             snapshots.append({
@@ -366,8 +374,6 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
-        if header.return_type == "purchase" and calc is not None:
-            raise ValidationError("مرتجع المورد يحتوي على حساب استهلاك غير متوقع؛ راجع بياناته قبل التصحيح.")
         if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0 and not piece_changes:
             restore_zero_quantity_policy(line=line, calculation=calc)
         all_pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
@@ -492,8 +498,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             continue
         price_changed = price != line.original_unit_price
         if header.return_type == "purchase":
-            gross, consumption, due = corrected_price_amounts(
-                quantity=new_quantity, price=price, calculation=None)
+            gross, consumption, due = supplier_corrected_amounts(
+                quantity=new_quantity, price=price, calculation=calc)
         elif all_pieces and not pieces:
             gross, consumption, due = Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
         else:
