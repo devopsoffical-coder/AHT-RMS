@@ -2053,7 +2053,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         before = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
                       .order_by("pk").values_list("consumption_amount", "elapsed_months"))
         correct_posted_return(return_id=header_id, changes={line["id"]: {
-            "pieces": [{"id": first["id"], "production_date": "2026-01-11"}],
+            "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
         }}, reason="تصحيح تاريخ الإنتاج", actor_id=1, request_key=f"date-{self.token}")
         self.assertEqual(ReturnPieceDetail.objects.get(pk=first["id"]).production_date,
                          date(2026, 1, 11))
@@ -2061,11 +2061,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                               .order_by("pk").values_list("consumption_amount", "elapsed_months")), before)
         with self.assertRaises(ValidationError):
             correct_posted_return(return_id=header_id, changes={line["id"]: {
-                "pieces": [{"id": second["id"], "production_date": "2026-01-11"}],
+                "pieces": [{"id": second["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
             }}, reason="تاريخ مرتبط بالاستهلاك", actor_id=1, request_key=f"date-block-{self.token}")
         with self.assertRaises(ValidationError):
             correct_posted_return(return_id=header_id, changes={line["id"]: {
-                "pieces": [{"id": first["id"], "production_date": "2026-02-11"}],
+                "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-02-11"}],
             }}, reason="تاريخ مستقبلي", actor_id=1, request_key=f"date-future-{self.token}")
         self.assertEqual(ReturnPieceDetail.objects.get(pk=second["id"]).production_date,
                          date(2026, 1, 10))
