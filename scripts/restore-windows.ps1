@@ -148,6 +148,12 @@ $safety = & (Join-Path $PSScriptRoot "backup-windows.ps1") -PassThru -LeaveStopp
 if ($null -eq $safety -or -not (Test-Path -LiteralPath $safety.DumpFile -PathType Leaf) -or
     -not (Test-Path -LiteralPath $safety.MediaFolder -PathType Container) -or
     -not (Test-Path -LiteralPath $safety.ManifestFile -PathType Leaf)) {
+  # No destructive operation has started. Resume the original services if the
+  # safety snapshot's completion signal is missing or its artifacts are invalid.
+  if ($restoreServicesToStop.Count -gt 0) {
+    docker compose start @restoreServicesToStop
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not restart all application services. Inspect docker compose ps immediately." }
+  }
   throw "Safety backup did not produce all required artifacts. Restore was not started."
 }
 
