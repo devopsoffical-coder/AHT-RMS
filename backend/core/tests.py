@@ -1163,7 +1163,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertTrue(ReturnPieceDetail.objects.filter(pk=source_pieces[1].pk).exists())
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
 
-            correct_posted_return_piece_set(
+        correct_posted_return_piece_set(
             return_id=header.pk,
             changes={str(line.pk): {"add_pieces": [{
                 "status": "rejected", "reason": "تالف", "source_customer_piece_id": source_pieces[2].pk,
