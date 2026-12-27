@@ -1184,6 +1184,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_audited_posted_customer_return_can_add_piece_and_reconcile_stock_and_credit(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
         from .services.return_corrections import correct_posted_return_piece_set
 
         rule = ItemConsumptionRule.objects.create(
@@ -1243,6 +1244,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_audited_posted_customer_return_can_delete_piece_with_compensating_entries(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
         from .services.return_corrections import correct_posted_return_piece_set
 
         rule = ItemConsumptionRule.objects.create(
