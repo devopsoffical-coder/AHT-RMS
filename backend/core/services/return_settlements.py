@@ -34,12 +34,40 @@ def _money(value: Decimal) -> Decimal:
 
 def _positive_decimal(value, label: str, places: Decimal) -> Decimal:
     try:
+        if isinstance(value, bool):
+            raise ValidationError(f"قيمة {label} غير صحيحة.")
         result = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
+        limit = Decimal("100000000000") if places == QUANTITY else Decimal("1000000000000")
+        if not result.is_finite() or result < 0 or result >= limit:
+            raise ValidationError(f"قيمة {label} خارج حدود قاعدة البيانات.")
+        # Quantization may fail for extreme exponents; never silently round
+        # a nonzero fractional digit, but accept harmless trailing zeros.
+        normalized = result.quantize(places, rounding=ROUND_HALF_UP)
+        if normalized != result:
+            raise ValidationError(f"قيمة {label} تتجاوز الدقة المسموحة.")
+    except ValidationError:
+        raise
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        raise ValidationError(f"قيمة {label} غير صحيحة أو تتجاوز الدقة المسموحة.")
+    if not normalized.is_finite():
         raise ValidationError(f"قيمة {label} غير صحيحة.")
-    if not result.is_finite() or result < 0:
-        raise ValidationError(f"قيمة {label} يجب ألا تكون سالبة.")
-    return result.quantize(places, rounding=ROUND_HALF_UP)
+    return normalized
+
+
+def _positive_id(value, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValidationError(f"معرّف {label} غير صحيح.")
+    if isinstance(value, int):
+        result = value
+    elif isinstance(value, str) and value.isascii() and value.isdigit():
+        if len(value.lstrip("0")) > 19:
+            raise ValidationError(f"معرّف {label} يتجاوز الحد المسموح.")
+        result = int(value)
+    else:
+        raise ValidationError(f"معرّف {label} غير صحيح.")
+    if result <= 0 or result > 9223372036854775807:
+        raise ValidationError(f"معرّف {label} يجب أن يكون رقمًا موجبًا صالحًا.")
+    return result
 
 
 def _stock_cost_and_quantity(*, warehouse_id: int, item_id: int):
@@ -133,8 +161,13 @@ def create_return_settlement(
     *, return_id: int, cash_amount: Decimal, financial_account_id: int | None,
     goods_lines: list[dict], idempotency_key: str,
 ):
-    if not idempotency_key or len(idempotency_key) > 120:
-        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 120 حرفًا.")
+    if (
+        not isinstance(idempotency_key, str)
+        or not idempotency_key.strip()
+        or idempotency_key != idempotency_key.strip()
+        or len(idempotency_key) > 120
+    ):
+        raise ValidationError("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 120 حرفًا.")
 
     try:
         header = ReturnHeader.objects.select_for_update().get(pk=return_id)
@@ -156,10 +189,8 @@ def create_return_settlement(
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
-        try:
-            item_id, warehouse_id = int(raw.get("item_id")), int(raw.get("warehouse_id"))
-        except (TypeError, ValueError):
-            raise ValidationError("حدد الصنف والمخزن لكل بند بضاعة بديلة.")
+        item_id = _positive_id(raw.get("item_id"), "الصنف")
+        warehouse_id = _positive_id(raw.get("warehouse_id"), "المخزن")
         canonical_goods.append({"item_id": item_id, "warehouse_id": warehouse_id,
             "quantity": str(_positive_decimal(raw.get("quantity"), "الكمية", QUANTITY)),
             "unit_sale_price": str(_positive_decimal(raw.get("unit_sale_price"), "سعر البيع المعتمد", MONEY))})
@@ -216,11 +247,8 @@ def create_return_settlement(
     seen = set()
     goods_total = ZERO
     for raw in goods_lines or []:
-        try:
-            item_id = int(raw.get("item_id"))
-            warehouse_id = int(raw.get("warehouse_id"))
-        except (TypeError, ValueError):
-            raise ValidationError("حدد الصنف والمخزن لكل بند بضاعة بديلة.")
+        item_id = _positive_id(raw.get("item_id"), "الصنف")
+        warehouse_id = _positive_id(raw.get("warehouse_id"), "المخزن")
         if (item_id, warehouse_id) in seen:
             raise ValidationError("لا تكرر الصنف والمخزن في بنود البضاعة البديلة.")
         seen.add((item_id, warehouse_id))

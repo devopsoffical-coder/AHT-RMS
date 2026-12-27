@@ -7,7 +7,7 @@ type ReturnRow = {
   settlement_no: string | null; cash_amount: string; goods_amount: string; remaining_credit: string;
 };
 type Account = { id: number; code: string; name: string; account_type: "cash" | "bank"; currency_code: string; balance: string; is_active: boolean };
-type Item = { id: number; code: string; name: string; model?: string; default_sale_price?: string | null };
+type Item = { id: number; code: string; name: string; model?: string; default_sale_price?: string | null; default_cost_price?: string | null };
 type Warehouse = { id: number; branch_id: number; code: string; name: string };
 type StockRow = { warehouse_id: number; item_id: number; on_hand_quantity: string };
 type GoodsLine = { item_id: string; warehouse_id: string; quantity: string; unit_sale_price: string };
@@ -232,7 +232,7 @@ export default function ReturnSettlements() {
               {goodsLines.map((line, index) => (
                 <div className="form-grid" key={index}>
                   <label>الصنف<select value={line.item_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, item_id: e.target.value, unit_sale_price: items.find(item => String(item.id) === e.target.value)?.default_sale_price ?? "" } : x))}>
-                    <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}{item.model ? ` · ${item.model}` : ""}{item.default_sale_price != null ? ` · ${money(item.default_sale_price)}` : " · السعر غير محدد"}</option>)}
+                    <option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}{item.model ? ` · ${item.model}` : ""} · بيع: {item.default_sale_price != null ? money(item.default_sale_price) : "—"} · تكلفة: {item.default_cost_price != null ? money(item.default_cost_price) : "—"}</option>)}
                   </select></label>
                   <label>المخزن<select value={line.warehouse_id} onChange={e => setGoodsLines(current => current.map((x, i) => i === index ? { ...x, warehouse_id: e.target.value } : x))}>
                     <option value="">اختر المخزن</option>{warehouses.filter(warehouse => warehouse.branch_id === detail.branch_id).map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} - {warehouse.name}</option>)}

@@ -2018,3 +2018,296 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.data["summary"]["total_returns"], 1)
         self.assertEqual(report.data["summary"]["accepted_quantity"], "1.000")
         self.assertEqual(report.data["summary"]["customer_due"], "18.00")
+
+
+    def test_posted_piece_production_date_correction_preserves_consumption_snapshot(self):
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        for month in (1, 2):
+            ItemConsumptionTier.objects.create(
+                rule=rule, month_number=month, value_type="percent", value="10")
+        response = self.client.post("/api/returns/", {
+            "return_type": "sales", "invoice_id": self.invoice.pk,
+            "return_no": f"DATE-{self.token}", "request_date": "2026-02-10",
+            "warehouse_id": self.warehouse.pk,
+            "lines": [{"source_line_id": self.invoice_line.pk, "requested_quantity": "2",
+                       "pieces": [{"production_date": "2026-01-10"},
+                                  {"production_date": "2026-01-10"}]}],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        header_id = response.data["id"]
+        line = response.data["lines"][0]
+        first, second = line["pieces"]
+        inspect_return_pieces(return_id=header_id, line_id=line["id"], pieces=[
+            {"id": p["id"], "inspection_status": "accepted", "rejection_reason": ""}
+            for p in (first, second)])
+        calculate_return(return_id=header_id, calculation_date=date(2026, 2, 10),
+                         manual_inputs={f"piece:{first['id']}": {"date_basis": "invoice"},
+                                        f"piece:{second['id']}": {"date_basis": "production"}})
+        approve_return(return_id=header_id)
+        post_return(return_id=header_id, idempotency_key=f"post-date-{self.token}")
+        due_before = ReturnCalculation.objects.get(return_line_id=line["id"]).customer_due
+        ledger_before = CustomerBalanceTransaction.objects.filter(return_header_id=header_id).count()
+        stock_before = StockMovement.objects.filter(return_header_id=header_id).count()
+        before = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
+                      .order_by("pk").values_list("consumption_amount", "elapsed_months"))
+        correct_posted_return(return_id=header_id, changes={line["id"]: {
+            "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
+        }}, reason="تصحيح تاريخ الإنتاج", actor_id=1, request_key=f"date-{self.token}")
+        # Retrying the same correction must not duplicate its audit or ledger entries.
+        audit_before = AuditLog.objects.filter(entity_id=header_id, action="price_corrected").count()
+        correct_posted_return(return_id=header_id, changes={line["id"]: {
+            "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
+        }}, reason="تصحيح تاريخ الإنتاج", actor_id=1, request_key=f"date-{self.token}")
+        self.assertEqual(AuditLog.objects.filter(entity_id=header_id, action="price_corrected").count(), audit_before)
+        self.assertEqual(ReturnPieceDetail.objects.get(pk=first["id"]).production_date,
+                         date(2026, 1, 11))
+        self.assertEqual(list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
+                              .order_by("pk").values_list("consumption_amount", "elapsed_months")), before)
+        self.assertEqual(ReturnCalculation.objects.get(return_line_id=line["id"]).customer_due, due_before)
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(return_header_id=header_id).count(), ledger_before)
+        self.assertEqual(StockMovement.objects.filter(return_header_id=header_id).count(), stock_before)
+        with self.assertRaises(ValidationError):
+            correct_posted_return(return_id=header_id, changes={line["id"]: {
+                "pieces": [{"id": second["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
+            }}, reason="تاريخ مرتبط بالاستهلاك", actor_id=1, request_key=f"date-block-{self.token}")
+        with self.assertRaises(ValidationError):
+            correct_posted_return(return_id=header_id, changes={line["id"]: {
+                "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-02-11"}],
+            }}, reason="تاريخ مستقبلي", actor_id=1, request_key=f"date-future-{self.token}")
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(return_header_id=header_id).count(), ledger_before)
+        self.assertEqual(StockMovement.objects.filter(return_header_id=header_id).count(), stock_before)
+        self.assertEqual(ReturnPieceDetail.objects.get(pk=second["id"]).production_date,
+                         date(2026, 1, 10))
+
+    def test_posted_correction_is_audited_and_updates_stock_and_credit(self):
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000")
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00", original_unit_cost="7.5000")
+        inspect_return_line(return_id=header.pk, line_id=line.pk,
+                            accepted_quantity="1.000", rejected_quantity="1.000")
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ReturnLine.objects.filter(pk=line.pk).update(original_unit_price=Decimal("30"))
+
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "accepted_quantity": "2", "rejected_quantity": "0",
+            "original_unit_price": "30.00",
+        }}, reason="تصحيح بيانات", actor_id=1, request_key=f"fix-{self.token}")
+
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("2"))
+        self.assertEqual(line.original_unit_price, Decimal("30"))
+        self.assertEqual(ReturnCalculation.objects.get(return_line=line).customer_due, Decimal("54"))
+        self.assertEqual(CustomerBalanceTransaction.objects.get(
+            return_header=header, transaction_type="adjustment").amount, Decimal("36"))
+        self.assertEqual(StockMovement.objects.get(
+            return_header=header, movement_type="adjustment").quantity, Decimal("1"))
+        self.assertTrue(AuditLog.objects.filter(
+            entity_id=header.pk, action="price_corrected").exists())
+
+        # A lost HTTP response must not duplicate stock or ledger adjustments.
+        retry_changes = {line.pk: {
+            "accepted_quantity": "2", "rejected_quantity": "0",
+            "original_unit_price": "30.00",
+        }}
+        correct_posted_return(return_id=header.pk, changes=retry_changes,
+            reason="تصحيح بيانات", actor_id=1, request_key=f"fix-{self.token}")
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment").count(), 1)
+        self.assertEqual(StockMovement.objects.filter(
+            return_header=header, movement_type="adjustment").count(), 1)
+        with self.assertRaises(ValidationError):
+            correct_posted_return(return_id=header.pk, changes=retry_changes,
+                reason="سبب مختلف", actor_id=1, request_key=f"fix-{self.token}")
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ReturnLine.objects.filter(pk=line.pk).update(original_unit_price=Decimal("31"))
+        # First create a rejected quantity; changing only its reason afterwards
+        # must not reprice consumption or create another stock/ledger entry.
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "accepted_quantity": "1", "rejected_quantity": "1",
+            "rejection_reason": "فحص أولي",
+        }}, reason="إعادة الفحص", actor_id=1, request_key=f"quantity-{self.token}")
+        correction_count = CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment").count()
+        stock_count = StockMovement.objects.filter(
+            return_header=header, movement_type="adjustment").count()
+        historical_due = ReturnCalculation.objects.get(return_line=line).customer_due
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "rejection_reason": "إعادة فحص القطعة",
+        }}, reason="تعديل سبب الرفض", actor_id=1, request_key=f"reason-{self.token}")
+        line.refresh_from_db()
+        self.assertEqual(line.rejection_reason, "إعادة فحص القطعة")
+        self.assertEqual(ReturnCalculation.objects.get(return_line=line).customer_due, historical_due)
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment").count(), correction_count)
+        self.assertEqual(StockMovement.objects.filter(
+            return_header=header, movement_type="adjustment").count(), stock_count)
+
+
+    def test_fully_rejected_posted_line_restores_consumption_policy(self):
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True)
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000")
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00", original_unit_cost="7.5000")
+        inspect_return_line(return_id=header.pk, line_id=line.pk,
+                            accepted_quantity="0.000", rejected_quantity="1.000",
+                            rejection_reason="فحص أولي")
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"post-{self.token}")
+        correct_posted_return(return_id=header.pk, changes={line.pk: {
+            "accepted_quantity": "1", "rejected_quantity": "0",
+        }}, reason="إعادة مراجعة", actor_id=1, request_key=f"fix-{self.token}")
+        calc = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calc.policy_rule_id, rule.pk)
+        self.assertEqual(calc.consumption_amount, Decimal("2"))
+        self.assertEqual(calc.customer_due, Decimal("18"))
+
+
+class PostedReturnCorrectionValidationTests(SimpleTestCase):
+    def setUp(self):
+        self.lines = {1: (Decimal("3.000"), Decimal("2.000"),
+                          Decimal("1.000"), Decimal("100.00"))}
+
+    def test_valid_quantity_and_price_change(self):
+        from .services.return_corrections import validate_correction
+        result = validate_correction(self.lines, {1: {
+            "accepted_quantity": "1", "rejected_quantity": "2",
+            "original_unit_price": "125.50",
+        }})
+        self.assertEqual(result[1]["accepted_quantity"], Decimal("1.000"))
+        self.assertEqual(result[1]["original_unit_price"], Decimal("125.50"))
+
+    def test_rejects_wrong_total_unknown_line_and_invalid_numbers(self):
+        from .services.return_corrections import validate_correction
+        for change in (
+            {2: {"original_unit_price": "1"}},
+            {1: {"accepted_quantity": "1"}},
+            {1: {"original_unit_price": "NaN"}},
+            {1: {"original_unit_price": "-1"}},
+            {1: {"accepted_quantity": "2.0001"}},
+            {1: {"unexpected": "1"}},
+            {},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValidationError):
+                validate_correction(self.lines, change)
+
+
+    def test_rejects_more_than_200_pieces_across_lines(self):
+        from .services.return_corrections import validate_correction
+        lines = {1: self.lines[1], 2: self.lines[1]}
+        def entries(start, count):
+            return [{"id": i, "status": "accepted", "reason": ""}
+                    for i in range(start, start + count)]
+        with self.assertRaises(ValidationError):
+            validate_correction(lines, {
+                1: {"pieces": entries(1, 101)},
+                2: {"pieces": entries(102, 100)},
+            })
+        result = validate_correction(lines, {
+            1: {"pieces": entries(1, 100)},
+            2: {"pieces": entries(101, 100)},
+        })
+        self.assertEqual(sum(len(line["pieces"]) for line in result.values()), 200)
+
+    def test_rejects_duplicate_and_malformed_piece_codes(self):
+        from .services.return_corrections import validate_correction
+        lines = {1: self.lines[1], 2: self.lines[1]}
+        piece = {"id": 1, "status": "accepted", "reason": "", "piece_code": "26-12-000001"}
+        with self.assertRaises(ValidationError):
+            validate_correction(lines, {1: {"pieces": [piece]}, 2: {"pieces": [{**piece, "id": 2}]}})
+        with self.assertRaises(ValidationError):
+            validate_correction(lines, {1: {"pieces": [{**piece, "piece_code": "26-12-ABCDEF"}]}})
+
+
+class PostedReturnCorrectionPriceTests(SimpleTestCase):
+    def test_supplier_credit_uses_gross_and_rejects_consumption_calculation(self):
+        from .services.return_corrections import supplier_corrected_amounts
+        self.assertEqual(supplier_corrected_amounts(
+            quantity=Decimal("2.000"), price=Decimal("125.50"), calculation=None),
+            (Decimal("251.00"), Decimal("0.00"), Decimal("251.00")))
+        self.assertEqual(supplier_corrected_amounts(
+            quantity=Decimal("0"), price=Decimal("125.50"), calculation=None)[2], Decimal("0.00"))
+        with self.assertRaises(ValidationError):
+            supplier_corrected_amounts(quantity=Decimal("2"), price=Decimal("100"),
+                                       calculation=SimpleNamespace(consumption_amount=Decimal("20")))
+
+    def test_percentage_reprices_consumption(self):
+        from .services.return_corrections import corrected_price_amounts
+        calc = SimpleNamespace(manual_reason=None, consumption_type="percent",
+            consumption_rate_or_unit=Decimal("10"), consumption_amount=Decimal("20"))
+        self.assertEqual(corrected_price_amounts(quantity=Decimal("2"),
+            price=Decimal("150"), calculation=calc),
+            (Decimal("300.00"), Decimal("30.00"), Decimal("270.00")))
+
+    def test_invalid_historical_rates_raise_validation_error(self):
+        from .services.return_corrections import corrected_price_amounts
+        for kind, rate in (("percent", None), ("percent", Decimal("101")),
+                           ("percent", Decimal("NaN")), ("fixed", Decimal("-1"))):
+            calc = SimpleNamespace(consumption_type=kind, consumption_rate_or_unit=rate)
+            with self.subTest(kind=kind, rate=rate), self.assertRaises(ValidationError):
+                corrected_price_amounts(quantity=Decimal("2"), price=Decimal("100"), calculation=calc)
+
+    def test_manual_consumption_is_preserved(self):
+        from .services.return_corrections import corrected_price_amounts
+        calc = SimpleNamespace(manual_reason="reviewed", consumption_type="manual",
+            consumption_rate_or_unit=Decimal("20"), consumption_amount=Decimal("20"))
+        self.assertEqual(corrected_price_amounts(quantity=Decimal("2"),
+            price=Decimal("150"), calculation=calc)[2], Decimal("280.00"))
+        with self.assertRaises(ValidationError):
+            corrected_price_amounts(quantity=Decimal("2"), price=Decimal("5"), calculation=calc)
+
+
+
+class PostedReturnCorrectionStockTests(SimpleTestCase):
+    def test_sales_and_purchase_have_opposite_stock_effects(self):
+        from .services.return_corrections import corrected_stock_delta
+        values = dict(old_quantity=Decimal("2"), new_quantity=Decimal("3"),
+                      current_stock=Decimal("5"))
+        self.assertEqual(corrected_stock_delta(return_type="sales", **values),
+                         (Decimal("1"), Decimal("6")))
+        self.assertEqual(corrected_stock_delta(return_type="purchase", **values),
+                         (Decimal("-1"), Decimal("4")))
+
+    def test_inbound_adjustments_precede_outbound_adjustments(self):
+        from .services.return_corrections import order_stock_corrections
+        snapshots = [
+            {"line_id": 1, "old_quantity": "2", "new_quantity": "1"},
+            {"line_id": 2, "old_quantity": "1", "new_quantity": "2"},
+        ]
+        self.assertEqual([row["line_id"] for row in order_stock_corrections(snapshots, "sales")], [2, 1])
+        self.assertEqual([row["line_id"] for row in order_stock_corrections(snapshots, "purchase")], [1, 2])
+
+    def test_rejects_negative_stock(self):
+        from .services.return_corrections import corrected_stock_delta
+        with self.assertRaises(ValidationError):
+            corrected_stock_delta(return_type="sales", old_quantity=Decimal("3"),
+                new_quantity=Decimal("1"), current_stock=Decimal("1"))
+
+    def test_rejects_unknown_return_type(self):
+        from .services.return_corrections import corrected_stock_delta
+        with self.assertRaises(ValidationError):
+            corrected_stock_delta(return_type="invalid", old_quantity=Decimal("0"),
+                new_quantity=Decimal("1"), current_stock=Decimal("5"))

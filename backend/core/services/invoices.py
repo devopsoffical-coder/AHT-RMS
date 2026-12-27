@@ -45,7 +45,8 @@ def _average_stock_cost(*, warehouse_id: int, item_id: int):
 def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
     if invoice_type not in ("sales", "purchase"):
         raise ValidationError("نوع الفاتورة غير صحيح.")
-    if not idempotency_key or len(idempotency_key) > 80:
+    if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or idempotency_key != idempotency_key.strip() or len(idempotency_key) > 80):
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 80 حرفًا.")
 
     model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
@@ -80,12 +81,44 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
     if model.objects.filter(idempotency_key=stored_key).exclude(pk=invoice.pk).exists():
         raise ValidationError("مفتاح منع التكرار مستخدم في فاتورة أخرى.")
 
+    # The party ledger must use the same amount as the persisted invoice lines.
+    # Round only after summing, matching invoice creation's database monetary precision.
+    line_total = ZERO
     for line in lines:
         quantity = Decimal(line.quantity)
-        if quantity <= ZERO:
+        price = Decimal(line.unit_price if invoice_type == "sales" else line.unit_cost)
+        if not quantity.is_finite() or quantity <= ZERO or not price.is_finite() or price < ZERO:
+            raise ValidationError("كمية أو سعر الصنف غير صالح.")
+        line_total += quantity * price
+    if line_total >= Decimal("999999999999.995"):
+        raise ValidationError("إجمالي الفاتورة يتجاوز الحد المسموح.")
+    line_total = line_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if not invoice.total_amount.is_finite() or invoice.total_amount != line_total:
+        raise ValidationError("إجمالي الفاتورة لا يطابق مجموع أسعار وكميات الأصناف؛ راجع الفاتورة قبل الترحيل.")
+
+    # Validate aggregate demand against the opening stock before inserting any movement.
+    # Per-line balances below then reflect movements already written in this transaction.
+    if invoice_type == "sales":
+        requested_by_item = {}
+        for line in lines:
+            quantity = Decimal(line.quantity)
+            if not quantity.is_finite() or quantity <= ZERO:
+                raise ValidationError("كمية الصنف يجب أن تكون أكبر من صفر.")
+            requested_by_item[line.item_id] = requested_by_item.get(line.item_id, ZERO) + quantity
+        for item_id, requested in requested_by_item.items():
+            on_hand, _ = _average_stock_cost(warehouse_id=warehouse.pk, item_id=item_id)
+            if on_hand < requested:
+                raise ValidationError(f"الرصيد غير كافٍ للصنف؛ المتاح {on_hand} والمطلوب {requested}.")
+
+    for line in lines:
+        quantity = Decimal(line.quantity)
+        if not quantity.is_finite() or quantity <= ZERO:
             raise ValidationError("كمية الصنف يجب أن تكون أكبر من صفر.")
         if invoice_type == "purchase":
-            unit_cost = Decimal(line.unit_cost).quantize(FOUR_PLACES)
+            unit_cost = Decimal(line.unit_cost)
+            if not unit_cost.is_finite() or unit_cost < ZERO:
+                raise ValidationError("تكلفة الشراء يجب أن تكون رقمًا صالحًا غير سالب.")
+            unit_cost = unit_cost.quantize(FOUR_PLACES)
         else:
             on_hand, unit_cost = _average_stock_cost(
                 warehouse_id=warehouse.pk, item_id=line.item_id

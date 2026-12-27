@@ -2,7 +2,7 @@ from datetime import date, timedelta
 import hashlib
 import re
 import json
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 
 from django.conf import settings
@@ -29,6 +29,7 @@ from .services.returns import (
     refund_supplier_credit, supplier_available_credit, use_supplier_credit,
     receive_supplier_credit_settlement,
 )
+from .services.return_corrections import correct_posted_return
 from .services.return_settlements import create_return_settlement, get_return_settlement
 
 
@@ -144,24 +145,42 @@ class LookupAPIView(APIView):
         elif kind == "suppliers":
             rows = Supplier.objects.filter(is_active=True).values("id", "code", "name", "phone")
         elif kind == "customer-return-stock":
-            warehouse_id = request.query_params.get("warehouse_id")
-            supplier_id = request.query_params.get("supplier_id")
-            if not warehouse_id:
+            try:
+                warehouse_id = _query_int(request, "warehouse_id")
+                supplier_id = _query_int(request, "supplier_id")
+            except ValidationError as exc:
+                return _error(getattr(exc, "message", str(exc)))
+            if not warehouse_id or not supplier_id:
                 return Response([])
-            sources = ReturnLine.objects.filter(return_header__return_type="sales", return_header__status="posted", return_header__warehouse_id=warehouse_id, accepted_quantity__gt=0).select_related("return_header", "item").order_by("id")
+            sources = ReturnLine.objects.filter(
+                return_header__return_type="sales",
+                return_header__status="posted",
+                return_header__warehouse_id=warehouse_id,
+                accepted_quantity__gt=0,
+            ).select_related("return_header", "item").order_by("id")
             rows = []
             for source in sources:
-                if not supplier_id:
-                    continue
                 eligible = supplier_source_quantity(source, supplier_id)
                 if not eligible:
                     continue
-                used = ReturnLine.objects.filter(source_customer_return_line=source, return_header__status__in=["received","inspecting","calculated","approved","posted"], return_header__return_type="purchase", return_header__supplier_id=supplier_id).aggregate(total=Sum(models.F("requested_quantity") - models.F("rejected_quantity"), output_field=models.DecimalField()))["total"] or 0
-                remaining = eligible - used
-                available_pieces = list(available_supplier_source_pieces(source, supplier_id).values("id", "piece_code", "production_date"))
-                remaining = min(remaining, Decimal(len(available_pieces)))
+                # The exact unreserved source-piece list is authoritative. Avoid a
+                # second quantity aggregate that can drift from piece reservations.
+                available_pieces = list(
+                    available_supplier_source_pieces(source, supplier_id).values(
+                        "id", "piece_code", "production_date"
+                    )
+                )
+                remaining = Decimal(len(available_pieces))
                 if remaining > 0:
-                    rows.append({"id": source.pk, "item_id": source.item_id, "return_no": source.return_header.return_no, "item_name": source.item.name, "available_quantity": str(remaining), "eligible_piece_codes": [piece["piece_code"] for piece in available_pieces], "available_pieces": available_pieces})
+                    rows.append({
+                        "id": source.pk,
+                        "item_id": source.item_id,
+                        "return_no": source.return_header.return_no,
+                        "item_name": source.item.name,
+                        "available_quantity": str(remaining),
+                        "eligible_piece_codes": [piece["piece_code"] for piece in available_pieces],
+                        "available_pieces": available_pieces,
+                    })
             return Response(rows)
         elif kind == "items":
             return Response([{"id": item.id, "code": item.code, "name": item.name, "model": item.model, "item_type": item.item_type, "unit_id": item.unit_id, "warranty_months": item.warranty_months, "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None, "default_cost_price": str(item.default_cost_price) if item.default_cost_price is not None else None, "supplier_ids": list(item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))} for item in Item.objects.filter(is_active=True).prefetch_related("supplier_links")])
@@ -426,8 +445,15 @@ class InvoiceManagementAPIView(APIView):
                 price = _decimal(entry.get(price_key), "سعر الوحدة")
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+                if quantity >= Decimal("100000000000") or price >= Decimal("1000000000000"):
+                    return _error("الكمية أو السعر يتجاوز الحد المسموح.")
+                if quantity != quantity.quantize(Decimal("0.001")) or price != price.quantize(Decimal("0.01")):
+                    return _error("الكمية تقبل حتى 3 منازل عشرية والسعر حتى منزلتين عشريتين.")
                 total += quantity * price
                 prepared.append((item, quantity, price))
+            if total >= Decimal("999999999999.995"):
+                return _error("إجمالي الفاتورة يتجاوز الحد المسموح.")
+            total = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             values = {
                 "invoice_no": _next_document_number(number_key),
                 "branch": branch, "invoice_date": invoice_date,
@@ -1321,6 +1347,35 @@ class ReturnActionAPIView(APIView):
     def post(self, request, return_id, action):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
+            if action == "correct":
+                if not request.user.is_superuser:
+                    return _error("تصحيح المرتجع المرحّل متاح لمدير النظام فقط.", 403)
+                changes = request.data.get("changes")
+                if not isinstance(changes, dict):
+                    return _error("بيانات التصحيح غير صالحة.")
+                try:
+                    normalized_changes = {}
+                    for raw_line_id, values in changes.items():
+                        if (
+                            not isinstance(raw_line_id, str)
+                            or not raw_line_id.isascii()
+                            or not raw_line_id.isdigit()
+                            or int(raw_line_id) <= 0
+                        ):
+                            return _error("معرّف صنف التصحيح غير صالح.")
+                        line_id = int(raw_line_id)
+                        if line_id in normalized_changes:
+                            return _error("معرّفات أصناف التصحيح مكررة أو غير صالحة.")
+                        normalized_changes[line_id] = values
+                    changes = normalized_changes
+                except (TypeError, ValueError, OverflowError):
+                    return _error("معرّف صنف التصحيح غير صالح.")
+                result = correct_posted_return(
+                    return_id=header.pk, changes=changes,
+                    reason=request.data.get("reason"), actor_id=request.user.pk,
+                    request_key=request.data.get("request_key"),
+                )
+                return Response({"status": result.status})
             if action == "reverse":
                 if not request.user.is_superuser:
                     return _error("عكس المرتجع المرحّل متاح لمدير النظام فقط.", 403)
@@ -1353,7 +1408,7 @@ class ReturnActionAPIView(APIView):
                 result = approve_return(return_id=header.pk)
                 return Response({"status": result.status})
             if action == "post":
-                result = post_return(return_id=header.pk, idempotency_key=str(request.data.get("idempotency_key", "")))
+                result = post_return(return_id=header.pk, idempotency_key=request.data.get("idempotency_key"))
                 return Response({"status": result.status, "posted_at": result.posted_at.isoformat() if result.posted_at else None})
             return _error("الإجراء المطلوب غير معروف.", 404)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
@@ -1985,7 +2040,8 @@ class PartySettlementsAPIView(APIView):
             amount = _decimal(data.get("amount"), "المبلغ").quantize(Decimal("0.01"))
             settlement_date = date.fromisoformat(str(data.get("settlement_date") or date.today().isoformat()))
             payment_method = str(data.get("payment_method", ""))
-            idempotency_key = str(data.get("idempotency_key", "")).strip()
+            raw_idempotency_key = str(data.get("idempotency_key", ""))
+            idempotency_key = raw_idempotency_key.strip()
             allocations = data.get("allocations", [])
             if party_type not in ("customers", "suppliers") or party_id <= 0:
                 return _error("بيانات العميل أو المورد غير صحيحة.")
@@ -1995,18 +2051,22 @@ class PartySettlementsAPIView(APIView):
                 return _error("قيمة السند يجب أن تكون أكبر من صفر.")
             if payment_method not in self.PAYMENT_METHODS:
                 return _error("طريقة الدفع غير صحيحة.")
-            if not idempotency_key or len(idempotency_key) > 100:
-                return _error("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
-            if not isinstance(allocations, list):
-                return _error("توزيعات السند غير صحيحة.")
+            if not idempotency_key or len(idempotency_key) > 100 or raw_idempotency_key != idempotency_key:
+                return _error("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 100 حرف.")
+            if not isinstance(allocations, list) or len(allocations) > 500:
+                return _error("توزيعات السند غير صحيحة أو تتجاوز الحد المسموح.")
 
             normalized = {}
             for item in allocations:
+                if not isinstance(item, dict):
+                    return _error("كل توزيع يجب أن يكون كائنًا يحتوي على رقم الفاتورة والمبلغ.")
                 invoice_id = int(item.get("invoice_id"))
                 allocated = _decimal(item.get("amount"), "قيمة التوزيع").quantize(Decimal("0.01"))
                 if invoice_id <= 0 or allocated <= 0:
                     return _error("كل توزيع يجب أن يحتوي على فاتورة ومبلغ موجب.")
-                normalized[invoice_id] = normalized.get(invoice_id, Decimal("0.00")) + allocated
+                if invoice_id in normalized:
+                    return _error("لا تكرر الفاتورة نفسها في توزيعات السند.")
+                normalized[invoice_id] = allocated
             allocation_total = sum(normalized.values(), Decimal("0.00"))
             if allocation_total > amount:
                 return _error("إجمالي التوزيع لا يمكن أن يتجاوز قيمة السند.")

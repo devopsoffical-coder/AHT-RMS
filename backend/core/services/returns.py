@@ -103,17 +103,30 @@ def inspect_return_pieces(*, return_id: int, line_id: int, pieces: list[dict]) -
     seen = set()
     accepted = rejected = 0
     reasons = []
+    active_suppliers = set(
+        line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True)
+    )
     for raw in pieces:
-        piece_id = int(raw["id"])
-        if piece_id in seen or piece_id not in existing:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات القطعة غير صحيحة.")
+        raw_id = raw.get("id")
+        if isinstance(raw_id, bool):
+            raise ValidationError("معرّف القطعة غير صحيح.")
+        try:
+            piece_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise ValidationError("معرّف القطعة غير صحيح.")
+        if piece_id <= 0 or piece_id in seen or piece_id not in existing:
             raise ValidationError("بيانات القطعة غير صحيحة أو مكررة.")
         seen.add(piece_id)
         status = raw.get("inspection_status")
-        reason = str(raw.get("rejection_reason") or "").strip()
+        raw_reason = raw.get("rejection_reason")
+        if raw_reason is not None and not isinstance(raw_reason, str):
+            raise ValidationError("سبب رفض القطعة يجب أن يكون نصًا.")
+        reason = (raw_reason or "").strip()
         if status not in ("accepted", "rejected") or (status == "rejected" and not reason):
             raise ValidationError("حدد نتيجة فحص كل قطعة وسبب رفض القطعة المرفوضة.")
         piece = existing[piece_id]
-        active_suppliers = set(line.item.supplier_links.filter(is_active=True).values_list("supplier_id", flat=True))
         if active_suppliers and piece.supplier_id not in active_suppliers:
             if len(active_suppliers) == 1:
                 piece.supplier_id = next(iter(active_suppliers))
@@ -182,7 +195,8 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, in
         piece.consumption_date_basis = basis
         piece.elapsed_months, piece.consumption_type = elapsed, kind
         piece.consumption_amount, piece.manual_reason = amount, reason if kind == "manual" else None
-        piece.save(update_fields=["consumption_date_basis", "elapsed_months", "consumption_type", "consumption_amount", "manual_reason"])
+        piece.consumption_rate_snapshot = rate if kind in ("percent", "fixed") else None
+        piece.save(update_fields=["consumption_date_basis", "elapsed_months", "consumption_type", "consumption_amount", "manual_reason", "consumption_rate_snapshot"])
         total += amount
         tiers.append(tier_no); types.append(kind); rates.append(rate)
     mixed = len(set(zip(types, tiers, rates))) > 1
@@ -388,8 +402,13 @@ def available_supplier_source_pieces(source, supplier_id, exclude_line_id=None):
 
 @transaction.atomic
 def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
-    if not idempotency_key or len(idempotency_key) > 100:
-        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
+    if (
+        not isinstance(idempotency_key, str)
+        or not idempotency_key.strip()
+        or len(idempotency_key) > 100
+        or idempotency_key != idempotency_key.strip()
+    ):
+        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف دون مسافات محيطة.")
     header = ReturnHeader.objects.select_for_update().get(pk=return_id)
 
     if header.status == "posted":
@@ -418,6 +437,17 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
         # Reversal locks customer-return source lines before the party and warehouse.
         # Use the same order here to avoid a posting/reversal deadlock.
         sources = {source.pk: source for source in ReturnLine.objects.select_for_update().filter(pk__in=source_ids).order_by("pk")}
+        # Acquire reservation keys and source rows before party/warehouse locks,
+        # matching posted correction and the database reservation trigger.
+        source_piece_ids = list(ReturnPieceDetail.objects.filter(
+            return_line_id__in=source_ids, inspection_status="accepted"
+        ).order_by("pk").values_list("pk", flat=True))
+        with connection.cursor() as cursor:
+            for source_piece_id in source_piece_ids:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [source_piece_id])
+        list(ReturnPieceDetail.objects.select_for_update().filter(
+            pk__in=source_piece_ids
+        ).order_by("pk"))
         Supplier.objects.select_for_update().get(pk=header.supplier_id)
 
     # Serialize stock postings before checking an outbound purchase return.
@@ -439,8 +469,6 @@ def post_return(*, return_id: int, idempotency_key: str) -> ReturnHeader:
             if source.item_id != line.item_id or source_header.warehouse_id != header.warehouse_id:
                 raise ValidationError("صنف ومخزن مرتجع العميل يجب أن يطابقا مرتجع المورد.")
             requested_sources[source.pk] = requested_sources.get(source.pk, ZERO) + line.accepted_quantity
-        # Lock source pieces only inside the posting transaction; lookup calls remain read-only.
-        list(ReturnPieceDetail.objects.select_for_update().filter(return_line_id__in=source_ids, inspection_status="accepted").order_by("pk"))
         selected_piece_ids = set()
         for line in lines:
             if line.accepted_quantity <= 0:
@@ -598,6 +626,15 @@ def reverse_posted_return(*, return_id: int, reason: str, actor_id: int) -> Retu
                 warehouse_id=warehouse_id, item_id=item_id)), ZERO)
             if balance < quantity:
                 raise ValidationError("الرصيد الحالي لا يسمح بعكس المرتجع دون رصيد مخزون سالب.")
+    # Never create compensating movements with missing or invalid historical costs.
+    # Zero remains valid when it was actually recorded on the original movement.
+    if any(
+        movement.unit_cost is None
+        or not movement.unit_cost.is_finite()
+        or movement.unit_cost < ZERO
+        for movement in movements
+    ):
+        raise ValidationError("لا يمكن عكس المرتجع دون تكلفة مخزون تاريخية صالحة لكل حركة.")
     stock_ids = []
     for movement in movements:
         reversal = StockMovement.objects.create(
@@ -899,11 +936,39 @@ def receive_supplier_credit_settlement(
     goods_lines: list[dict], idempotency_key: str,
 ):
     """Receive replacement goods and/or cash against an existing supplier credit."""
-    if not idempotency_key or len(idempotency_key) > 70:
-        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
-    if not document_reference.strip() or len(document_reference.strip()) > 45:
-        raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
-    cash = money(Decimal(cash_amount))
+    def positive_id(value, label):
+        if isinstance(value, bool):
+            raise ValidationError(f"معرّف {label} غير صحيح.")
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, str) and value.isascii() and value.isdigit():
+            parsed = int(value)
+        else:
+            raise ValidationError(f"معرّف {label} غير صحيح.")
+        if parsed <= 0:
+            raise ValidationError(f"معرّف {label} يجب أن يكون موجبًا.")
+        return parsed
+
+    supplier_id = positive_id(supplier_id, "المورد")
+    if cash_amount and financial_account_id is not None:
+        financial_account_id = positive_id(financial_account_id, "الحساب المالي")
+    if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or idempotency_key != idempotency_key.strip() or len(idempotency_key) > 70):
+        raise ValidationError("مفتاح منع التكرار مطلوب دون مسافات زائدة وبحد أقصى 70 حرفًا.")
+    if (not isinstance(document_reference, str) or not document_reference.strip()
+            or document_reference != document_reference.strip() or len(document_reference) > 45):
+        raise ValidationError("مرجع التسوية مطلوب دون مسافات زائدة وبحد أقصى 45 حرفًا.")
+    if not isinstance(payment_method, str):
+        raise ValidationError("طريقة استلام النقد غير صحيحة.")
+    if isinstance(cash_amount, bool):
+        raise ValidationError("المبلغ النقدي غير صحيح.")
+    try:
+        cash_value = Decimal(str(cash_amount))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("المبلغ النقدي غير صحيح.")
+    if not cash_value.is_finite():
+        raise ValidationError("المبلغ النقدي يجب أن يكون رقمًا محدودًا.")
+    cash = money(cash_value)
     if cash < ZERO:
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
     if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
@@ -913,8 +978,8 @@ def receive_supplier_credit_settlement(
     if cash == ZERO and (payment_method or financial_account_id):
         raise ValidationError("لا تحدد حسابًا أو طريقة دفع عند عدم وجود مبلغ نقدي.")
 
-    if not isinstance(goods_lines, list):
-        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة.")
+    if not isinstance(goods_lines, list) or len(goods_lines) > 200:
+        raise ValidationError("بنود البضاعة البديلة يجب أن تكون قائمة ولا تتجاوز 200 بند.")
     supplier = Supplier.objects.select_for_update().get(pk=supplier_id)
     if cash > ZERO:
         with connection.cursor() as cursor:
@@ -933,13 +998,13 @@ def receive_supplier_credit_settlement(
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
+        item_id = positive_id(raw.get("item_id"), "الصنف")
+        warehouse_id = positive_id(raw.get("warehouse_id"), "المخزن")
         try:
-            item_id = int(raw.get("item_id"))
-            warehouse_id = int(raw.get("warehouse_id"))
             quantity = Decimal(str(raw.get("quantity")))
             unit_cost = Decimal(str(raw.get("unit_cost")))
         except (TypeError, ValueError, InvalidOperation):
-            raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
+            raise ValidationError("بيانات الكمية أو التكلفة غير صحيحة.")
         if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
             raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
         quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)

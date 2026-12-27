@@ -31,8 +31,8 @@ type Supplier = { id: number; code: string; name: string; phone: string | null }
 type Item = { id: number; code: string; name: string; model?: string; unit_id: number; default_sale_price?: string | null; default_cost_price?: string | null; supplier_ids?: number[] };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
-type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; source_piece_code?: string | null; production_date: string | null; supplier_id: number | null; supplier_name: string | null; consumption_date_basis?: string; consumption_amount?: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
-type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; lines: ReturnLine[] };
+type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; source_piece_code?: string | null; source_customer_piece_id?: number | null; production_date: string | null; supplier_id: number | null; supplier_name: string | null; consumption_date_basis?: string; consumption_amount?: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
+type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; warehouse_id?: number | null; supplier_id?: number | null; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; lines: ReturnLine[] };
 type ManualReturnLine = { rowId: number; invoiceGroup?: number; item_id: string; quantity: string; unit_price: string; unit_cost: string; external_invoice_no?: string; original_invoice_date?: string };
 
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
@@ -188,8 +188,22 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
   const selectedSupplierId = returnType === "purchase" ? (sourceMode === "invoice" ? invoice?.party_id : manualPartyId) : undefined;
   useEffect(() => { let active = true; setSelectedSources({}); setCustomerSources([]); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(rows => { if (active) setCustomerSources(rows); }).catch(() => { if (active) setCustomerSources([]); }); } return () => { active = false; }; }, [returnType, warehouseId, selectedSupplierId]);
+  const [correctionSources, setCorrectionSources] = useState<typeof customerSources>([]);
+  useEffect(() => {
+    let active = true;
+    setCorrectionSources([]);
+    if (selected?.status === "posted" && selected.return_type === "purchase" && selected.warehouse_id && selected.supplier_id) {
+      const params = new URLSearchParams({kind:"customer-return-stock",warehouse_id:String(selected.warehouse_id),supplier_id:String(selected.supplier_id)});
+      void api<typeof customerSources>(`/api/lookups/?${params}`).then(rows => {
+        if (active) setCorrectionSources(rows);
+      }).catch(() => { if (active) setCorrectionSources([]); });
+    }
+    return () => { active = false; };
+  }, [selected?.id, selected?.status, selected?.return_type, selected?.warehouse_id, selected?.supplier_id]);
   const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>{const value=e.target.value;setSelectedSources(p=>({...p,[itemId]:value}));setPieceInputs(p=>Object.fromEntries(Object.entries(p).map(([key,rows])=>[key,rows?.map(piece=>({...piece,source_customer_piece_id:undefined}))])));}}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity} · أكواد مؤهلة: {x.eligible_piece_codes.join("، ")}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [pieceCorrectionDrafts, setPieceCorrectionDrafts] = useState<Record<number, {status:string; reason:string; sourceId?:number}>>({});
+  const [correctionDrafts, setCorrectionDrafts] = useState<Record<number, {accepted:string; rejected:string; price:string; reason:string; rejectionReason:string}>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
   const [pieceInspection, setPieceInspection] = useState<Record<number, { inspection_status: string; rejection_reason: string }>>({});
   const [piecePreviews, setPiecePreviews] = useState<Record<number,{manual:boolean;amount:string|null;months:number}>>({});
@@ -226,6 +240,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
   const [loadedReportKey, setLoadedReportKey] = useState("");
   const reportRequest = useRef(0);
+  const correctionRetry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const returnDetailRequest = useRef(0);
+  const loadedReturnId = useRef<number | null>(null);
+  const loadedReturnStatus = useRef<string | null>(null);
   const reportKey = JSON.stringify([reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
   const reportCurrent = loadedReportKey === reportKey && reportFrom <= reportTo;
 
@@ -289,11 +307,36 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     }
   }, [tab, loadStock, loadReports]);
 
+  const closeReturn = () => {
+    ++returnDetailRequest.current;
+    loadedReturnId.current = null;
+    loadedReturnStatus.current = null;
+    setPieceEditDrafts({});
+    setSelected(null);
+  };
+
   const openReturn = async (id: number) => {
+    const request = ++returnDetailRequest.current;
     setError("");
     try {
       const data = await api<ReturnDetail>(`/api/returns/${id}/`);
+      if (request !== returnDetailRequest.current) return;
+      const sameReturn = loadedReturnId.current === id;
+      const sameStatus = loadedReturnStatus.current === data.status;
+      loadedReturnId.current = id;
+      loadedReturnStatus.current = data.status;
       setSelected(data);
+      // Never carry editable pre-post values into a posted correction (or another return).
+      setPieceEditDrafts(previous => sameReturn && sameStatus
+        ? Object.fromEntries(Object.entries(previous).filter(([pieceId]) =>
+            data.lines.some(line => line.pieces?.some(piece =>
+              piece.id === Number(pieceId) &&
+              (data.status === "posted" || (["received", "inspecting"].includes(data.status) && piece.inspection_status === "pending"))))))
+        : {});
+      setCorrectionDrafts(previous => sameReturn ? Object.fromEntries(Object.entries(previous).filter(([lineId]) => data.lines.some(line => line.id === Number(lineId)))) : {});
+      setPieceCorrectionDrafts(previous => sameReturn
+        ? Object.fromEntries(Object.entries(previous).filter(([pieceId]) => data.lines.some(line => line.pieces?.some(piece => piece.id === Number(pieceId)))))
+        : {});
       setReversalReason("");
       setAdminNotes(data.notes || "");
       setAdminNotesReason("");
@@ -307,7 +350,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       setManualInputs(initialManual); setPieceManualInputs({});
       setInspection(initialInspection);
       setPieceInspection(Object.fromEntries(data.lines.flatMap(line => (line.pieces || []).map(piece => [piece.id, { inspection_status: piece.inspection_status, rejection_reason: piece.rejection_reason || "" }]))));
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر فتح المرتجع."); }
+    } catch (e) {
+      if (request === returnDetailRequest.current) setError(e instanceof Error ? e.message : "تعذر فتح المرتجع.");
+    }
   };
 
   const loadInvoices = useCallback(async () => {
@@ -415,14 +460,65 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     try {
       await api(`/api/returns/${selected.id}/${name}/`, { method: "POST", body: JSON.stringify(body) });
       if (name === "inspect") {
+        const request = ++returnDetailRequest.current;
         const updated = await api<ReturnDetail>(`/api/returns/${selected.id}/`);
-        setSelected(updated);
+        if (request === returnDetailRequest.current) {
+          loadedReturnId.current = updated.id;
+          setSelected(updated);
+        }
       } else {
         await openReturn(selected.id);
       }
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
     finally { setBusy(false); }
+  };
+
+  const correctLine = async (line: ReturnLine) => {
+    if (!selected) return;
+    const draft = correctionDrafts[line.id];
+    if (!draft?.reason.trim()) { setError("اكتب سبب التصحيح قبل الحفظ."); return; }
+    const pieceChanges = (line.pieces || []).flatMap(piece => {
+      const next = pieceCorrectionDrafts[piece.id];
+      return ((next && (next.status !== piece.inspection_status || next.reason !== (piece.rejection_reason || "") || (next.sourceId !== undefined && next.sourceId !== piece.source_customer_piece_id))) || (pieceEditDrafts[piece.id]?.piece_code !== undefined && pieceEditDrafts[piece.id].piece_code !== piece.piece_code) || (pieceEditDrafts[piece.id]?.production_date !== undefined && pieceEditDrafts[piece.id].production_date !== (piece.production_date || ""))) ? [{id:piece.id,status:next?.status || piece.inspection_status,reason:next?.reason ?? (piece.rejection_reason || ""),...(next?.sourceId !== undefined && next.sourceId !== piece.source_customer_piece_id ? {source_customer_piece_id:next.sourceId} : {}),...(pieceEditDrafts[piece.id]?.piece_code !== undefined && pieceEditDrafts[piece.id].piece_code !== piece.piece_code ? {piece_code:pieceEditDrafts[piece.id].piece_code} : {}),...(pieceEditDrafts[piece.id]?.production_date !== undefined && pieceEditDrafts[piece.id].production_date !== (piece.production_date || "") ? {production_date:pieceEditDrafts[piece.id].production_date || null} : {})}] : [];
+    });
+    const accepted = line.pieces?.length ? line.pieces.filter(piece => (pieceCorrectionDrafts[piece.id]?.status || piece.inspection_status) === "accepted").length : Number(draft.accepted);
+    const rejected = line.pieces?.length ? line.pieces.length - accepted : Number(draft.rejected);
+    const price = Number(draft.price);
+    const requested = Number(line.requested_quantity);
+    if (![accepted, rejected, price, requested].every(Number.isFinite) ||
+        accepted < 0 || rejected < 0 || price < 0 ||
+        Math.abs(accepted + rejected - requested) > 0.0005) {
+      setError("راجع الكميات والسعر: يجب أن تكون القيم غير سالبة ومجموع المقبول والمرفوض مساويًا للكمية المطلوبة.");
+      return;
+    }
+    const rejectionReason = line.pieces?.length ? line.pieces.map(piece => pieceCorrectionDrafts[piece.id]?.status === "rejected" ? pieceCorrectionDrafts[piece.id].reason.trim() : pieceCorrectionDrafts[piece.id]?.status === "accepted" ? "" : (piece.rejection_reason || "").trim()).filter(Boolean).join("؛ ") : draft.rejectionReason.trim();
+    if (rejectionReason.length > 500) {
+      setError("مجموع أسباب رفض القطع يتجاوز 500 حرف. اختصر الأسباب قبل حفظ التصحيح.");
+      return;
+    }
+    if (rejected > 0 && !rejectionReason.trim()) {
+      setError("اكتب سبب رفض الكمية المرفوضة قبل حفظ التصحيح.");
+      return;
+    }
+    if (selected.return_type === "purchase" && !pieceChanges.length &&
+        (accepted !== Number(line.accepted_quantity) || rejected !== Number(line.rejected_quantity))) {
+      setError("تعديل كمية مرتجع المورد يتطلب تحديد قطع العميل المصدر.");
+      return;
+    }
+    setBusy(true); setError("");
+    try {
+      const correctionBody = {changes:{[line.id]:{accepted_quantity:String(accepted),rejected_quantity:String(rejected),original_unit_price:draft.price,rejection_reason:rejectionReason,...(pieceChanges.length ? {pieces:pieceChanges} : {})}},reason:draft.reason};
+      const fingerprint = JSON.stringify([selected.id, correctionBody]);
+      if (correctionRetry.current?.fingerprint !== fingerprint) correctionRetry.current = {fingerprint, key:newIdempotencyToken()};
+      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({...correctionBody,request_key:correctionRetry.current.key})});
+      correctionRetry.current = null;
+      setCorrectionDrafts(p=>{const next={...p}; delete next[line.id]; return next;});
+      setPieceCorrectionDrafts(p=>{const next={...p}; line.pieces?.forEach(piece=>delete next[piece.id]); return next;});
+      setPieceEditDrafts(p=>{const next={...p}; line.pieces?.forEach(piece=>delete next[piece.id]); return next;});
+      await openReturn(selected.id); await refresh();
+    } catch(e) {setError(e instanceof Error ? e.message : "تعذر تصحيح المرتجع.");}
+    finally {setBusy(false);}
   };
 
   const editReturn = async (body: unknown): Promise<boolean> => {
@@ -681,7 +777,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
         <nav>
-          {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>}
+          {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); closeReturn(); }}>▦ لوحة التحكم</button>}
           <button
             type="button"
             className={isReturnsTab ? "nav-active" : ""}
@@ -693,26 +789,27 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           </button>
           {returnsMenuOpen && (
             <div className="nav-submenu" style={{ marginRight: 10, paddingRight: 8, borderRight: "2px solid var(--border, #444)", display: "grid", gap: 3 }}>
-              {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>طلبات المرتجعات</button>}
-              {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); setSelected(null); }}>تسوية مستحقات المرتجعات</button>}
-              {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>فحص المرتجعات</button>}
-              {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>أرصدة العملاء</button>}
-              {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>أرصدة الموردين</button>}
-              {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>سندات القبض والصرف</button>}
-              {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>كشف أرصدة الفواتير</button>}
-              {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>التقارير</button>}
+              {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); closeReturn(); }}>طلبات المرتجعات</button>}
+              {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); closeReturn(); }}>تسوية مستحقات المرتجعات</button>}
+              {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); closeReturn(); setNewOpen(false); }}>فحص المرتجعات</button>}
+              {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); closeReturn(); }}>أرصدة العملاء</button>}
+              {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); closeReturn(); }}>أرصدة الموردين</button>}
+              {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); closeReturn(); }}>سندات القبض والصرف</button>}
+              {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); closeReturn(); }}>كشف أرصدة الفواتير</button>}
+              {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); closeReturn(); }}>التقارير</button>}
             </div>
           )}
           <div className="nav-section-label">التشغيل</div>
-          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
-          {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>}
-          {visibleTabs.has("policies") && <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>}
+          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); closeReturn(); }}>▤ فواتير المبيعات والمشتريات</button>}
+          {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); closeReturn(); }}>▦ البيانات الأساسية</button>}
+          {visibleTabs.has("policies") && <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); closeReturn(); }}>◇ سياسة الاستهلاك</button>}
           <div className="nav-section-label">إدارة النظام</div>
-          <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); setSelected(null); }}>⚙ الإعدادات</button>
-          {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>}
-          {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
-          {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); setSelected(null); }}>⌁ إعدادات الشبكة</button>}
-          {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>}
+          <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); closeReturn(); }}>⚙ الإعدادات</button>
+          {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); closeReturn(); }}>▣ الخزائن والبنوك</button>}
+          {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); closeReturn(); }}>♙ المستخدمون والصلاحيات</button>}
+          {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); closeReturn(); }}>⌁ إعدادات الشبكة</button>}
+          {visibleTabs.has("maintenance") && <button className={tab === "maintenance" ? "nav-active" : ""} onClick={() => { setTab("maintenance"); closeReturn(); setNewOpen(false); }}>▣ النسخ الاحتياطي والاستعادة</button>}
+          {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); closeReturn(); }}>▥ المخزون</button>}
 
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
@@ -750,28 +847,32 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 const draft = lineEditDrafts[line.id] || { item_id: String(line.item_id), original_unit_price: line.original_unit_price, original_unit_cost: line.original_unit_cost || "" };
                 const canEdit = ["received", "inspecting"].includes(selected.status) && hasPermission("change_returnheader");
                 const canEditLine = canEdit && isReturnLineEditable(line);
+                const postedEdit = selected.status === "posted" && isSuperuser;
+                const correction = correctionDrafts[line.id] || {accepted:line.accepted_quantity,rejected:line.rejected_quantity,price:line.original_unit_price,reason:"",rejectionReason:line.rejection_reason || ""};
+                const hasPieceCorrections = line.pieces?.some(piece=>{const next=pieceCorrectionDrafts[piece.id];return !!((next && (next.status!==piece.inspection_status || next.reason!==(piece.rejection_reason || "") || (next.sourceId!==undefined && next.sourceId!==piece.source_customer_piece_id))) || (pieceEditDrafts[piece.id]?.piece_code !== undefined && pieceEditDrafts[piece.id].piece_code !== piece.piece_code) || (pieceEditDrafts[piece.id]?.production_date !== undefined && pieceEditDrafts[piece.id].production_date !== (piece.production_date || "")));}) || false;
+                const updateCorrection = (field: keyof typeof correction, value:string) => setCorrectionDrafts(p=>({...p,[line.id]:{...correction,[field]:value}}));
                 return <tr key={line.id}>
                   <td>
                     {!line.source_invoice_id && !line.source_customer_return_line_id && canEditLine
-                      ? <select value={draft.item_id} onChange={e=>{const item=items.find(x=>String(x.id)===e.target.value);setLineEditDrafts(p=>({...p,[line.id]:{...draft,item_id:e.target.value,original_unit_price:selected.return_type==="sales" ? (item?.default_sale_price ?? "") : (item?.default_cost_price ?? ""),original_unit_cost:item?.default_cost_price ?? ""}}));}}>{items.map(item=><option key={item.id} value={item.id}>{item.name} · {item.code} · {((selected.return_type === "sales" ? item.default_sale_price : item.default_cost_price) != null ? money((selected.return_type === "sales" ? item.default_sale_price : item.default_cost_price)!) : "السعر غير محدد")}</option>)}</select>
+                      ? <select value={draft.item_id} onChange={e=>{const item=items.find(x=>String(x.id)===e.target.value);setLineEditDrafts(p=>({...p,[line.id]:{...draft,item_id:e.target.value,original_unit_price:selected.return_type==="sales" ? (item?.default_sale_price ?? "") : (item?.default_cost_price ?? ""),original_unit_cost:item?.default_cost_price ?? ""}}));}}>{items.map(item=><option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""} · بيع: {item.default_sale_price != null ? money(item.default_sale_price) : "—"} · تكلفة: {item.default_cost_price != null ? money(item.default_cost_price) : "—"}</option>)}</select>
                       : <b>{line.item_name}</b>}
                     <small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>
                     {line.external_invoice_no && <small>الفاتورة: {line.external_invoice_no} · التاريخ: {line.original_invoice_date || "غير محدد"}</small>}
                     {line.source_customer_return_line_id && <small>مصدر مرتجع العميل: #{line.source_customer_return_line_id}</small>}
                   </td>
                   <td>{line.requested_quantity}</td>
-                  <td>{!line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
+                  <td>{postedEdit ? <input aria-label="سعر الوحدة المصحح" type="number" min="0" step="0.01" value={correction.price} onChange={e=>updateCorrection("price",e.target.value)}/> : !line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.01" value={draft.original_unit_price} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_price:e.target.value}}))}/> : money(line.original_unit_price)}</td>
                   <td>{!line.source_invoice_id && canEditLine ? <input type="number" min="0" step="0.0001" value={draft.original_unit_cost} onChange={e=>setLineEditDrafts(p=>({...p,[line.id]:{...draft,original_unit_cost:e.target.value}}))}/> : line.original_unit_cost === null ? "—" : money(line.original_unit_cost)}</td>
-                  <td><input disabled={!!line.pieces?.length || !canEdit} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], accepted: e.target.value}}))}/></td>
-                  <td><input disabled={!canEdit} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], rejected: e.target.value}}))}/></td>
-                  <td><input disabled={!!line.pieces?.length || !canEdit} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
+                  <td>{postedEdit ? <input aria-label="الكمية المقبولة المصححة" type="number" min="0" step="0.001" title={selected.return_type==="purchase" ? "تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر" : line.pieces?.length ? "تصحيح كميات القطع المسلسلة يتطلب تعديل تفاصيل القطع أولًا" : undefined} disabled={!!line.pieces?.length || selected.return_type==="purchase"} value={correction.accepted} onChange={e=>updateCorrection("accepted",e.target.value)}/> : <input disabled={!!line.pieces?.length || !canEdit} value={inspection[line.id]?.accepted ?? line.accepted_quantity} onChange={e => setInspection(p => ({...p,[line.id]:{...p[line.id],accepted:e.target.value}}))}/>}</td>
+                  <td>{postedEdit ? <input aria-label="الكمية المرفوضة المصححة" type="number" min="0" step="0.001" title={selected.return_type==="purchase" ? "تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر" : line.pieces?.length ? "تصحيح كميات القطع المسلسلة يتطلب تعديل تفاصيل القطع أولًا" : undefined} disabled={!!line.pieces?.length || selected.return_type==="purchase"} value={correction.rejected} onChange={e=>updateCorrection("rejected",e.target.value)}/> : <input disabled={!canEdit} value={inspection[line.id]?.rejected ?? line.rejected_quantity} onChange={e => setInspection(p => ({...p,[line.id]:{...p[line.id],rejected:e.target.value}}))}/>}</td>
+                  <td>{postedEdit ? <input disabled={!!line.pieces?.length} placeholder="سبب الرفض" value={correction.rejectionReason} onChange={e=>updateCorrection("rejectionReason",e.target.value)}/> : <input disabled={!!line.pieces?.length || !canEdit} placeholder="سبب الرفض" value={inspection[line.id]?.reason ?? ""} onChange={e => setInspection(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/>}</td>
                   <td><input type="number" min="0" step="0.01" disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="مبلغ يدوي" value={manualInputs[line.id]?.amount ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], amount: e.target.value}}))}/></td>
                   <td><input disabled={!hasPermission("change_returnheader") || selected.status !== "inspecting" || selected.return_type !== "sales"} placeholder="سبب الاستهلاك اليدوي" value={manualInputs[line.id]?.reason ?? ""} onChange={e => setManualInputs(p => ({...p, [line.id]: {...p[line.id], reason: e.target.value}}))}/></td>
                   <td>
                     {canEdit ? <><button className="small-primary" disabled={busy} onClick={() => void inspectLine(line)}>حفظ الفحص</button>
                       {!line.source_invoice_id && <button className="secondary" disabled={busy || !canEditLine} onClick={() => void saveExternalLine(line)}>حفظ بيانات الصنف</button>}
                       <button className="secondary" disabled={busy || !canEditLine} onClick={() => changeReturnQuantity(line)}>تعديل الكمية</button>
-                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
+                      <button className="secondary" disabled={busy || !canEditLine} onClick={() => removeReturnLine(line)}>حذف الصنف</button></> : postedEdit ? <><input aria-label="سبب التصحيح" maxLength={500} placeholder="سبب التصحيح" value={correction.reason} onChange={e=>updateCorrection("reason",e.target.value)}/>{line.pieces?.length ? <small>{selected.return_type==="purchase" ? "عدّل حالة القطع المرتبطة بمرتجع العميل وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح. يمكن إعادة قبول قطعة مرفوضة إذا كان مصدرها ما زال متاحًا؛ إضافة سجل قطعة جديد غير متاحة من هذه الشاشة." : "عدّل حالة القطعة وسبب رفضها من جدول التفاصيل، ثم احفظ التصحيح."}</small> : selected.return_type==="purchase" ? <small>يمكن تصحيح السعر وسبب الرفض فقط؛ تعديل كمية مرتجع المورد يتطلب تحديد قطع مرتجع العميل المصدر.</small> : null}<button className="secondary" disabled={busy || !correction.reason.trim() || (correction.price===line.original_unit_price && correction.accepted===line.accepted_quantity && correction.rejected===line.rejected_quantity && correction.rejectionReason===(line.rejection_reason || "") && !hasPieceCorrections)} onClick={()=>void correctLine(line)}>حفظ التصحيح</button></> : line.calculation ? <span>{money(line.calculation.customer_due)}</span> : "—"}
                   </td>
                 </tr>;
               })}
@@ -781,11 +882,14 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               const activeItem = items.find(item=>item.id===line.item_id);
               const companyOptions = suppliers.filter(supplier=>(activeItem?.supplier_ids || []).includes(supplier.id));
               const canEditPiece = ["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && piece.inspection_status === "pending";
+              const postedPieceEdit = selected.status === "posted" && isSuperuser;
+              const correctedPiece = pieceCorrectionDrafts[piece.id] || {status:piece.inspection_status,reason:piece.rejection_reason || "",sourceId:piece.source_customer_piece_id || undefined};
+              const sourceOptions = correctionSources.find(source=>source.id===line.source_customer_return_line_id)?.available_pieces || [];
               return <tr key={piece.id}>
-                <td>{piece.source_piece_code && <small>قطعة العميل الأصلية: {piece.source_piece_code}</small>}<input disabled={!canEditPiece} value={draft.piece_code} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,piece_code:e.target.value}}))}/></td>
-                <td><input type="date" disabled={!canEditPiece} value={draft.production_date} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,production_date:e.target.value}}))}/></td>
+                <td>{piece.source_piece_code && <small>قطعة العميل الأصلية: {piece.source_piece_code}</small>}{postedPieceEdit && selected.return_type==="purchase" && piece.inspection_status==="rejected" && correctedPiece.status==="rejected" && <select aria-label="تصحيح قطعة العميل المصدر" value={correctedPiece.sourceId || piece.source_customer_piece_id || ""} onChange={e=>setPieceCorrectionDrafts(p=>({...p,[piece.id]:{...correctedPiece,sourceId:Number(e.target.value)}}))}><option value={piece.source_customer_piece_id || ""}>{piece.source_piece_code || "المصدر الحالي"}</option>{sourceOptions.filter(source=>source.id!==piece.source_customer_piece_id).map(source=><option key={source.id} value={source.id}>{source.piece_code}</option>)}</select>}<input disabled={!canEditPiece && !postedPieceEdit} value={draft.piece_code} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,piece_code:e.target.value}}))}/></td>
+                <td><input type="date" aria-label="تاريخ إنتاج القطعة" title={postedPieceEdit && selected.return_type === "sales" && piece.consumption_date_basis === "production" ? "لا يمكن تغيير تاريخ مرتبط باستهلاك تاريخي دون إعادة حساب موثقة" : undefined} disabled={!canEditPiece && !(postedPieceEdit && selected.return_type === "sales" && piece.consumption_date_basis !== "production")} value={draft.production_date} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,production_date:e.target.value}}))}/></td>
                 <td>{companyOptions.length ? <select disabled={!canEditPiece} value={draft.supplier_id} onChange={e=>setPieceEditDrafts(p=>({...p,[piece.id]:{...draft,supplier_id:e.target.value}}))}><option value="">اختر الشركة</option>{companyOptions.map(company=><option key={company.id} value={company.id}>{company.name}</option>)}</select> : "—"}</td>
-                <td><select disabled={!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status)} value={pieceInspection[piece.id]?.inspection_status || piece.inspection_status} onChange={e=>setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],inspection_status:e.target.value}}))}><option value="pending">قيد الفحص</option><option value="accepted">مقبول</option><option value="rejected">مرفوض</option></select>{["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && <button type="button" disabled={busy || !pieceInspection[piece.id] || !["accepted","rejected"].includes(pieceInspection[piece.id]?.inspection_status || "")} onClick={()=>void action("inspect",{line_id:line.id,pieces:[{id:piece.id,...pieceInspection[piece.id]}]})}>حفظ فحص القطعة</button>}</td>                <td><input disabled={!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status) || (pieceInspection[piece.id]?.inspection_status || piece.inspection_status)!=="rejected"} value={pieceInspection[piece.id]?.rejection_reason || ""} placeholder="سبب رفض القطعة" onChange={e=>setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],rejection_reason:e.target.value}}))}/></td>
+                <td><select disabled={!postedPieceEdit && (!hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status))} value={postedPieceEdit ? correctedPiece.status : pieceInspection[piece.id]?.inspection_status || piece.inspection_status} onChange={e=>{if(postedPieceEdit){const status=e.target.value;setPieceCorrectionDrafts(p=>({...p,[piece.id]:{...correctedPiece,status,reason:status==="accepted"?"":correctedPiece.reason}}));}else setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],inspection_status:e.target.value}}));}}>{!postedPieceEdit && <option value="pending">قيد الفحص</option>}<option value="accepted">مقبول</option><option value="rejected">مرفوض</option></select>{["received","inspecting"].includes(selected.status) && hasPermission("change_returnheader") && <button type="button" disabled={busy || !pieceInspection[piece.id] || !["accepted","rejected"].includes(pieceInspection[piece.id]?.inspection_status || "")} onClick={()=>void action("inspect",{line_id:line.id,pieces:[{id:piece.id,...pieceInspection[piece.id]}]})}>حفظ فحص القطعة</button>}</td>                <td><input disabled={postedPieceEdit ? correctedPiece.status!=="rejected" : !hasPermission("change_returnheader") || !["received","inspecting"].includes(selected.status) || (pieceInspection[piece.id]?.inspection_status || piece.inspection_status)!=="rejected"} value={postedPieceEdit ? correctedPiece.reason : pieceInspection[piece.id]?.rejection_reason || ""} placeholder="سبب رفض القطعة" onChange={e=>{if(postedPieceEdit)setPieceCorrectionDrafts(p=>({...p,[piece.id]:{...correctedPiece,reason:e.target.value}}));else setPieceInspection(p=>({...p,[piece.id]:{...p[piece.id],rejection_reason:e.target.value}}));}}/></td>
                 {selected.return_type === "sales" && <><td><select disabled={selected.status!=="inspecting" || piece.inspection_status!=="accepted"} value={pieceManualInputs[piece.id]?.date_basis || piece.consumption_date_basis || "invoice"} onChange={e=>{const basis=e.target.value;setPiecePreviews({});setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],date_basis:basis,amount:"",reason:""}}));}}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select></td><td>{piecePreviews[piece.id]?.manual ? <input type="number" min="0" step="0.01" placeholder="أدخل الاستهلاك بعد 12 شهرًا" value={pieceManualInputs[piece.id]?.amount || ""} onChange={e=>setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],amount:e.target.value,reason:p[piece.id]?.reason || ""}}))}/> : <span>{piecePreviews[piece.id]?.amount != null ? money(piecePreviews[piece.id].amount ?? 0) : pieceManualInputs[piece.id]?.date_basis ? "تعذر حساب القيمة" : piece.consumption_amount != null ? money(piece.consumption_amount) : "اختر نوع التاريخ لعرض القيمة"}</span>}</td><td>{piecePreviews[piece.id]?.manual ? <input placeholder="سبب الاستهلاك اليدوي" value={pieceManualInputs[piece.id]?.reason || ""} onChange={e=>setPieceManualInputs(p=>({...p,[piece.id]:{...p[piece.id],reason:e.target.value,amount:p[piece.id]?.amount || ""}}))}/> : "—"}</td></>}
                 {canEditPiece && <td><button className="small-primary" disabled={busy} onClick={()=>void savePieceDetails(line,piece)}>حفظ</button></td>}
               </tr>;
@@ -802,7 +906,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         </div>)}
         {selected.status === "posted" && isSuperuser && <div className="form-grid"><label>سبب عكس المرتجع المرحّل<input maxLength={500} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="سبب التصحيح الإلزامي"/></label><button className="secondary" disabled={busy || !reversalReason.trim()} onClick={()=>void action("reverse", {reason: reversalReason})}>عكس المرتجع بحركات مقابلة</button></div>}
             {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: قيمة المقبول {money(x.calculation.accepted_gross)} · الاستهلاك {money(x.calculation.consumption_amount)} · الصافي {money(x.calculation.customer_due)} · مدة الاستخدام {x.calculation.elapsed_months} شهر · {x.calculation.consumption_type === "manual" ? "استهلاك يدوي" : x.calculation.consumption_type === "fixed" ? "مبلغ ثابت للوحدة" : x.calculation.consumption_type === "mixed" ? "استهلاك حسب كل قطعة" : "نسبة مئوية"} · قيمة السياسة {x.calculation.consumption_rate_or_unit} {x.calculation.consumption_type === "percent" ? "%" : "جنيه"} {x.calculation.applied_tier ? `· الشريحة ${x.calculation.applied_tier}` : ""} · تاريخ الفاتورة {x.calculation.invoice_date_snapshot} · تاريخ الحساب {x.calculation.calculation_date}{x.calculation.manual_reason ? ` · السبب: ${x.calculation.manual_reason}` : ""}</small>)}</div> : null}
-            {selected.return_type === "sales" && selected.status === "posted" && visibleTabs.has("return-settlements") && <button className="primary" onClick={() => { setSelected(null); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
+            {selected.return_type === "sales" && selected.status === "posted" && visibleTabs.has("return-settlements") && <button className="primary" onClick={() => { closeReturn(); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
           </section>
         ) : tab === "returns" ? (
@@ -835,7 +939,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                 </label>
                 <div className="field-hint">{busy ? "جارٍ تحميل الفواتير السابقة..." : invoices.length ? `تم تحميل ${invoices.length} فاتورة مرحلة. اختر الفاتورة لعرض أصنافها.` : "لا توجد فواتير مرحلة من هذا النوع حتى الآن."}</div>
                 {selectedInvoices.map(inv => <div key={inv.id}><h4>أصناف الفاتورة {inv.invoice_no} — تاريخ الفاتورة: {inv.invoice_date} <button type="button" onClick={()=>{setInvoiceIds(ids=>ids.filter(id=>id!==inv.id));setQuantities(q=>{const next={...q};inv.lines.forEach(l=>delete next[l.source_line_id]);return next;});}}>إزالة الفاتورة</button></h4><div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>المتاح للارتجاع</th><th>كمية المرتجع</th><th>بيانات القطع</th></tr></thead><tbody>{inv.lines.map(line => <tr key={line.source_line_id}><td>{line.item_name}<small>{line.item_code}{line.item_model ? ` · ${line.item_model}` : ""}</small>{sourceSelect(line.item_id)}</td><td>{line.quantity}</td><td>{line.available_quantity}</td><td><input type="number" min="0" max={line.available_quantity} step="1" value={quantities[line.source_line_id] || ""} onChange={e => setQuantities(p => ({...p, [line.source_line_id]: e.target.value}))}/></td><td><ReturnPieceFields item={items.find(x=>x.id===line.item_id)} quantity={quantities[line.source_line_id] || ""} requestDate={localDate()} pieces={pieceInputs["invoice:"+line.source_line_id]} suppliers={suppliers} requireSource={returnType==="purchase"} sourcePieces={customerSources.find(x=>x.id===Number(selectedSources[line.item_id]))?.available_pieces} onChange={pieces=>setPieceInputs(p=>({...p,["invoice:"+line.source_line_id]:pieces}))}/></td></tr>)}</tbody></table></div></div>)}{selectedInvoices.length > 0 && <button className="primary" disabled={busy || !warehouseId} onClick={() => void createReturn()}>حفظ واستلام الطلب</button>}
-              {returnType === "sales" && <div><button type="button" className="secondary" onClick={()=>setManualLines(rows=>[...rows,{rowId:nextManualRowId.current++,invoiceGroup:0,item_id:"",quantity:"1",unit_price:"",unit_cost:"",external_invoice_no:"",original_invoice_date:""}])}>＋ إضافة صنف من فاتورة خارجية</button>{manualLines.filter(x=>x.rowId!==0 || x.item_id).map(line=><div className="form-grid" key={line.rowId}><label>رقم الفاتورة الخارجية<input value={line.external_invoice_no || ""} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,external_invoice_no:e.target.value}:x))}/></label><label>تاريخ الفاتورة<input type="date" value={line.original_invoice_date || ""} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,original_invoice_date:e.target.value}:x))}/></label><label>الصنف<select value={line.item_id} onChange={e=>{const item=items.find(x=>String(x.id)===e.target.value);setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,item_id:e.target.value,unit_price:item?.default_sale_price ?? "",unit_cost:item?.default_cost_price ?? ""}:x));}}><option value="">اختر الصنف</option>{items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>الكمية<input type="number" value={line.quantity} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,quantity:e.target.value}:x))}/></label><label>السعر<input value={line.unit_price} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,unit_price:e.target.value}:x))}/></label><label>التكلفة<input value={line.unit_cost} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,unit_cost:e.target.value}:x))}/></label><ReturnPieceFields item={items.find(x=>x.id===Number(line.item_id))} quantity={line.quantity} requestDate={localDate()} pieces={pieceInputs["manual:"+line.rowId]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["manual:"+line.rowId]:pieces}))}/><button type="button" onClick={()=>setManualLines(rows=>rows.filter(x=>x.rowId!==line.rowId))}>حذف</button></div>)}</div>}
+              {returnType === "sales" && <div><button type="button" className="secondary" onClick={()=>setManualLines(rows=>[...rows,{rowId:nextManualRowId.current++,invoiceGroup:0,item_id:"",quantity:"1",unit_price:"",unit_cost:"",external_invoice_no:"",original_invoice_date:""}])}>＋ إضافة صنف من فاتورة خارجية</button>{manualLines.filter(x=>x.rowId!==0 || x.item_id).map(line=><div className="form-grid" key={line.rowId}><label>رقم الفاتورة الخارجية<input value={line.external_invoice_no || ""} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,external_invoice_no:e.target.value}:x))}/></label><label>تاريخ الفاتورة<input type="date" value={line.original_invoice_date || ""} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,original_invoice_date:e.target.value}:x))}/></label><label>الصنف<select value={line.item_id} onChange={e=>{const item=items.find(x=>String(x.id)===e.target.value);setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,item_id:e.target.value,unit_price:item?.default_sale_price ?? "",unit_cost:item?.default_cost_price ?? ""}:x));}}><option value="">اختر الصنف</option>{items.map(item=><option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code} · بيع: {item.default_sale_price != null ? money(item.default_sale_price) : "—"} · تكلفة: {item.default_cost_price != null ? money(item.default_cost_price) : "—"}</option>)}</select></label><label>الكمية<input type="number" value={line.quantity} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,quantity:e.target.value}:x))}/></label><label>السعر<input value={line.unit_price} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,unit_price:e.target.value}:x))}/></label><label>التكلفة<input value={line.unit_cost} onChange={e=>setManualLines(rows=>rows.map(x=>x.rowId===line.rowId?{...x,unit_cost:e.target.value}:x))}/></label><ReturnPieceFields item={items.find(x=>x.id===Number(line.item_id))} quantity={line.quantity} requestDate={localDate()} pieces={pieceInputs["manual:"+line.rowId]} suppliers={suppliers} onChange={pieces=>setPieceInputs(p=>({...p,["manual:"+line.rowId]:pieces}))}/><button type="button" onClick={()=>setManualLines(rows=>rows.filter(x=>x.rowId!==line.rowId))}>حذف</button></div>)}</div>}
               </> : <>
                 <div className="form-grid">
                   <label>{returnType === "sales" ? "العميل" : "المورد"}<select value={manualPartyId} onChange={e => setManualPartyId(e.target.value)}><option value="">اختر {returnType === "sales" ? "العميل" : "المورد"}</option>{(returnType === "sales" ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
@@ -855,7 +959,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                   </div>}
                   <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th>{returnType === "sales" && <th title="قيمة المخزون عند قبول المرتجع">تكلفة المخزون</th>}<th>بيانات القطع</th><th></th></tr></thead><tbody>
                   {manualLines.map((line,index)=>({line,index})).filter(({line})=>(line.invoiceGroup ?? 0)===group).map(({line,index})=><tr key={line.rowId}>
-<td><select value={line.item_id} onChange={e => {const id=e.target.value;const item=items.find(x=>String(x.id)===id);setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:id,unit_price: returnType==="sales" ? (item?.default_sale_price ?? "") : (item?.default_cost_price ?? ""),unit_cost:item?.default_cost_price ?? ""} : x));}}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""} · {item.code} · {((returnType === "sales" ? item.default_sale_price : item.default_cost_price) != null ? money((returnType === "sales" ? item.default_sale_price : item.default_cost_price)!) : "السعر غير محدد")}</option>)}</select>{line.item_id && sourceSelect(Number(line.item_id))}</td>
+<td><select value={line.item_id} onChange={e => {const id=e.target.value;const item=items.find(x=>String(x.id)===id);setManualLines(rows => rows.map((x,i) => i === index ? {...x,item_id:id,unit_price: returnType==="sales" ? (item?.default_sale_price ?? "") : (item?.default_cost_price ?? ""),unit_cost:item?.default_cost_price ?? ""} : x));}}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""} · بيع: {item.default_sale_price != null ? money(item.default_sale_price) : "—"} · تكلفة: {item.default_cost_price != null ? money(item.default_cost_price) : "—"}</option>)}</select>{line.item_id && sourceSelect(Number(line.item_id))}</td>
                     <td><input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,quantity:e.target.value} : x))}/></td>
                     <td><input type="number" min="0" step="0.01" value={line.unit_price} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_price:e.target.value} : x))}/></td>
                     {returnType === "sales" && <td><input type="number" min="0" step="0.0001" value={line.unit_cost} onChange={e => setManualLines(rows => rows.map((x,i) => i === index ? {...x,unit_cost:e.target.value} : x))}/></td>}
@@ -946,8 +1050,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="settings-grid">
               {visibleTabs.has("master") && <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>}
               {visibleTabs.has("policies") && <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>}
-              {isSuperuser && <button className="settings-card" onClick={() => setTab("maintenance")}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
-              {isSuperuser && <button className="settings-card" onClick={() => setTab("network-settings")}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
+              {isSuperuser && <button className="settings-card" onClick={() => { closeReturn(); setTab("maintenance"); }}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
+              {isSuperuser && <button className="settings-card" onClick={() => { closeReturn(); setTab("network-settings"); }}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
               <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>يمكن الآن إدارة عناوين الشبكة والمصادر الموثوقة من صفحة إعدادات الشبكة.</small></div>
             </div>
           </section>
