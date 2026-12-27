@@ -93,7 +93,7 @@ if (-not $legacyMedia) {
     $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\', '/').Replace('\', '/')
     if (-not $expected.ContainsKey($relative)) { throw "Unexpected media file: $relative. Restore refused." }
     $entry = $expected[$relative]
-    if ($file.Length -ne [long]$entry.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne [string]$entry.sha256) {
+    if ($file.Length -ne [long]$entry.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne [string]$entry.sha256) {
       throw "Media SHA-256 or size mismatch: $relative. Restore refused."
     }
   }
