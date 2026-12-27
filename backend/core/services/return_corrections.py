@@ -347,7 +347,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         if new_rejected and not new_reason:
             raise ValidationError("يجب تسجيل سبب رفض الكمية المرفوضة.")
         piece_changes = values.get("pieces", [])
-        if (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason) and not piece_changes:
+        if ((price, new_quantity, new_rejected, new_reason) == (
+                line.original_unit_price, old_quantity, old_rejected, old_reason
+            ) and not piece_changes and line_id not in force_line_ids):
             continue
         # A reason-only edit must never recalculate historical consumption using
         # a policy that may have changed since the return was posted.
@@ -414,10 +416,16 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
                 raise ValidationError("لا يمكن تصحيح سطر يحتوي على قطع لم يكتمل فحصها.")
             if Decimal(len(all_pieces)) != line.requested_quantity:
                 raise ValidationError("عدد سجلات القطع لا يطابق الكمية المطلوبة في السطر.")
-            if Decimal(len(pieces)) != line.accepted_quantity:
-                raise ValidationError("عدد القطع المقبولة لا يطابق الكمية المقبولة في السطر.")
-            if Decimal(len(rejected_pieces)) != line.rejected_quantity:
-                raise ValidationError("عدد القطع المرفوضة لا يطابق الكمية المرفوضة في السطر.")
+            expected_accepted = new_quantity if line_id in force_line_ids else line.accepted_quantity
+            expected_rejected = new_rejected if line_id in force_line_ids else line.rejected_quantity
+            if Decimal(len(pieces)) != expected_accepted:
+                raise ValidationError(
+                    f"عدد القطع المقبولة ({len(pieces)}) لا يطابق الكمية المقبولة ({expected_accepted}) في السطر."
+                )
+            if Decimal(len(rejected_pieces)) != expected_rejected:
+                raise ValidationError(
+                    f"عدد القطع المرفوضة ({len(rejected_pieces)}) لا يطابق الكمية المرفوضة ({expected_rejected}) في السطر."
+                )
             if any(not (piece.rejection_reason or "").strip() for piece in rejected_pieces):
                 raise ValidationError("يوجد قطعة مرفوضة دون سبب رفض مسجل.")
         if header.return_type == "purchase" and all_pieces:
