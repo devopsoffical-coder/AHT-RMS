@@ -140,19 +140,18 @@ if ($confirmation -cne $requiredConfirmation) {
   throw "Restore cancelled. Current application data was not changed."
 }
 
-# Take a verified rollback snapshot of the current database and media before replacing anything.
+# Record the target services before quiescing them. A successful safety backup keeps
+# them stopped, preventing writes between the rollback snapshot and replacement.
+$restoreServicesToStop = @("frontend", "backend") | Where-Object { $running -contains $_ }
 Write-Host "Creating an automatic safety backup of the current installation before restore..."
-# Reuse the restore's exclusive handle; acquiring it again would reject every restore.
-$safety = & (Join-Path $PSScriptRoot "backup-windows.ps1") -PassThru -RestoreLock $restoreLock -RestoreLock $restoreLock
+$safety = & (Join-Path $PSScriptRoot "backup-windows.ps1") -PassThru -LeaveStopped -RestoreLock $restoreLock -RestoreLock $restoreLock
 if ($null -eq $safety -or -not (Test-Path -LiteralPath $safety.DumpFile -PathType Leaf) -or
     -not (Test-Path -LiteralPath $safety.MediaFolder -PathType Container) -or
     -not (Test-Path -LiteralPath $safety.ManifestFile -PathType Leaf)) {
   throw "Safety backup did not produce all required artifacts. Restore was not started."
 }
 
-# Stop only running application services before replacing the database.
-# Record the full target set first because Compose may partially stop services and fail.
-$restoreServicesToStop = @("frontend", "backend") | Where-Object { $running -contains $_ }
+# Verify the application is still quiesced before replacing the database.
 if ($restoreServicesToStop.Count -gt 0) {
   docker compose stop @restoreServicesToStop
   if ($LASTEXITCODE -ne 0) {
