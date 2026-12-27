@@ -561,8 +561,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                 if new_source_id != old_source_id:
                     update_fields.append("source_customer_piece")
                 if recalculated_values is not None:
-                    for field, value in recalculated_values.items():
-                        setattr(piece, field, value)
+                    for piece_field, value in recalculated_values.items():
+                        setattr(piece, piece_field, value)
                     update_fields.extend(recalculated_values)
                 piece.save(update_fields=list(dict.fromkeys(update_fields)))
                 piece_audit.append({"id": piece.pk, "old_piece_code": old_code, "new_piece_code": new_code,
