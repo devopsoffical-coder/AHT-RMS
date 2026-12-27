@@ -460,6 +460,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     if any(other.pk != piece.pk and other.source_customer_piece_id == new_source_id for other in all_pieces):
                         raise ValidationError("قطعة العميل المصدر مرتبطة بالفعل بقطعة أخرى في السطر.")
                 new_status = entry["status"]
+                if (piece.consumption_date_basis == "production"
+                        and new_status == "accepted" and new_production_date is None):
+                    raise ValidationError("تاريخ الإنتاج مطلوب للقطعة المقبولة عند احتساب الاستهلاك بتاريخ الإنتاج.")
                 new_piece_reason = entry["reason"].strip() or None
                 if old_status == new_status and old_reason == new_piece_reason and old_source_id == new_source_id and old_code == new_code and old_production_date == new_production_date:
                     continue
