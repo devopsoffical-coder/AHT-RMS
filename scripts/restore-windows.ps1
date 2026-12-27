@@ -169,9 +169,9 @@ if ($restoreServicesToStop.Count -gt 0) {
 }
 
 # Recreate the database so objects created after the selected backup cannot survive restore.
-docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $quotedDb WITH (FORCE);"
+"DROP DATABASE IF EXISTS $quotedDb WITH (FORCE);" | docker compose exec -T db psql -X -U $user -d postgres -v ON_ERROR_STOP=1
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the current database. Application services remain stopped; current data is protected by the safety backup." }
-docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $quotedDb OWNER $quotedUser;"
+"CREATE DATABASE $quotedDb OWNER $quotedUser;" | docker compose exec -T db psql -X -U $user -d postgres -v ON_ERROR_STOP=1
 if ($LASTEXITCODE -ne 0) { throw "Could not recreate the application database. Application services remain stopped; restore from the automatic safety backup if needed." }
 docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db $stagingDump
 if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services remain stopped; restore from the automatic safety backup if needed." }
