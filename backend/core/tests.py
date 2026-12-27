@@ -2216,6 +2216,15 @@ class PostedReturnCorrectionStockTests(SimpleTestCase):
         self.assertEqual(corrected_stock_delta(return_type="purchase", **values),
                          (Decimal("-1"), Decimal("4")))
 
+    def test_inbound_adjustments_precede_outbound_adjustments(self):
+        from .services.return_corrections import order_stock_corrections
+        snapshots = [
+            {"line_id": 1, "old_quantity": "2", "new_quantity": "1"},
+            {"line_id": 2, "old_quantity": "1", "new_quantity": "2"},
+        ]
+        self.assertEqual([row["line_id"] for row in order_stock_corrections(snapshots, "sales")], [2, 1])
+        self.assertEqual([row["line_id"] for row in order_stock_corrections(snapshots, "purchase")], [1, 2])
+
     def test_rejects_negative_stock(self):
         from .services.return_corrections import corrected_stock_delta
         with self.assertRaises(ValidationError):
