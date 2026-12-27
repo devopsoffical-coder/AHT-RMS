@@ -1105,6 +1105,55 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             make_return(2, source_pieces[0])
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
 
+    def test_posted_supplier_piece_set_add_delete_reconciles_credit(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        supplier = Supplier.objects.create(code=f"PCS-{self.token}", name="Piece Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 2)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-PCS-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, source_customer_return_line=source,
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)),
+            source_customer_piece=source_pieces[0],
+        )
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}])
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"pcs-post-{self.token}")
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "accepted", "source_customer_piece_id": source_pieces[1].pk,
+            }]}},
+            reason="إضافة قطعة مورد", actor_id=123, request_key=f"pcs-add-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("2"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("40.00"))
+        added = ReturnPieceDetail.objects.get(return_line=line, source_customer_piece=source_pieces[1])
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"delete_piece_ids": [added.pk]}},
+            reason="حذف قطعة مورد", actor_id=123, request_key=f"pcs-del-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("1"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        self.assertTrue(ReturnPieceDetail.objects.filter(pk=source_pieces[1].pk).exists())
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
+
     def test_purchase_return_locks_supplier_before_warehouse(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
