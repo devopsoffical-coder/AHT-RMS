@@ -88,6 +88,20 @@ def validate_correction(lines, changes):
                             raise ValueError()
                     except (TypeError, ValueError):
                         raise ValidationError("تاريخ الإنتاج المصحح غير صالح.")
+                if ("manual_consumption_amount" in entry) != ("manual_reason" in entry):
+                    raise ValidationError("قيمة الاستهلاك اليدوي وسببه يجب إرسالهما معًا.")
+                if "manual_consumption_amount" in entry:
+                    try:
+                        raw_amount = entry["manual_consumption_amount"]
+                        if isinstance(raw_amount, bool):
+                            raise ValueError()
+                        manual_amount = Decimal(str(raw_amount))
+                        if not manual_amount.is_finite() or manual_amount < 0 or manual_amount != manual_amount.quantize(PRICE):
+                            raise ValueError()
+                    except (InvalidOperation, TypeError, ValueError):
+                        raise ValidationError("قيمة الاستهلاك اليدوي غير صالحة.")
+                    if not isinstance(entry["manual_reason"], str) or not entry["manual_reason"].strip() or len(entry["manual_reason"].strip()) > 500:
+                        raise ValidationError("سبب الاستهلاك اليدوي مطلوب وبحد أقصى 500 حرف.")
                 seen.add(entry["id"])
                 if "piece_code" in entry:
                     if entry["piece_code"] in corrected_codes:
@@ -452,6 +466,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                     if ReturnPieceDetail.objects.filter(piece_code=new_code).exclude(pk=piece.pk).exists():
                         raise ValidationError("كود القطعة مستخدم بالفعل.")
                 old_consumption_amount = piece.consumption_amount
+                old_elapsed_months = piece.elapsed_months
+                old_consumption_type = piece.consumption_type
+                old_consumption_rate_snapshot = piece.consumption_rate_snapshot
+                old_manual_reason = piece.manual_reason
                 new_source_id = entry.get("source_customer_piece_id", old_source_id)
                 if "source_customer_piece_id" in entry:
                     if header.return_type != "purchase" or old_status != "rejected" or entry["status"] != "rejected":
@@ -551,15 +569,15 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                                     "source_customer_piece_id": piece.source_customer_piece_id,
                                     "old_status": old_status, "new_status": new_status,
                                     "old_reason": old_reason, "new_reason": new_piece_reason,
-                                    "old_elapsed_months": piece.elapsed_months if recalculated_values is None else None,
+                                    "old_elapsed_months": old_elapsed_months,
                                     "new_elapsed_months": piece.elapsed_months,
-                                    "old_consumption_type": piece.consumption_type if recalculated_values is None else None,
+                                    "old_consumption_type": old_consumption_type,
                                     "new_consumption_type": piece.consumption_type,
-                                    "old_consumption_rate_snapshot": str(piece.consumption_rate_snapshot) if recalculated_values is None and piece.consumption_rate_snapshot is not None else None,
+                                    "old_consumption_rate_snapshot": str(old_consumption_rate_snapshot) if old_consumption_rate_snapshot is not None else None,
                                     "new_consumption_rate_snapshot": str(piece.consumption_rate_snapshot) if piece.consumption_rate_snapshot is not None else None,
                                     "old_consumption_amount": str(old_consumption_amount) if old_consumption_amount is not None else None,
                                     "consumption_amount_at_status_update": str(piece.consumption_amount) if piece.consumption_amount is not None else None,
-                                    "manual_reason": piece.manual_reason})
+                                    "old_manual_reason": old_manual_reason, "new_manual_reason": piece.manual_reason})
             pieces = [piece for piece in all_pieces if piece.inspection_status == "accepted"]
             rejected_pieces = [piece for piece in all_pieces if piece.inspection_status == "rejected"]
             if Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected:
