@@ -1098,9 +1098,11 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             return header
         first = make_return(1, source_pieces[0])
         post_return(return_id=first.pk, idempotency_key=f"source-first-{self.token}")
-        second = make_return(2, source_pieces[0])
-        with self.assertRaises(ValidationError):
-            post_return(return_id=second.pk, idempotency_key=f"source-second-{self.token}")
+        # The database reservation guard rejects a duplicate source piece as soon
+        # as it is assigned, before the second supplier return can be posted.
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            make_return(2, source_pieces[0])
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
 
     def test_purchase_return_locks_supplier_before_warehouse(self):
