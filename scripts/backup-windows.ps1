@@ -1,9 +1,23 @@
+param(
+  [string]$BackupRoot = "E:\\المرتجعات\\AHT-RMS-BACKUP"
+)
+
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-$timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
-$backupRoot = Join-Path (Get-Location) "backups"
+if ([string]::IsNullOrWhiteSpace($BackupRoot)) { throw "BackupRoot cannot be empty." }
+$backupRoot = [System.IO.Path]::GetFullPath($BackupRoot)
+$projectRoot = [System.IO.Path]::GetFullPath((Get-Location).Path).TrimEnd("\\")
+if ($backupRoot.TrimEnd("\\").StartsWith($projectRoot + "\\", [System.StringComparison]::OrdinalIgnoreCase)) {
+  throw "BackupRoot must be outside the AHT RMS project folder."
+}
+$backupDrive = [System.IO.Path]::GetPathRoot($backupRoot)
+if (-not (Test-Path -LiteralPath $backupDrive -PathType Container)) {
+  throw "Backup drive is unavailable: $backupDrive. Connect drive E: or pass another external BackupRoot."
+}
 New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+
+$timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
 
 if (-not (Test-Path ".env" -PathType Leaf)) { throw "Missing .env file. Configure the application before taking a backup." }
 $values = @{}
