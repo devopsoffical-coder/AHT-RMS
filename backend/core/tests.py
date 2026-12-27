@@ -2058,6 +2058,12 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         correct_posted_return(return_id=header_id, changes={line["id"]: {
             "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
         }}, reason="تصحيح تاريخ الإنتاج", actor_id=1, request_key=f"date-{self.token}")
+        # Retrying the same correction must not duplicate its audit or ledger entries.
+        audit_before = AuditLog.objects.filter(entity_id=header_id, action="price_corrected").count()
+        correct_posted_return(return_id=header_id, changes={line["id"]: {
+            "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-01-11"}],
+        }}, reason="تصحيح تاريخ الإنتاج", actor_id=1, request_key=f"date-{self.token}")
+        self.assertEqual(AuditLog.objects.filter(entity_id=header_id, action="price_corrected").count(), audit_before)
         self.assertEqual(ReturnPieceDetail.objects.get(pk=first["id"]).production_date,
                          date(2026, 1, 11))
         self.assertEqual(list(ReturnPieceDetail.objects.filter(return_line_id=line["id"])
@@ -2073,6 +2079,8 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             correct_posted_return(return_id=header_id, changes={line["id"]: {
                 "pieces": [{"id": first["id"], "status": "accepted", "reason": "", "production_date": "2026-02-11"}],
             }}, reason="تاريخ مستقبلي", actor_id=1, request_key=f"date-future-{self.token}")
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(return_header_id=header_id).count(), ledger_before)
+        self.assertEqual(StockMovement.objects.filter(return_header_id=header_id).count(), stock_before)
         self.assertEqual(ReturnPieceDetail.objects.get(pk=second["id"]).production_date,
                          date(2026, 1, 10))
 
