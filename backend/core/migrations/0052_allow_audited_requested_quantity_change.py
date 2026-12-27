@@ -37,7 +37,7 @@ NEW_BLOCK = """
 def forward(apps, schema_editor):
     pattern = re.compile(
         r"  IF v_return_status = 'posted' AND TG_OP = 'UPDATE' THEN.*?"
-        r"  END IF;\n\n(?=  IF TG_OP = 'DELETE' THEN)",
+        r"    END IF;\n  END IF;",
         re.DOTALL,
     )
     with schema_editor.connection.cursor() as cursor:
