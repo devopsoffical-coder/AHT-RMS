@@ -181,8 +181,6 @@ while ((Get-Date) -lt $deadline) {
   } catch { Start-Sleep -Seconds 3 }
 }
 if (-not $healthy) {
-  docker compose ps
-  docker compose logs --tail 80 backend
   docker compose stop frontend backend | Out-Null
   if ($LASTEXITCODE -ne 0) { Write-Warning "Could not stop all application services after failed health verification. Inspect docker compose ps immediately." }
   throw "Restore commands completed, but the health check failed. Application stop was attempted; verify database and media before use."
