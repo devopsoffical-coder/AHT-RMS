@@ -306,6 +306,12 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     }
   }, [tab, loadStock, loadReports]);
 
+  const closeReturn = () => {
+    ++returnDetailRequest.current;
+    loadedReturnId.current = null;
+    setSelected(null);
+  };
+
   const openReturn = async (id: number) => {
     const request = ++returnDetailRequest.current;
     setError("");
@@ -442,8 +448,12 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     try {
       await api(`/api/returns/${selected.id}/${name}/`, { method: "POST", body: JSON.stringify(body) });
       if (name === "inspect") {
+        const request = ++returnDetailRequest.current;
         const updated = await api<ReturnDetail>(`/api/returns/${selected.id}/`);
-        setSelected(updated);
+        if (request === returnDetailRequest.current) {
+          loadedReturnId.current = updated.id;
+          setSelected(updated);
+        }
       } else {
         await openReturn(selected.id);
       }
@@ -755,7 +765,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
         <nav>
-          {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>}
+          {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); closeReturn(); }}>▦ لوحة التحكم</button>}
           <button
             type="button"
             className={isReturnsTab ? "nav-active" : ""}
@@ -767,27 +777,27 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           </button>
           {returnsMenuOpen && (
             <div className="nav-submenu" style={{ marginRight: 10, paddingRight: 8, borderRight: "2px solid var(--border, #444)", display: "grid", gap: 3 }}>
-              {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); setSelected(null); }}>طلبات المرتجعات</button>}
-              {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); setSelected(null); }}>تسوية مستحقات المرتجعات</button>}
-              {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); setSelected(null); setNewOpen(false); }}>فحص المرتجعات</button>}
-              {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); setSelected(null); }}>أرصدة العملاء</button>}
-              {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); setSelected(null); }}>أرصدة الموردين</button>}
-              {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); setSelected(null); }}>سندات القبض والصرف</button>}
-              {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); setSelected(null); }}>كشف أرصدة الفواتير</button>}
-              {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>التقارير</button>}
+              {visibleTabs.has("returns") && <button className={tab === "returns" ? "nav-active" : ""} onClick={() => { setTab("returns"); closeReturn(); }}>طلبات المرتجعات</button>}
+              {visibleTabs.has("return-settlements") && <button className={tab === "return-settlements" ? "nav-active" : ""} onClick={() => { setTab("return-settlements"); closeReturn(); }}>تسوية مستحقات المرتجعات</button>}
+              {visibleTabs.has("inspection") && <button className={tab === "inspection" ? "nav-active" : ""} onClick={() => { setTab("inspection"); closeReturn(); setNewOpen(false); }}>فحص المرتجعات</button>}
+              {visibleTabs.has("credit") && <button className={tab === "credit" ? "nav-active" : ""} onClick={() => { setTab("credit"); closeReturn(); }}>أرصدة العملاء</button>}
+              {visibleTabs.has("supplier-credit") && <button className={tab === "supplier-credit" ? "nav-active" : ""} onClick={() => { setTab("supplier-credit"); closeReturn(); }}>أرصدة الموردين</button>}
+              {visibleTabs.has("settlements") && <button className={tab === "settlements" ? "nav-active" : ""} onClick={() => { setTab("settlements"); closeReturn(); }}>سندات القبض والصرف</button>}
+              {visibleTabs.has("party-balances") && <button className={tab === "party-balances" ? "nav-active" : ""} onClick={() => { setTab("party-balances"); closeReturn(); }}>كشف أرصدة الفواتير</button>}
+              {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); closeReturn(); }}>التقارير</button>}
             </div>
           )}
           <div className="nav-section-label">التشغيل</div>
-          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
-          {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>}
-          {visibleTabs.has("policies") && <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); setSelected(null); }}>◇ سياسة الاستهلاك</button>}
+          {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); closeReturn(); }}>▤ فواتير المبيعات والمشتريات</button>}
+          {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); closeReturn(); }}>▦ البيانات الأساسية</button>}
+          {visibleTabs.has("policies") && <button className={tab === "policies" ? "nav-active" : ""} onClick={() => { setTab("policies"); closeReturn(); }}>◇ سياسة الاستهلاك</button>}
           <div className="nav-section-label">إدارة النظام</div>
-          <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); setSelected(null); }}>⚙ الإعدادات</button>
-          {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); setSelected(null); }}>▣ الخزائن والبنوك</button>}
-          {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); setSelected(null); }}>♙ المستخدمون والصلاحيات</button>}
-          {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); setSelected(null); }}>⌁ إعدادات الشبكة</button>}
-          {visibleTabs.has("maintenance") && <button className={tab === "maintenance" ? "nav-active" : ""} onClick={() => { setTab("maintenance"); setSelected(null); setNewOpen(false); }}>▣ النسخ الاحتياطي والاستعادة</button>}
-          {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); setSelected(null); }}>▥ المخزون</button>}
+          <button className={tab === "settings" ? "nav-active" : ""} onClick={() => { setTab("settings"); closeReturn(); }}>⚙ الإعدادات</button>
+          {visibleTabs.has("financial-accounts") && <button className={tab === "financial-accounts" ? "nav-active" : ""} onClick={() => { setTab("financial-accounts"); closeReturn(); }}>▣ الخزائن والبنوك</button>}
+          {isSuperuser && <button className={tab === "users" ? "nav-active" : ""} onClick={() => { setTab("users"); closeReturn(); }}>♙ المستخدمون والصلاحيات</button>}
+          {visibleTabs.has("network-settings") && <button className={tab === "network-settings" ? "nav-active" : ""} onClick={() => { setTab("network-settings"); closeReturn(); }}>⌁ إعدادات الشبكة</button>}
+          {visibleTabs.has("maintenance") && <button className={tab === "maintenance" ? "nav-active" : ""} onClick={() => { setTab("maintenance"); closeReturn(); setNewOpen(false); }}>▣ النسخ الاحتياطي والاستعادة</button>}
+          {visibleTabs.has("stock") && <button className={tab === "stock" ? "nav-active" : ""} onClick={() => { setTab("stock"); closeReturn(); }}>▥ المخزون</button>}
 
         </nav>
         <div className="offline"><i /> يعمل محلياً — Offline</div>
@@ -884,7 +894,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         </div>)}
         {selected.status === "posted" && isSuperuser && <div className="form-grid"><label>سبب عكس المرتجع المرحّل<input maxLength={500} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="سبب التصحيح الإلزامي"/></label><button className="secondary" disabled={busy || !reversalReason.trim()} onClick={()=>void action("reverse", {reason: reversalReason})}>عكس المرتجع بحركات مقابلة</button></div>}
             {selected.status === "calculated" || selected.status === "approved" || selected.status === "posted" ? <div className="calc-summary"><b>نتيجة الحساب</b><span>{selected.return_type === "sales" ? "مستحق العميل" : "مستحق المورد"}: {money(totalDue)}</span>{selected.lines.map(x => x.calculation && <small key={x.id}>{x.item_name}: قيمة المقبول {money(x.calculation.accepted_gross)} · الاستهلاك {money(x.calculation.consumption_amount)} · الصافي {money(x.calculation.customer_due)} · مدة الاستخدام {x.calculation.elapsed_months} شهر · {x.calculation.consumption_type === "manual" ? "استهلاك يدوي" : x.calculation.consumption_type === "fixed" ? "مبلغ ثابت للوحدة" : x.calculation.consumption_type === "mixed" ? "استهلاك حسب كل قطعة" : "نسبة مئوية"} · قيمة السياسة {x.calculation.consumption_rate_or_unit} {x.calculation.consumption_type === "percent" ? "%" : "جنيه"} {x.calculation.applied_tier ? `· الشريحة ${x.calculation.applied_tier}` : ""} · تاريخ الفاتورة {x.calculation.invoice_date_snapshot} · تاريخ الحساب {x.calculation.calculation_date}{x.calculation.manual_reason ? ` · السبب: ${x.calculation.manual_reason}` : ""}</small>)}</div> : null}
-            {selected.return_type === "sales" && selected.status === "posted" && visibleTabs.has("return-settlements") && <button className="primary" onClick={() => { setSelected(null); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
+            {selected.return_type === "sales" && selected.status === "posted" && visibleTabs.has("return-settlements") && <button className="primary" onClick={() => { closeReturn(); setTab("return-settlements"); }}>فتح تسوية مستحقات المرتجع</button>}
             <button className="secondary" onClick={() => setSelected(null)}>العودة للقائمة</button>
           </section>
         ) : tab === "returns" ? (
@@ -1028,8 +1038,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="settings-grid">
               {visibleTabs.has("master") && <button className="settings-card" onClick={() => setTab("master")}><strong>البيانات الأساسية</strong><span>إدارة الأصناف والعملاء والموردين والفروع والمخازن والوحدات والتصنيفات.</span><b>فتح البيانات الأساسية ←</b></button>}
               {visibleTabs.has("policies") && <button className="settings-card" onClick={() => setTab("policies")}><strong>سياسات الاستهلاك</strong><span>ضبط شرائح الاستهلاك لكل صنف وتواريخ سريان السياسات.</span><b>فتح سياسات الاستهلاك ←</b></button>}
-              {isSuperuser && <button className="settings-card" onClick={() => { setSelected(null); setTab("maintenance"); }}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
-              {isSuperuser && <button className="settings-card" onClick={() => { setSelected(null); setTab("network-settings"); }}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
+              {isSuperuser && <button className="settings-card" onClick={() => { closeReturn(); setTab("maintenance"); }}><strong>النسخ الاحتياطي والاستعادة</strong><span>إنشاء نسخ احتياطية والتحقق منها، واستعادة نسخة سابقة، أو إعادة ضبط البرنامج بالكامل بعد حفظ نسخة أمان.</span><b>فتح النسخ الاحتياطي والاستعادة ←</b></button>}
+              {isSuperuser && <button className="settings-card" onClick={() => { closeReturn(); setTab("network-settings"); }}><strong>إعدادات الشبكة</strong><span>إدارة عناوين IP وأسماء الأجهزة المسموح لها بالاتصال، والمصادر الموثوقة للمتصفح داخل الشبكة المحلية.</span><b>فتح إعدادات الشبكة ←</b></button>}
               <div className="settings-card settings-readonly"><strong>إعدادات التشغيل الحالية</strong><span>العملة: الجنيه المصري (EGP)</span><span>وضع التشغيل: محلي دون اعتماد على الخدمات السحابية</span><small>يمكن الآن إدارة عناوين الشبكة والمصادر الموثوقة من صفحة إعدادات الشبكة.</small></div>
             </div>
           </section>
