@@ -243,6 +243,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const correctionRetry = useRef<{ fingerprint: string; key: string } | null>(null);
   const returnDetailRequest = useRef(0);
   const loadedReturnId = useRef<number | null>(null);
+  const loadedReturnStatus = useRef<string | null>(null);
   const reportKey = JSON.stringify([reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
   const reportCurrent = loadedReportKey === reportKey && reportFrom <= reportTo;
 
@@ -309,6 +310,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const closeReturn = () => {
     ++returnDetailRequest.current;
     loadedReturnId.current = null;
+    loadedReturnStatus.current = null;
+    setPieceEditDrafts({});
     setSelected(null);
   };
 
@@ -319,8 +322,17 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       const data = await api<ReturnDetail>(`/api/returns/${id}/`);
       if (request !== returnDetailRequest.current) return;
       const sameReturn = loadedReturnId.current === id;
+      const sameStatus = loadedReturnStatus.current === data.status;
       loadedReturnId.current = id;
+      loadedReturnStatus.current = data.status;
       setSelected(data);
+      // Never carry editable pre-post values into a posted correction (or another return).
+      setPieceEditDrafts(previous => sameReturn && sameStatus
+        ? Object.fromEntries(Object.entries(previous).filter(([pieceId]) =>
+            data.lines.some(line => line.pieces?.some(piece =>
+              piece.id === Number(pieceId) &&
+              (data.status === "posted" || (["received", "inspecting"].includes(data.status) && piece.inspection_status === "pending"))))))
+        : {});
       setCorrectionDrafts(previous => sameReturn ? Object.fromEntries(Object.entries(previous).filter(([lineId]) => data.lines.some(line => line.id === Number(lineId)))) : {});
       setPieceCorrectionDrafts(previous => sameReturn
         ? Object.fromEntries(Object.entries(previous).filter(([pieceId]) => data.lines.some(line => line.pieces?.some(piece => piece.id === Number(pieceId)))))
