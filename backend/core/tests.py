@@ -1142,6 +1142,10 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         line.refresh_from_db()
         self.assertEqual(line.accepted_quantity, Decimal("2"))
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("40.00"))
+        movement = StockMovement.objects.get(idempotency_key=f"correction:{header.pk}:pcs-add-{self.token}:stock:{line.pk}")
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("7.5000"))
         added = ReturnPieceDetail.objects.get(return_line=line, source_customer_piece=source_pieces[1])
         correct_posted_return_piece_set(
             return_id=header.pk,
@@ -1151,6 +1155,10 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         line.refresh_from_db()
         self.assertEqual(line.accepted_quantity, Decimal("1"))
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        movement = StockMovement.objects.get(idempotency_key=f"correction:{header.pk}:pcs-del-{self.token}:stock:{line.pk}")
+        self.assertEqual(movement.direction, 1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("7.5000"))
         self.assertTrue(ReturnPieceDetail.objects.filter(pk=source_pieces[1].pk).exists())
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
 
