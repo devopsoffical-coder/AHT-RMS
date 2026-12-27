@@ -93,7 +93,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Could not copy uploaded files from the backend media volume." }
   if (-not (Test-Path $mediaPath -PathType Container)) { throw "The media backup folder was not created." }
 
-  $mediaFiles = @()
+  $mediaFiles = [System.Collections.Generic.List[object]]::new()
   $mediaRootItem = Get-Item -LiteralPath $mediaPath -Force
   if ($mediaRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "Media backup root is a reparse point." }
   $mediaEntries = @(Get-ChildItem -LiteralPath $mediaPath -Force -Recurse)
@@ -101,17 +101,17 @@ try {
   $mediaRoot = (Resolve-Path -LiteralPath $mediaPath).Path.TrimEnd('\', '/')
   foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force | Sort-Object FullName)) {
     $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\', '/').Replace('\', '/')
-    $mediaFiles += [pscustomobject]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash; size = $file.Length }
+    $mediaFiles.Add([pscustomobject]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash; size = $file.Length })
   }
   $manifest = [ordered]@{
     media_integrity_version = 1
-    media_files = $mediaFiles
+    media_files = @($mediaFiles.ToArray())
     created_at = (Get-Date).ToString("o")
     database = $db
     database_dump = $dumpName
     database_dump_sha256 = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash
     media_folder = (Split-Path $mediaPath -Leaf)
-    media_file_count = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -Force -ErrorAction SilentlyContinue).Count
+    media_file_count = $mediaFiles.Count
     consistency = "frontend and backend stopped while database and media snapshots were taken"
   }
   $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
