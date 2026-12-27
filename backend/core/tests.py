@@ -2056,6 +2056,21 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertTrue(AuditLog.objects.filter(
             entity_id=header.pk, action="price_corrected").exists())
 
+        # A lost HTTP response must not duplicate stock or ledger adjustments.
+        retry_changes = {line.pk: {
+            "accepted_quantity": "2", "rejected_quantity": "0",
+            "original_unit_price": "30.00",
+        }}
+        correct_posted_return(return_id=header.pk, changes=retry_changes,
+            reason="تصحيح بيانات", actor_id=1, request_key=f"fix-{self.token}")
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment").count(), 1)
+        self.assertEqual(StockMovement.objects.filter(
+            return_header=header, movement_type="adjustment").count(), 1)
+        with self.assertRaises(ValidationError):
+            correct_posted_return(return_id=header.pk, changes=retry_changes,
+                reason="سبب مختلف", actor_id=1, request_key=f"fix-{self.token}")
+
         with self.assertRaises(IntegrityError), transaction.atomic():
             ReturnLine.objects.filter(pk=line.pk).update(original_unit_price=Decimal("31"))
         correct_posted_return(return_id=header.pk, changes={line.pk: {
@@ -2124,6 +2139,16 @@ class PostedReturnCorrectionValidationTests(SimpleTestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ValidationError):
                 validate_correction(self.lines, change)
+
+
+    def test_rejects_duplicate_and_malformed_piece_codes(self):
+        from .services.return_corrections import validate_correction
+        lines = {1: self.lines[1], 2: self.lines[1]}
+        piece = {"id": 1, "status": "accepted", "reason": "", "piece_code": "26-12-000001"}
+        with self.assertRaises(ValidationError):
+            validate_correction(lines, {1: {"pieces": [piece]}, 2: {"pieces": [{**piece, "id": 2}]}})
+        with self.assertRaises(ValidationError):
+            validate_correction(lines, {1: {"pieces": [{**piece, "piece_code": "26-12-ABCDEF"}]}})
 
 
 class PostedReturnCorrectionPriceTests(SimpleTestCase):
