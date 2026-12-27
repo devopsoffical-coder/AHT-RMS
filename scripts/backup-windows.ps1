@@ -47,9 +47,11 @@ try {
   # Quiesce all application traffic so database and uploaded-file snapshots align.
   $toStop = @("frontend", "backend") | Where-Object { $running -contains $_ }
   if ($toStop.Count -gt 0) {
+    # Record intended services before stopping: Compose may partially stop services
+    # and still return an error, so the finally block must attempt to restart all.
+    $stoppedForBackup = @($toStop)
     docker compose stop @toStop
     if ($LASTEXITCODE -ne 0) { throw "Could not stop application services for a consistent backup." }
-    $stoppedForBackup = @($toStop)
   }
 
   docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
