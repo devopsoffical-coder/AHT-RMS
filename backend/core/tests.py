@@ -1112,7 +1112,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         from .services.return_corrections import correct_posted_return_piece_set
 
         supplier = Supplier.objects.create(code=f"PCS-{self.token}", name="Piece Supplier")
-        source, source_pieces = self._posted_customer_source(supplier, 2)
+        source, source_pieces = self._posted_customer_source(supplier, 3)
         header = ReturnHeader.objects.create(
             return_no=f"PR-PCS-{self.token}", return_type="purchase",
             supplier=supplier, branch=self.branch, warehouse=self.warehouse,
@@ -1162,6 +1162,28 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(movement.unit_cost, Decimal("7.5000"))
         self.assertTrue(ReturnPieceDetail.objects.filter(pk=source_pieces[1].pk).exists())
         self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
+
+            correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "rejected", "reason": "تالف", "source_customer_piece_id": source_pieces[2].pk,
+            }]}},
+            reason="إضافة قطعة مرفوضة", actor_id=123, request_key=f"pcs-rej-add-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("1"))
+        self.assertEqual(line.rejected_quantity, Decimal("1"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        self.assertFalse(StockMovement.objects.filter(idempotency_key=f"correction:{header.pk}:pcs-rej-add-{self.token}:stock:{line.pk}").exists())
+        rejected = ReturnPieceDetail.objects.get(return_line=line, source_customer_piece=source_pieces[2])
+        correct_posted_return_piece_set(
+            return_id=header.pk, changes={str(line.pk): {"delete_piece_ids": [rejected.pk]}},
+            reason="حذف قطعة مرفوضة", actor_id=123, request_key=f"pcs-rej-del-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.rejected_quantity, Decimal("0"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        self.assertFalse(StockMovement.objects.filter(idempotency_key=f"correction:{header.pk}:pcs-rej-del-{self.token}:stock:{line.pk}").exists())
 
     def test_purchase_return_locks_supplier_before_warehouse(self):
         from .api import _next_piece_code
