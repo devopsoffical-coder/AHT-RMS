@@ -1289,6 +1289,21 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"piece-delete-post-{self.token}")
 
+        with self.assertRaises(ValidationError):
+            correct_posted_return_piece_set(
+                return_id=header.pk,
+                changes={str(line.pk): {"delete_piece_ids": [p.pk for p in pieces]}},
+                reason="لا يمكن تفريغ سطر المرتجع",
+                actor_id=123, request_key=f"piece-delete-all-{self.token}",
+            )
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("2.000"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 2)
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=header.pk,
+            action="piece_set_corrected",
+        ).exists())
+
         correct_posted_return_piece_set(
             return_id=header.pk,
             changes={str(line.pk): {"delete_piece_ids": [pieces[0].pk]}},
