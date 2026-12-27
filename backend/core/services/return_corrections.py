@@ -428,7 +428,11 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             # The line summary is derived from the audited piece rows, never from
             # a client-supplied aggregate that could contradict those rows.
             new_reason = ("؛ ".join((piece.rejection_reason or "").strip()
-                                     for piece in rejected_pieces)[:500] or None)
+                                     for piece in rejected_pieces) or None)
+            if new_reason and len(new_reason) > 500:
+                raise ValidationError(
+                    "مجموع أسباب رفض القطع يتجاوز 500 حرف. اختصر الأسباب قبل حفظ التصحيح حتى لا تُفقد بيانات."
+                )
         elif all_pieces and (Decimal(len(pieces)) != new_quantity or Decimal(len(rejected_pieces)) != new_rejected):
             raise ValidationError("كميات السطر لا تطابق حالات القطع.")
         for piece in pieces:
