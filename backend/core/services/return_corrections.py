@@ -322,9 +322,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
             old_reason = line.rejection_reason
             historical_due = ReturnCalculation.objects.select_for_update().filter(
                 return_line=line).values_list("customer_due", flat=True).first()
-            if historical_due is None and header.return_type == "sales":
+            if header.return_type == "sales" and historical_due is None:
                 raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
-            if historical_due is None:
+            if header.return_type == "purchase":
                 historical_due = money(old_quantity * price)
             line.rejection_reason = new_reason
             line.save(update_fields=["rejection_reason"])
@@ -366,6 +366,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         calc = ReturnCalculation.objects.select_for_update().filter(return_line=line).first()
         if header.return_type == "sales" and not calc:
             raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
+        if header.return_type == "purchase" and calc is not None:
+            raise ValidationError("مرتجع المورد يحتوي على حساب استهلاك غير متوقع؛ راجع بياناته قبل التصحيح.")
         if header.return_type == "sales" and old_quantity == 0 and new_quantity > 0 and not piece_changes:
             restore_zero_quantity_policy(line=line, calculation=calc)
         all_pieces = list(ReturnPieceDetail.objects.select_for_update().filter(
@@ -489,7 +491,10 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         if not piece_audit and (price, new_quantity, new_rejected, new_reason) == (line.original_unit_price, old_quantity, line.rejected_quantity, line.rejection_reason):
             continue
         price_changed = price != line.original_unit_price
-        if all_pieces and not pieces:
+        if header.return_type == "purchase":
+            gross, consumption, due = corrected_price_amounts(
+                quantity=new_quantity, price=price, calculation=None)
+        elif all_pieces and not pieces:
             gross, consumption, due = Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
         else:
             gross, consumption, due = corrected_price_amounts(quantity=new_quantity,
