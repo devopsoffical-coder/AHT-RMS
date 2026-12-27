@@ -102,10 +102,13 @@ if ($LASTEXITCODE -ne 0 -or $running -notcontains "db") { throw "Start the AHT R
 docker compose exec -T db pg_isready -U $user -d $db
 if ($LASTEXITCODE -ne 0) { throw "Database container is not ready." }
 
+# Use a private staging archive for this invocation; concurrent preflights must never overwrite each other.
+$stagingDump = "/tmp/aht-rms-restore-$([guid]::NewGuid().ToString('N')).dump"
+
 # Copy and inspect the archive before any destructive operation.
-docker compose cp $dumpPath "db:/tmp/aht-rms-restore.dump"
+docker compose cp $dumpPath "db:$stagingDump"
 if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump into PostgreSQL container." }
-docker compose exec -T db pg_restore --list /tmp/aht-rms-restore.dump | Out-Null
+docker compose exec -T db pg_restore --list $stagingDump | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the dump archive. Current data has not been changed." }
 
 Write-Host "Backup preflight passed: database=$db; SHA-256=$actualHash; media files=$actualMediaCount"
@@ -113,7 +116,7 @@ Write-Warning "RESTORE IS DESTRUCTIVE: the current database will be replaced and
 $requiredConfirmation = if ($legacyMedia) { "RESTORE LEGACY" } else { "RESTORE" }
 $confirmation = Read-Host "Type $requiredConfirmation to continue"
 if ($confirmation -cne $requiredConfirmation) {
-  docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
+  docker compose exec -T db sh -c "rm -f '$stagingDump'" | Out-Null
   throw "Restore cancelled. Current application data was not changed."
 }
 
@@ -141,7 +144,7 @@ docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "DROP 
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the current database. Application services remain stopped; current data is protected by the safety backup." }
 docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db OWNER $user;"
 if ($LASTEXITCODE -ne 0) { throw "Could not recreate the application database. Application services remain stopped; restore from the automatic safety backup if needed." }
-docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db /tmp/aht-rms-restore.dump
+docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db $stagingDump
 if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services remain stopped; restore from the automatic safety backup if needed." }
 
 # Start the backend container before touching its named media volume. docker compose cp
@@ -173,7 +176,7 @@ if (-not $healthy) {
   throw "Restore commands completed, but the health check failed. Verify the database and media before use."
 }
 
-docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
+docker compose exec -T db sh -c "rm -f $stagingDump" | Out-Null
 Write-Host "Database and media restore completed and the health check passed."
 Write-Host "Verify login, return history, attachments, customer/supplier balances, and stock balances before returning the system to service."
 ) {
@@ -248,9 +251,9 @@ docker compose exec -T db pg_isready -U $user -d $db
 if ($LASTEXITCODE -ne 0) { throw "Database container is not ready." }
 
 # Copy and inspect the archive before any destructive operation.
-docker compose cp $dumpPath "db:/tmp/aht-rms-restore.dump"
+docker compose cp $dumpPath "db:$stagingDump"
 if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump into PostgreSQL container." }
-docker compose exec -T db pg_restore --list /tmp/aht-rms-restore.dump | Out-Null
+docker compose exec -T db pg_restore --list $stagingDump | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the dump archive. Current data has not been changed." }
 
 Write-Host "Backup preflight passed: database=$db; SHA-256=$actualHash; media files=$actualMediaCount"
@@ -258,7 +261,7 @@ Write-Warning "RESTORE IS DESTRUCTIVE: the current database will be replaced and
 $requiredConfirmation = if ($legacyMedia) { "RESTORE LEGACY" } else { "RESTORE" }
 $confirmation = Read-Host "Type $requiredConfirmation to continue"
 if ($confirmation -cne $requiredConfirmation) {
-  docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
+  docker compose exec -T db sh -c "rm -f $stagingDump" | Out-Null
   throw "Restore cancelled. Current application data was not changed."
 }
 
@@ -286,7 +289,7 @@ docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "DROP 
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the current database. Application services remain stopped; current data is protected by the safety backup." }
 docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db OWNER $user;"
 if ($LASTEXITCODE -ne 0) { throw "Could not recreate the application database. Application services remain stopped; restore from the automatic safety backup if needed." }
-docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db /tmp/aht-rms-restore.dump
+docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db $stagingDump
 if ($LASTEXITCODE -ne 0) { throw "Database restore failed. Application services remain stopped; restore from the automatic safety backup if needed." }
 
 # Start the backend container before touching its named media volume. docker compose cp
@@ -318,6 +321,6 @@ if (-not $healthy) {
   throw "Restore commands completed, but the health check failed. Verify the database and media before use."
 }
 
-docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
+docker compose exec -T db sh -c "rm -f $stagingDump" | Out-Null
 Write-Host "Database and media restore completed and the health check passed."
 Write-Host "Verify login, return history, attachments, customer/supplier balances, and stock balances before returning the system to service."
