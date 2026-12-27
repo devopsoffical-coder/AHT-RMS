@@ -32,7 +32,9 @@ type Item = { id: number; code: string; name: string; model?: string; unit_id: n
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
 type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
 type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; source_piece_code?: string | null; production_date: string | null; supplier_id: number | null; supplier_name: string | null; consumption_date_basis?: string; consumption_amount?: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
-type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; lines: ReturnLine[] };
+type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; warehouse_id: number; supplier_id?: number | null; lines: ReturnLine[] };
+type PostedPieceAddDraft = { status: "accepted" | "rejected"; reason: string; production_date: string; consumption_date_basis: "invoice" | "production"; manual_consumption_amount: string; manual_reason: string; source_customer_piece_id: string; supplier_id: string };
+type CustomerReturnSource = { id:number; item_id:number; return_no:string; item_name:string; available_quantity:string; eligible_piece_codes:string[]; available_pieces:{id:number;piece_code:string;production_date:string|null}[] };
 type ManualReturnLine = { rowId: number; invoiceGroup?: number; item_id: string; quantity: string; unit_price: string; unit_cost: string; external_invoice_no?: string; original_invoice_date?: string };
 
 const labels: Record<string, string> = { received: "مستلم", inspecting: "قيد الفحص", calculated: "تم الحساب", approved: "معتمد", posted: "مرحّل", rejected: "مرفوض", cancelled: "ملغي" };
@@ -179,6 +181,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [adminReferences, setAdminReferences] = useState<Record<string, {oldNo: string; date: string; value: string; reason: string}>>({});
   const [postedPieceDrafts, setPostedPieceDrafts] = useState<Record<number, {inspection_status: string; rejection_reason: string; piece_code: string; production_date: string; manual_consumption_amount: string; manual_reason: string}>>({});
   const [postedCorrectionReason, setPostedCorrectionReason] = useState("");
+  const [postedPieceAdds, setPostedPieceAdds] = useState<Record<number, PostedPieceAddDraft[]>>({});
+  const [postedPieceDeletes, setPostedPieceDeletes] = useState<Record<number, number[]>>({});
+  const [postedPieceSetReason, setPostedPieceSetReason] = useState("");
+  const [postedCustomerSources, setPostedCustomerSources] = useState<CustomerReturnSource[]>([]);
   const nextManualRowId = useRef(1);
   const [manualLines, setManualLines] = useState<ManualReturnLine[]>([{ rowId: 0, invoiceGroup: 0, item_id: "", quantity: "1", unit_price: "0", unit_cost: "" }]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -186,10 +192,20 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
   const selectedInvoices = invoices.filter(x => invoiceIds.includes(x.id));
   const [warehouseId, setWarehouseId] = useState("");
-  const [customerSources, setCustomerSources] = useState<{id:number; item_id:number; return_no:string; item_name:string; available_quantity:string; eligible_piece_codes:string[]; available_pieces:{id:number;piece_code:string;production_date:string|null}[]}[]>([]);
+  const [customerSources, setCustomerSources] = useState<CustomerReturnSource[]>([]);
   const [selectedSources, setSelectedSources] = useState<Record<number,string>>({});
   const selectedSupplierId = returnType === "purchase" ? (sourceMode === "invoice" ? invoice?.party_id : manualPartyId) : undefined;
   useEffect(() => { let active = true; setSelectedSources({}); setCustomerSources([]); if (returnType === "purchase" && warehouseId && selectedSupplierId) { void api<typeof customerSources>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${warehouseId}&supplier_id=${selectedSupplierId}`).then(rows => { if (active) setCustomerSources(rows); }).catch(() => { if (active) setCustomerSources([]); }); } return () => { active = false; }; }, [returnType, warehouseId, selectedSupplierId]);
+  useEffect(() => {
+    let active = true;
+    setPostedCustomerSources([]);
+    if (selected?.status === "posted" && selected.return_type === "purchase" && selected.warehouse_id && selected.supplier_id) {
+      void api<CustomerReturnSource[]>(`/api/lookups/?kind=customer-return-stock&warehouse_id=${selected.warehouse_id}&supplier_id=${selected.supplier_id}`)
+        .then(rows => { if (active) setPostedCustomerSources(rows); })
+        .catch(() => { if (active) setPostedCustomerSources([]); });
+    }
+    return () => { active = false; };
+  }, [selected?.id, selected?.status, selected?.warehouse_id, selected?.supplier_id]);
   const sourceSelect = (itemId:number) => returnType === "purchase" ? <select aria-label="مصدر مرتجع العميل" value={selectedSources[itemId] || ""} onChange={e=>{const value=e.target.value;setSelectedSources(p=>({...p,[itemId]:value}));setPieceInputs(p=>Object.fromEntries(Object.entries(p).map(([key,rows])=>[key,rows?.map(piece=>({...piece,source_customer_piece_id:undefined}))])));}}><option value="">اختر مرتجع العميل المصدر</option>{customerSources.filter(x=>x.item_id===itemId).map(x=><option key={x.id} value={x.id}>{x.return_no} · متاح {x.available_quantity} · أكواد مؤهلة: {x.eligible_piece_codes.join("، ")}</option>)}</select> : null;
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [inspection, setInspection] = useState<Record<number, { accepted: string; rejected: string; reason: string }>>({});
@@ -481,6 +497,56 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     });
     setPostedPieceDrafts({});
     setPostedCorrectionReason("");
+  };
+
+  const savePostedPieceSetChanges = async () => {
+    if (!selected || !postedPieceSetReason.trim()) return;
+    const changes: Record<string, unknown> = {};
+    for (const line of selected.lines) {
+      const additions = postedPieceAdds[line.id] || [];
+      const deletions = postedPieceDeletes[line.id] || [];
+      if (!additions.length && !deletions.length) continue;
+      const add_pieces = additions.map(draft => ({
+        status: draft.status,
+        reason: draft.status === "rejected" ? draft.reason.trim() : "",
+        production_date: draft.production_date || null,
+        consumption_date_basis: draft.consumption_date_basis,
+        ...(draft.manual_consumption_amount.trim() || draft.manual_reason.trim()
+          ? {manual_consumption_amount: draft.manual_consumption_amount, manual_reason: draft.manual_reason}
+          : {}),
+        ...(selected.return_type === "purchase"
+          ? {source_customer_piece_id: Number(draft.source_customer_piece_id), supplier_id: selected.supplier_id}
+          : (draft.supplier_id ? {supplier_id: Number(draft.supplier_id)} : {})),
+      }));
+      changes[String(line.id)] = {
+        add_pieces, delete_piece_ids: deletions,
+        original_unit_price: line.original_unit_price,
+      };
+    }
+    if (!Object.keys(changes).length) return;
+    if (selected.return_type === "purchase" && Object.values(postedPieceAdds).flat().some(x => !x.source_customer_piece_id.trim())) {
+      setError("اختر قطعة العميل المصدر لكل قطعة جديدة في مرتجع المورد.");
+      return;
+    }
+    setBusy(true); setError("");
+    try {
+      await api(`/api/returns/${selected.id}/correct/`, {
+        method: "POST",
+        body: JSON.stringify({
+          changes, reason: postedPieceSetReason.trim(),
+          request_key: `ui-piece-set-${crypto.randomUUID()}`,
+        }),
+      });
+      setPostedPieceAdds({});
+      setPostedPieceDeletes({});
+      setPostedPieceSetReason("");
+      await openReturn(selected.id);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر إضافة أو حذف القطع.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const savePieceDetails = async (line: ReturnLine, piece: NonNullable<ReturnLine["pieces"]>[number]) => {
@@ -841,7 +907,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               <p>عدّل حالة القطعة أو كودها أو تاريخ إنتاجها. كل تغيير يُسجل بسبب تصحيح مستقل ويُعاد احتساب الأرصدة وفق الحركات المقابلة.</p>
               {selected.lines.filter(line => (line.pieces || []).length > 0).map(line => <div className="table-wrap" key={line.id}>
                 <h4>{line.item_name} · المطلوب {line.requested_quantity}</h4>
-                <table><thead><tr><th>كود القطعة</th><th>الحالة</th><th>سبب الرفض</th><th>تاريخ الإنتاج</th><th>استهلاك يدوي</th><th>سبب الاستهلاك اليدوي</th></tr></thead>
+                <table><thead><tr><th>كود القطعة</th><th>الحالة</th><th>سبب الرفض</th><th>تاريخ الإنتاج</th><th>استهلاك يدوي</th><th>سبب الاستهلاك اليدوي</th><th>حذف</th></tr></thead>
                   <tbody>{(line.pieces || []).map(piece => {
                     const draft = postedPieceDrafts[piece.id] || {
                       inspection_status: piece.inspection_status,
@@ -858,12 +924,38 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
                       <td><input type="date" value={draft.production_date} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,production_date:e.target.value}}))}/></td>
                       <td><input type="number" min="0" step="0.01" value={draft.manual_consumption_amount} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,manual_consumption_amount:e.target.value}}))}/></td>
                       <td><input value={draft.manual_reason} maxLength={500} onChange={e=>setPostedPieceDrafts(p=>({...p,[piece.id]:{...draft,manual_reason:e.target.value}}))}/></td>
+                      <td><input type="checkbox" aria-label="حذف القطعة" checked={(postedPieceDeletes[line.id] || []).includes(piece.id)} onChange={e=>setPostedPieceDeletes(p=>({...p,[line.id]:e.target.checked ? [...(p[line.id] || []),piece.id] : (p[line.id] || []).filter(id=>id!==piece.id)}))}/></td>
                     </tr>;
                   })}</tbody>
                 </table>
               </div>)}
-              <div className="form-grid"><label>سبب تصحيح القطع<input maxLength={500} value={postedCorrectionReason} onChange={e=>setPostedCorrectionReason(e.target.value)}/></label>
-                <button className="primary" disabled={busy || !postedCorrectionReason.trim() || !Object.keys(postedPieceDrafts).length} onClick={()=>void savePostedPieceCorrections()}>حفظ تصحيح القطع والحسابات</button>
+              <div className="form-grid"><label>سبب تعديل بيانات القطع الحالية<input maxLength={500} value={postedCorrectionReason} onChange={e=>setPostedCorrectionReason(e.target.value)}/></label>
+                <button className="primary" disabled={busy || !postedCorrectionReason.trim() || !Object.keys(postedPieceDrafts).length} onClick={()=>void savePostedPieceCorrections()}>حفظ تعديلات القطع الحالية</button>
+              </div>
+              <h4>إضافة أو حذف قطع</h4>
+              {selected.lines.map(line => {
+                const additions = postedPieceAdds[line.id] || [];
+                const source = postedCustomerSources.find(x => x.id === line.source_customer_return_line_id && x.item_id === line.item_id);
+                const supplierIds = items.find(x => x.id === line.item_id)?.supplier_ids || [];
+                return <div className="create-box" key={`piece-set-${line.id}`}>
+                  <b>{line.item_name} · {line.pieces?.length || 0} قطعة مسجلة</b>
+                  <button type="button" className="secondary" disabled={busy} onClick={()=>setPostedPieceAdds(p=>({...p,[line.id]:[...(p[line.id] || []),{status:"accepted",reason:"",production_date:"",consumption_date_basis:"invoice",manual_consumption_amount:"",manual_reason:"",source_customer_piece_id:"",supplier_id:""}]}))}>＋ إضافة قطعة جديدة</button>
+                  {additions.map((draft,index) => <div className="form-grid" key={index}>
+                    <label>حالة القطعة الجديدة<select value={draft.status} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,status:e.target.value as "accepted"|"rejected"}:x)}))}><option value="accepted">مقبول</option><option value="rejected">مرفوض</option></select></label>
+                    {draft.status === "rejected" && <label>سبب الرفض<input maxLength={500} value={draft.reason} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,reason:e.target.value}:x)}))}/></label>}
+                    {selected.return_type === "sales" ? <>
+                      <label>أساس تاريخ الاستهلاك<select value={draft.consumption_date_basis} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,consumption_date_basis:e.target.value as "invoice"|"production"}:x)}))}><option value="invoice">تاريخ الفاتورة</option><option value="production">تاريخ الإنتاج</option></select></label>
+                      {draft.consumption_date_basis === "production" && <label>تاريخ الإنتاج<input type="date" value={draft.production_date} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,production_date:e.target.value}:x)}))}/></label>}
+                      {supplierIds.length > 1 && <label>الشركة المسؤولة<select value={draft.supplier_id} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,supplier_id:e.target.value}:x)}))}><option value="">اختر الشركة</option>{suppliers.filter(x=>supplierIds.includes(x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
+                      {draft.status === "accepted" && <><label>استهلاك يدوي عند الحاجة<input type="number" min="0" step="0.01" value={draft.manual_consumption_amount} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,manual_consumption_amount:e.target.value}:x)}))}/></label><label>سبب الاستهلاك اليدوي<input maxLength={500} value={draft.manual_reason} onChange={e=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,manual_reason:e.target.value}:x)}))}/></label></>}
+                    </> : <label>قطعة العميل المصدر<select value={draft.source_customer_piece_id} onChange={e=>{const chosen=source?.available_pieces.find(x=>x.id===Number(e.target.value));setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).map((x,i)=>i===index?{...x,source_customer_piece_id:e.target.value,production_date:chosen?.production_date || ""}:x)}));}}><option value="">اختر قطعة مصدر متاحة</option>{(source?.available_pieces || []).map(x=><option key={x.id} value={x.id}>{x.piece_code}{x.production_date ? ` · ${x.production_date}` : ""}</option>)}</select></label>}
+                    <button type="button" className="secondary" onClick={()=>setPostedPieceAdds(p=>({...p,[line.id]:(p[line.id] || []).filter((_,i)=>i!==index)}))}>إزالة من قائمة الإضافة</button>
+                  </div>)}
+                  {(postedPieceDeletes[line.id] || []).length > 0 && <small>سيتم حذف {(postedPieceDeletes[line.id] || []).length} قطعة وتحرير تخصيصها إن كان مرتجع مورد.</small>}
+                </div>;
+              })}
+              <div className="form-grid"><label>سبب إضافة أو حذف القطع<input maxLength={500} value={postedPieceSetReason} onChange={e=>setPostedPieceSetReason(e.target.value)}/></label>
+                <button className="primary" disabled={busy || !postedPieceSetReason.trim() || (!Object.values(postedPieceAdds).some(x=>x.length) && !Object.values(postedPieceDeletes).some(x=>x.length))} onClick={()=>void savePostedPieceSetChanges()}>حفظ الإضافة والحذف مع تسوية المخزون والأرصدة</button>
               </div>
             </section>}
             {isSuperuser && <div className="form-grid"><label>تصحيح ملاحظات المرتجع<textarea maxLength={5000} value={adminNotes} onChange={e=>setAdminNotes(e.target.value)}/></label><label>سبب تعديل الملاحظات<input maxLength={500} value={adminNotesReason} onChange={e=>setAdminNotesReason(e.target.value)}/></label><button className="secondary" disabled={busy || !adminNotesReason.trim() || adminNotes === (selected.notes || "")} onClick={()=>void editReturn({action:"admin_correct_notes",notes:adminNotes,reason:adminNotesReason})}>حفظ تصحيح الملاحظات</button></div>}
