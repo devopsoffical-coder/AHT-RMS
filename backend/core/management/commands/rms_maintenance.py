@@ -242,16 +242,15 @@ class Command(BaseCommand):
         JOB_DIR.mkdir(parents=True, exist_ok=True)
         try:
             write_job(job_id, status="running", action=action, message="بدأ تنفيذ العملية.")
+            # Block every operation except recovery while database and media
+            # may represent different points in time, including direct backups.
+            if RESTORE_PENDING.exists() and action != "recover":
+                raise CommandError("توجد استعادة معلقة. نفّذ استعادة نسخة الأمان أولاً.")
+
             if action == "backup":
                 manifest = make_backup("نسخة احتياطية يدوية")
                 write_job(job_id, status="success", message="تم إنشاء نسخة احتياطية والتحقق منها.", backup=manifest)
                 return
-
-            # Enforce recovery mode here as well as in the HTTP endpoint.
-            # A direct management-command invocation must not overwrite the
-            # rollback marker or create a new backup from partially restored data.
-            if RESTORE_PENDING.exists() and action != "recover":
-                raise CommandError("توجد استعادة معلقة. نفّذ استعادة نسخة الأمان أولاً.")
 
             if action == "recover":
                 if not RESTORE_PENDING.is_file():
