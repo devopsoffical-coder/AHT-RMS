@@ -555,9 +555,7 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         stock_balances[item_id] = current_stock
     # Preserve each line's historical unit cost, but post inbound adjustments first.
     # A net-zero exchange must not temporarily drive stock below zero.
-    stock_snapshots = sorted(snapshots, key=lambda snapshot: (
-        -((Decimal(snapshot["new_quantity"]) - Decimal(snapshot["old_quantity"]))
-          * (1 if header.return_type == "sales" else -1)), snapshot["line_id"]))
+    stock_snapshots = order_stock_corrections(snapshots, header.return_type)
     for snapshot in stock_snapshots:
         quantity_delta = Decimal(snapshot["new_quantity"]) - Decimal(snapshot["old_quantity"])
         if not quantity_delta:
@@ -608,3 +606,14 @@ def corrected_stock_delta(*, return_type, old_quantity, new_quantity, current_st
     if balance >= Decimal("100000000000"):
         raise ValidationError("رصيد المخزون بعد التصحيح يتجاوز الحد المسموح.")
     return delta, balance
+
+
+def order_stock_corrections(snapshots, return_type):
+    """Order compensating stock entries so receipts precede issues."""
+    if return_type not in ("sales", "purchase"):
+        raise ValidationError("نوع المرتجع غير صالح.")
+    direction = 1 if return_type == "sales" else -1
+    return sorted(snapshots, key=lambda snapshot: (
+        -(Decimal(snapshot["new_quantity"]) - Decimal(snapshot["old_quantity"])) * direction,
+        snapshot["line_id"],
+    ))
