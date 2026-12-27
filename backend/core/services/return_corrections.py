@@ -262,6 +262,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         action="correction_started", details={"request_key": request_key, "actor_id": actor_id,
         "reason": reason.strip(), "line_ids": list(normalized)})
     with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('aht_rms.correction_key', true)")
+        previous_correction_key = cursor.fetchone()[0] or ""
         cursor.execute("SELECT set_config('aht_rms.correction_key', %s, true)", [request_key])
     if header.return_type == "purchase":
         source_ids = sorted({lines[k].source_customer_return_line_id for k in normalized if lines[k].source_customer_return_line_id})
@@ -543,9 +545,11 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
     AuditLog.objects.create(entity_type="return", entity_id=header.pk,
         action="price_corrected", details={"request_key": request_key, "payload_hash": payload_hash, "actor_id": actor_id,
         "reason": reason.strip(), "delta": str(delta), "stock_ids": stock_ids, "lines": snapshots})
-    # Do not leave correction authorization active in an enclosing transaction.
+    # Restore the caller's transaction-local authorization, including when this
+    # atomic service is invoked inside another correction transaction/savepoint.
     with connection.cursor() as cursor:
-        cursor.execute("SELECT set_config('aht_rms.correction_key', '', true)")
+        cursor.execute("SELECT set_config('aht_rms.correction_key', %s, true)",
+                       [previous_correction_key])
     return header
 
 
