@@ -2141,6 +2141,23 @@ class PostedReturnCorrectionValidationTests(SimpleTestCase):
                 validate_correction(self.lines, change)
 
 
+    def test_rejects_more_than_200_pieces_across_lines(self):
+        from .services.return_corrections import validate_correction
+        lines = {1: self.lines[1], 2: self.lines[1]}
+        def entries(start, count):
+            return [{"id": i, "status": "accepted", "reason": ""}
+                    for i in range(start, start + count)]
+        with self.assertRaises(ValidationError):
+            validate_correction(lines, {
+                1: {"pieces": entries(1, 101)},
+                2: {"pieces": entries(102, 100)},
+            })
+        result = validate_correction(lines, {
+            1: {"pieces": entries(1, 100)},
+            2: {"pieces": entries(101, 100)},
+        })
+        self.assertEqual(sum(len(line["pieces"]) for line in result.values()), 200)
+
     def test_rejects_duplicate_and_malformed_piece_codes(self):
         from .services.return_corrections import validate_correction
         lines = {1: self.lines[1], 2: self.lines[1]}
