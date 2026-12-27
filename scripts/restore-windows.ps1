@@ -63,7 +63,13 @@ if ($null -eq $manifest.media_file_count -or [long]$manifest.media_file_count -n
   throw "Media file count does not match its backup manifest. Restore refused."
 }
 
-$legacyMedia = [int]$manifest.media_integrity_version -ne 1
+if ($null -eq $manifest.media_integrity_version -or [string]$manifest.media_integrity_version -eq '') {
+  $legacyMedia = $true
+} elseif ([string]$manifest.media_integrity_version -eq '1') {
+  $legacyMedia = $false
+} else {
+  throw 'Unsupported media integrity version. Restore refused.'
+}
 if (-not $legacyMedia) {
   if ($null -eq $manifest.media_files) { throw "Media integrity inventory is missing. Restore refused." }
   $expected = @{}
