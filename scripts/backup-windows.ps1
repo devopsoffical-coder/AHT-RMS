@@ -41,6 +41,7 @@ $stoppedForBackup = @()
 $dumpName = "aht-rms-$timestamp.dump"
 $dumpPath = Join-Path $backupRoot $dumpName
 $mediaPath = Join-Path $backupRoot "media-$timestamp"
+$manifestPath = Join-Path $backupRoot "manifest-$timestamp.json"
 $completed = $false
 
 try {
@@ -85,10 +86,23 @@ try {
     media_file_count = @(Get-ChildItem -LiteralPath $mediaPath -File -Recurse -Force -ErrorAction SilentlyContinue).Count
     consistency = "frontend and backend stopped while database and media snapshots were taken"
   }
-  $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $backupRoot "manifest-$timestamp.json") -Encoding UTF8
+  $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
   $completed = $true
 }
 finally {
+  # Remove only this run's incomplete artifacts. A completed backup is preserved
+  # even if restarting an application service subsequently fails.
+  if (-not $completed) {
+    foreach ($partialPath in @($dumpPath, $mediaPath, $manifestPath)) {
+      try {
+        if (Test-Path -LiteralPath $partialPath) {
+          Remove-Item -LiteralPath $partialPath -Recurse -Force -ErrorAction Stop
+        }
+      } catch {
+        Write-Warning "Could not remove incomplete backup artifact '$partialPath': $($_.Exception.Message)"
+      }
+    }
+  }
   if ($stoppedForBackup.Count -gt 0) {
     docker compose start @stoppedForBackup
     if ($LASTEXITCODE -ne 0) {
