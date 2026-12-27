@@ -1108,6 +1108,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_posted_supplier_piece_set_add_delete_reconciles_credit(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
         from .services.return_corrections import correct_posted_return_piece_set
 
         supplier = Supplier.objects.create(code=f"PCS-{self.token}", name="Piece Supplier")
