@@ -870,9 +870,29 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
         }
         line_ids.append(line_id)
 
-    if header.return_type == "sales":
-        delete_ids = [piece_id for op in normalized_ops.values() for piece_id in op["delete_piece_ids"]]
-        if delete_ids and ReturnPieceDetail.objects.filter(source_customer_piece_id__in=delete_ids).exists():
+    delete_ids = [piece_id for op in normalized_ops.values() for piece_id in op["delete_piece_ids"]]
+    source_ids_to_lock = []
+    if header.return_type == "purchase":
+        source_line_ids = sorted({
+            lines[line_id].source_customer_return_line_id
+            for line_id in normalized_ops if lines[line_id].source_customer_return_line_id
+        })
+        source_ids_to_lock = list(ReturnPieceDetail.objects.filter(
+            return_line_id__in=source_line_ids
+        ).values_list("pk", flat=True))
+        source_ids_to_lock.extend(
+            raw.get("source_customer_piece_id")
+            for op in normalized_ops.values() for raw in op["add_pieces"]
+            if isinstance(raw, dict) and raw.get("source_customer_piece_id") is not None
+        )
+    advisory_ids = sorted(set(delete_ids + source_ids_to_lock))
+    if advisory_ids:
+        with connection.cursor() as cursor:
+            for piece_id in advisory_ids:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [piece_id])
+        list(ReturnPieceDetail.objects.select_for_update().filter(pk__in=advisory_ids).order_by("pk"))
+    if header.return_type == "sales" and delete_ids:
+        if ReturnPieceDetail.objects.filter(source_customer_piece_id__in=delete_ids).exists():
             raise ValidationError("لا يمكن حذف قطعة عميل مرتبطة بقطعة مرتجع مورد؛ راجع تخصيصات المورد أولاً.")
 
     AuditLog.objects.create(
@@ -943,6 +963,24 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
                     raise ValidationError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ المرتجع.")
             supplier_id = raw.get("supplier_id")
             source_piece_id = raw.get("source_customer_piece_id")
+            if source_piece_id is not None:
+                try:
+                    if isinstance(source_piece_id, bool):
+                        raise ValueError()
+                    source_piece_id = int(source_piece_id)
+                    if source_piece_id <= 0:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise ValidationError("معرّف قطعة العميل المصدر غير صالح.")
+            if supplier_id is not None:
+                try:
+                    if isinstance(supplier_id, bool):
+                        raise ValueError()
+                    supplier_id = int(supplier_id)
+                    if supplier_id <= 0:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise ValidationError("معرّف الشركة المسؤولة عن القطعة غير صالح.")
             piece_values = {
                 "consumption_date_basis": None, "elapsed_months": None,
                 "consumption_type": None, "consumption_amount": None,
