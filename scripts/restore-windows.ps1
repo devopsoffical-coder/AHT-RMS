@@ -169,7 +169,11 @@ docker compose cp "$mediaPath/." "backend:/app/media/"
 if ($LASTEXITCODE -ne 0) { docker compose stop backend | Out-Null; throw "Database restored, but media restore failed. Backend stopped; keep the safety backup and resolve the media copy before use." }
 
 docker compose start frontend
-if ($LASTEXITCODE -ne 0) { throw "Database and media restored, but frontend did not start. Review Docker Compose status." }
+if ($LASTEXITCODE -ne 0) {
+  docker compose stop frontend backend | Out-Null
+  if ($LASTEXITCODE -ne 0) { Write-Warning "Could not stop all application services after frontend startup failed. Inspect docker compose ps immediately." }
+  throw "Database and media restored, but frontend did not start. Application stop was attempted; review Docker Compose status before use."
+}
 
 $healthUrl = "http://localhost:$port/api/health/"
 $deadline = (Get-Date).AddSeconds(90)
