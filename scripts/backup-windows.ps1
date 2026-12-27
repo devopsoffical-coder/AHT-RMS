@@ -70,6 +70,10 @@ try {
   if (-not (Test-Path $mediaPath -PathType Container)) { throw "The media backup folder was not created." }
 
   $mediaFiles = @()
+  $mediaRootItem = Get-Item -LiteralPath $mediaPath -Force
+  if ($mediaRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "Media backup root is a reparse point." }
+  $mediaEntries = @(Get-ChildItem -LiteralPath $mediaPath -Force -Recurse)
+  if (@($mediaEntries | Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint }).Count -gt 0) { throw "Media backup contains a symbolic link or reparse point. Backup refused." }
   $mediaRoot = (Resolve-Path -LiteralPath $mediaPath).Path.TrimEnd('\', '/')
   foreach ($file in @(Get-ChildItem -LiteralPath $mediaRoot -File -Recurse -Force | Sort-Object FullName)) {
     $relative = $file.FullName.Substring($mediaRoot.Length).TrimStart('\', '/').Replace('\', '/')
