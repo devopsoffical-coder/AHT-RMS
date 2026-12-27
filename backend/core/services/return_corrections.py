@@ -27,6 +27,7 @@ def validate_correction(lines, changes):
         raise ValidationError("لا يمكن تصحيح أكثر من 200 صنف في العملية الواحدة.")
     result = {}
     corrected_codes = set()
+    total_piece_changes = 0
     for line_id, change in changes.items():
         if isinstance(line_id, bool) or not isinstance(line_id, int) or line_id <= 0:
             raise ValidationError("معرّف صنف التصحيح غير صالح.")
@@ -65,8 +66,11 @@ def validate_correction(lines, changes):
             raise ValidationError("لا يمكن تسجيل سبب رفض دون كمية مرفوضة.")
         piece_changes = change.get("pieces")
         if piece_changes is not None:
-            if not isinstance(piece_changes, list) or not piece_changes or len(piece_changes) > 200:
+            if not isinstance(piece_changes, list) or not piece_changes:
                 raise ValidationError("بيانات تصحيح القطع غير صالحة.")
+            total_piece_changes += len(piece_changes)
+            if total_piece_changes > 200:
+                raise ValidationError("لا يمكن تصحيح أكثر من 200 قطعة في العملية الواحدة.")
             seen = set()
             for entry in piece_changes:
                 if (not isinstance(entry, dict) or not {"id", "status", "reason"}.issubset(entry) or set(entry) - {"id", "status", "reason", "source_customer_piece_id", "piece_code"}
@@ -225,6 +229,16 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
         raise ValidationError("سبب التصحيح مطلوب وبحد أقصى 500 حرف.")
     if not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 50 or request_key != request_key.strip():
         raise ValidationError("مفتاح التصحيح مطلوب وبحد أقصى 50 حرفًا دون مسافات محيطة.")
+    # Bound the request before hashing or acquiring database locks. The same limit
+    # is enforced by full validation after the posted rows have been locked.
+    if not isinstance(changes, dict) or not changes or len(changes) > 200:
+        raise ValidationError("بيانات التصحيح غير صالحة أو تتجاوز 200 صنف.")
+    piece_count = 0
+    for change in changes.values():
+        if isinstance(change, dict) and isinstance(change.get("pieces"), list):
+            piece_count += len(change["pieces"])
+            if piece_count > 200:
+                raise ValidationError("لا يمكن تصحيح أكثر من 200 قطعة في العملية الواحدة.")
     try:
         payload_hash = hashlib.sha256(json.dumps(
             {"changes": changes, "reason": reason.strip(), "actor_id": actor_id},
