@@ -2150,3 +2150,37 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         piece_audit = audit.details["lines"][0]["piece_changes"][0]
         self.assertEqual(piece_audit["old_consumption_amount"], "2.00")
         self.assertEqual(piece_audit["final_consumption_amount"], "4.00")
+
+        manual_payload = {
+            "changes": {
+                str(line.pk): {
+                    "pieces": [{
+                        "id": piece.pk, "status": "accepted", "reason": "",
+                        "production_date": "2024-12-10",
+                        "manual_consumption_amount": "5.00",
+                        "manual_reason": "تقدير يدوي موثق بعد مرور أكثر من 12 شهرًا",
+                    }],
+                },
+            },
+            "reason": "تعديل تاريخ الإنتاج مع استهلاك يدوي",
+            "request_key": f"production-manual-{self.token}",
+        }
+        request = APIRequestFactory().post("/", manual_payload, format="json")
+        force_authenticate(request, user=admin)
+        manual_response = ReturnActionAPIView.as_view()(
+            request, return_id=header.pk, action="correct",
+        )
+        self.assertEqual(manual_response.status_code, 200, manual_response.data)
+        piece.refresh_from_db()
+        calculation.refresh_from_db()
+        self.assertEqual(piece.elapsed_months, 14)
+        self.assertEqual(piece.consumption_type, "manual")
+        self.assertEqual(piece.consumption_rate_snapshot, None)
+        self.assertEqual(piece.consumption_amount, Decimal("5.00"))
+        self.assertEqual(calculation.customer_due, Decimal("15.00"))
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return", entity_id=header.pk, action="price_corrected",
+            ).count(),
+            2,
+        )
