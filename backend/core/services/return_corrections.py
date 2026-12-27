@@ -107,7 +107,8 @@ def corrected_piece_consumption(*, piece, price, calculation):
                 "لا يمكن إعادة تسعير القطعة دون لقطة سياسة الاستهلاك التاريخية؛ "
                 "راجع سعر المرتجع قبل حفظ التصحيح."
             )
-        if not rate.is_finite() or rate < 0:
+        if (not rate.is_finite() or rate < 0
+                or (piece.consumption_type == "percent" and rate > Decimal("100"))):
             raise ValidationError("لقطة سياسة الاستهلاك غير صالحة.")
         amount = (money(price * rate / Decimal("100"))
                   if piece.consumption_type == "percent"
