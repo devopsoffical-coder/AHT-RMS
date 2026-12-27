@@ -240,6 +240,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
   const [loadedReportKey, setLoadedReportKey] = useState("");
   const reportRequest = useRef(0);
+  const correctionRetry = useRef<{ fingerprint: string; key: string } | null>(null);
   const reportKey = JSON.stringify([reportFrom, reportTo, reportBranchId, reportType, reportStatus]);
   const reportCurrent = loadedReportKey === reportKey && reportFrom <= reportTo;
 
@@ -477,7 +478,11 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     }
     setBusy(true); setError("");
     try {
-      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({changes:{[line.id]:{accepted_quantity:String(accepted),rejected_quantity:String(rejected),original_unit_price:draft.price,rejection_reason:rejectionReason,...(pieceChanges.length ? {pieces:pieceChanges} : {})}},reason:draft.reason,request_key:newIdempotencyToken()})});
+      const correctionBody = {changes:{[line.id]:{accepted_quantity:String(accepted),rejected_quantity:String(rejected),original_unit_price:draft.price,rejection_reason:rejectionReason,...(pieceChanges.length ? {pieces:pieceChanges} : {})}},reason:draft.reason};
+      const fingerprint = JSON.stringify([selected.id, correctionBody]);
+      if (correctionRetry.current?.fingerprint !== fingerprint) correctionRetry.current = {fingerprint, key:newIdempotencyToken()};
+      await api(`/api/returns/${selected.id}/correct/`, {method:"POST", body:JSON.stringify({...correctionBody,request_key:correctionRetry.current.key})});
+      correctionRetry.current = null;
       setCorrectionDrafts(p=>{const next={...p}; delete next[line.id]; return next;});
       setPieceCorrectionDrafts(p=>{const next={...p}; line.pieces?.forEach(piece=>delete next[piece.id]); return next;});
       setPieceEditDrafts(p=>{const next={...p}; line.pieces?.forEach(piece=>delete next[piece.id]); return next;});
