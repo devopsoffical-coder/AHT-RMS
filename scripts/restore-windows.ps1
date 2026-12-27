@@ -142,7 +142,8 @@ if ($confirmation -cne $requiredConfirmation) {
 
 # Take a verified rollback snapshot of the current database and media before replacing anything.
 Write-Host "Creating an automatic safety backup of the current installation before restore..."
-$safety = & (Join-Path $PSScriptRoot "backup-windows.ps1") -PassThru -RestoreLock $restoreLock
+# Reuse the restore's exclusive handle; acquiring it again would reject every restore.
+$safety = & (Join-Path $PSScriptRoot "backup-windows.ps1") -PassThru -RestoreLock $restoreLock -RestoreLock $restoreLock
 if ($null -eq $safety -or -not (Test-Path -LiteralPath $safety.DumpFile -PathType Leaf) -or
     -not (Test-Path -LiteralPath $safety.MediaFolder -PathType Container) -or
     -not (Test-Path -LiteralPath $safety.ManifestFile -PathType Leaf)) {
