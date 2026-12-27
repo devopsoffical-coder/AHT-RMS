@@ -442,6 +442,8 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key):
                         raise ValidationError("تاريخ قطعة المورد مرتبط بمصدر مرتجع العميل.")
                     if new_production_date and new_production_date > header.request_date:
                         raise ValidationError("تاريخ الإنتاج لا يمكن أن يكون بعد تاريخ المرتجع.")
+                    if piece.consumption_date_basis == "production" and entry["status"] == "accepted" and new_production_date is None:
+                        raise ValidationError("تاريخ الإنتاج مطلوب للقطعة المقبولة عند احتساب الاستهلاك بتاريخ الإنتاج.")
                     if piece.consumption_date_basis == "production" or (old_status == "rejected" and piece.consumption_type):
                         raise ValidationError("لا يمكن تعديل تاريخ مرتبط بلقطة استهلاك تاريخية دون إعادة حساب موثقة.")
                 if new_code != old_code:
