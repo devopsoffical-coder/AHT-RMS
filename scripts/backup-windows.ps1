@@ -1,5 +1,6 @@
 param(
-  [string]$BackupRoot = "E:/المرتجعات/AHT-RMS-BACKUP"
+  [string]$BackupRoot = "E:/المرتجعات/AHT-RMS-BACKUP",
+  [switch]$PassThru
 )
 
 $ErrorActionPreference = "Stop"
@@ -121,3 +122,6 @@ if (-not $completed) { throw "Backup did not complete. Check the error above and
 Write-Host "Backup completed: $dumpPath"
 Write-Host "Media copy: $mediaPath"
 Write-Host "Manifest includes the database SHA-256. Keep all three together and store a second copy on a separate disk."
+
+# Machine-readable completion signal for restore; never emitted on failure.
+if ($PassThru) { [pscustomobject]@{ DumpFile = $dumpPath; MediaFolder = $mediaPath; ManifestFile = $manifestPath } }
