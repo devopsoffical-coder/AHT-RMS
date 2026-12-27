@@ -30,6 +30,7 @@ from .services.returns import (
     receive_supplier_credit_settlement,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
+from .services.return_corrections import correct_posted_return
 
 
 def _error(message, status=400):
@@ -1321,6 +1322,33 @@ class ReturnActionAPIView(APIView):
     def post(self, request, return_id, action):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
+            if action == "correct":
+                if not request.user.is_superuser:
+                    return _error("تصحيح المرتجع المرحّل متاح لمدير النظام فقط.", 403)
+                changes = request.data.get("changes")
+                if not isinstance(changes, dict):
+                    return _error("بيانات التصحيح غير صالحة.")
+                normalized_changes = {}
+                for raw_line_id, values in changes.items():
+                    if (
+                        not isinstance(raw_line_id, str)
+                        or not raw_line_id.isascii()
+                        or not raw_line_id.isdigit()
+                        or int(raw_line_id) <= 0
+                    ):
+                        return _error("معرّف صنف التصحيح غير صالح.")
+                    line_id = int(raw_line_id)
+                    if line_id in normalized_changes:
+                        return _error("معرّفات أصناف التصحيح مكررة أو غير صالحة.")
+                    normalized_changes[line_id] = values
+                result = correct_posted_return(
+                    return_id=header.pk,
+                    changes=normalized_changes,
+                    reason=request.data.get("reason"),
+                    actor_id=request.user.pk,
+                    request_key=request.data.get("request_key"),
+                )
+                return Response({"status": result.status})
             if action == "reverse":
                 if not request.user.is_superuser:
                     return _error("عكس المرتجع المرحّل متاح لمدير النظام فقط.", 403)
