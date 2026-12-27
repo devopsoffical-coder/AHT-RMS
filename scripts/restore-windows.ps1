@@ -122,9 +122,19 @@ Write-Host "Creating an automatic safety backup of the current installation befo
 & (Join-Path $PSScriptRoot "backup-windows.ps1")
 if ($LASTEXITCODE -ne 0) { throw "Safety backup failed. Restore was not started." }
 
-# Stop all application traffic before replacing the database. Keep the DB service up.
-docker compose stop frontend backend
-if ($LASTEXITCODE -ne 0) { throw "Could not stop the application services safely. Current data has not been restored." }
+# Stop only running application services before replacing the database.
+# Record the full target set first because Compose may partially stop services and fail.
+$restoreServicesToStop = @("frontend", "backend") | Where-Object { $running -contains $_ }
+if ($restoreServicesToStop.Count -gt 0) {
+  docker compose stop @restoreServicesToStop
+  if ($LASTEXITCODE -ne 0) {
+    docker compose start @restoreServicesToStop
+    if ($LASTEXITCODE -ne 0) {
+      Write-Error "Restore could not stop all application services, and restarting the target services also failed. Inspect docker compose ps immediately."
+    }
+    throw "Could not stop the application services safely. A restart was attempted; current data has not been restored."
+  }
+}
 
 # Recreate the database so objects created after the selected backup cannot survive restore.
 docker compose exec -T db psql -U $user -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $db WITH (FORCE);"
