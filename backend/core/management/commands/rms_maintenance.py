@@ -247,6 +247,12 @@ class Command(BaseCommand):
                 write_job(job_id, status="success", message="تم إنشاء نسخة احتياطية والتحقق منها.", backup=manifest)
                 return
 
+            # Enforce recovery mode here as well as in the HTTP endpoint.
+            # A direct management-command invocation must not overwrite the
+            # rollback marker or create a new backup from partially restored data.
+            if RESTORE_PENDING.exists() and action != "recover":
+                raise CommandError("توجد استعادة معلقة. نفّذ استعادة نسخة الأمان أولاً.")
+
             if action == "recover":
                 if not RESTORE_PENDING.is_file():
                     raise CommandError("لا توجد استعادة معلقة تحتاج معالجة.")
