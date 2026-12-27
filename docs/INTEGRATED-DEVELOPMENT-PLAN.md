@@ -98,3 +98,15 @@ Run and record these stages in order:
 - PR #31 is merged and covers open return-order editing and validation; verify current `main` before changing that area.
 - Recent `main` history includes merged PR #39 for incremental return inspection and preserving drafts.
 - Existing branches include posted-return correction, piece-consumption date, accounting/sales/purchases, detailed return reports, and backup/restore fixes; inspect and compare before integrating.
+
+
+## Initial code review findings (2026-12-27)
+- `main` currently points to `8890d1e03855fad5763cabd7d32d8f7b55f2c5d4`.
+- `fix/posted-return-correction-20261226` is 247 commits ahead of `main` with 0 commits behind, and changes 24 files. It contains a substantial `return_corrections.py` service and related migrations/tests, but it is a large integration unit and must not be merged blindly.
+- The current correction payload validates piece IDs and existing piece states; the reviewed implementation does not yet expose a clearly separate add-piece/remove-piece operation for already-posted returns. This remains an implementation gap to design and cover with tests.
+- The reviewed production-date correction path protects the historical consumption snapshot in the safe case and rejects cases that would alter consumption without a supported historical recalculation and financial adjustment. Therefore historical re-calculation and delta settlement remain open work.
+- `feature/accounting-sales-purchases` is diverged (13 commits ahead, 131 behind) and touches API, models, returns service, tests, and UI. It requires selective porting/rebase, not direct merge.
+- `feature/detailed-return-reports` is diverged (12 ahead, 205 behind); review and port its report module/tests/UI changes selectively.
+- `fix/restore-media-integrity` is diverged (3 ahead, 210 behind) and changes only the Windows backup/restore scripts; compare each change against the current `main` scripts before porting.
+- Several legacy feature branches are entirely behind `main`; do not merge them. Confirm whether their functionality is already present on `main` first.
+- PR #41 has no workflow runs returned for the earlier referenced commit `501d2b1`; this is not evidence of a passing check. Trigger and inspect CI against the actual integration head after the code is assembled.
