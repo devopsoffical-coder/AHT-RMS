@@ -859,10 +859,10 @@ def correct_posted_return_piece_set(*, return_id, changes, reason, actor_id, req
         total_ops += len(additions) + len(deletions)
         if total_ops > 200:
             raise ValidationError("لا يمكن إضافة أو حذف أكثر من 200 قطعة في العملية الواحدة.")
-        if len(set(deletions)) != len(deletions) or any(
+        if any(
             isinstance(value, bool) or not isinstance(value, int) or value <= 0
             for value in deletions
-        ):
+        ) or len(set(deletions)) != len(deletions):
             raise ValidationError("معرّفات القطع المطلوب حذفها غير صالحة أو مكررة.")
         normalized_ops[line_id] = {
             "add_pieces": additions, "delete_piece_ids": deletions,
