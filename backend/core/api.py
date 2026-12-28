@@ -378,14 +378,22 @@ class InvoiceManagementAPIView(APIView):
         result = []
         for invoice in rows:
             party = invoice.customer if kind == "sales" else invoice.supplier
+            invoice_lines = invoice.lines.select_related("item").order_by("pk")
             result.append({
                 "id": invoice.pk, "invoice_no": invoice.invoice_no,
                 "invoice_type": kind, "invoice_date": invoice.invoice_date.isoformat(),
                 "status": invoice.status, "party_name": party.name,
-                "warehouse_id": getattr(invoice, "warehouse_id", None),
+                "party_id": invoice.customer_id if kind == "sales" else invoice.supplier_id,
+                "branch_id": invoice.branch_id,
+                "warehouse_id": invoice.warehouse_id,
                 "branch_name": invoice.branch.name,
                 "total_amount": str(invoice.total_amount),
-                "line_count": invoice.lines.count(),
+                "line_count": invoice_lines.count(),
+                "lines": [{
+                    "item_id": line.item_id,
+                    "quantity": str(line.quantity),
+                    "price": str(line.unit_price if kind == "sales" else line.unit_cost),
+                } for line in invoice_lines],
             })
         return Response(result)
 
