@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { matchesSearch } from "./search";
 
 type Result = { columns: string[]; rows: string[][]; truncated: boolean; limit: number };
-type Mode = "inspection" | "consumption" | "settlement" | "supplier-origin";
+type Mode = "inspection" | "consumption" | "settlement" | "supplier-origin" | "invoice-exchange";
 const modes: { value: Mode; label: string }[] = [
   { value: "inspection", label: "الأصناف المقبولة والمرفوضة وأسباب الرفض" },
   { value: "consumption", label: "تفاصيل استهلاك مرتجعات العملاء" },
-  { value: "settlement", label: "التسويات النقدية والبضاعة البديلة" },
+  { value: "settlement", label: "تسويات المرتجعات النقدية والبضاعة البديلة" },
+  { value: "invoice-exchange", label: "مقايضات فواتير البيع والشراء (بضاعة + نقد)" },
   { value: "supplier-origin", label: "بضاعة مرتجعة من العملاء إلى الموردين" },
 ];
 function exportCsv(result: Result, mode: Mode) {
@@ -44,7 +45,7 @@ export default function DetailedReports({ from, to, branch }: { from: string; to
   }, [mode, from, to, branch]);
   return <div className="panel">
     <h3>التقارير التفصيلية</h3>
-    <p className="muted">تعتمد التقارير على تاريخ طلب المرتجع والفرع المحدد أعلاه. التسويات تعرض مستحق المرتجع الأصلي، وليس رصيد العميل الإجمالي.</p>
+    <p className="muted">تعتمد تقارير المرتجعات على تاريخ طلب المرتجع، ويعتمد تقرير المقايضات على تاريخ تسجيل المقايضة. جميع التقارير تحترم الفرع المحدد أعلاه.</p>
     <div className="form-grid"><label>التقرير<select value={mode} onChange={e => setMode(e.target.value as Mode)}>{modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
     <button type="button" className="secondary" disabled={!result?.rows.length} onClick={() => { if (result) exportCsv({...result,rows:result.rows.filter(row=>matchesSearch(row,query))}, mode); }}>تصدير CSV متوافق مع Excel</button></div>
     {loading && <p>جارٍ تحميل التقرير...</p>}
