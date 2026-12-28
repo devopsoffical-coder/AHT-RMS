@@ -87,6 +87,35 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_invoice_posting_rejects_mismatched_total_without_side_effects(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"TOTAL-{self.token}", name="Supplier")
+        for kind, model, line_model, party_field, party, price_field in (
+            ("sales", SalesInvoice, SalesInvoiceLine, "customer", self.customer, "unit_price"),
+            ("purchase", PurchaseInvoice, PurchaseInvoiceLine, "supplier", supplier, "unit_cost"),
+        ):
+            with self.subTest(kind=kind):
+                invoice = model.objects.create(
+                    invoice_no=f"TOTAL-{kind}-{self.token}", branch=self.branch,
+                    warehouse=self.warehouse, invoice_date=date(2026, 2, 1),
+                    status="draft", total_amount="1.00", **{party_field: party},
+                )
+                line_model.objects.create(
+                    invoice=invoice, item=self.item, quantity="2.000",
+                    **{price_field: "10.00"},
+                )
+                with self.assertRaisesMessage(ValidationError, "إجمالي الفاتورة لا يطابق"):
+                    post_invoice(invoice_type=kind, invoice_id=invoice.pk,
+                                 idempotency_key=f"bad-total-{kind}-{self.token}")
+                invoice.refresh_from_db()
+                self.assertEqual(invoice.status, "draft")
+                self.assertFalse(StockMovement.objects.filter(reference_no=invoice.invoice_no).exists())
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE reference_no = %s",
+                                   [invoice.invoice_no])
+                    self.assertEqual(cursor.fetchone()[0], 0)
+
     def test_negative_purchase_cost_cannot_post_stock_or_party_ledger(self):
         from .services.invoices import post_invoice
 
