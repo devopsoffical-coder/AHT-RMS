@@ -22,6 +22,27 @@ class RMSRolePermission(BasePermission):
                 required = "core.add_returnheader"
             else:
                 required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
+        elif path.startswith("/api/invoice-exchanges/"):
+            if path.rstrip("/").endswith("/reverse"):
+                try:
+                    exchange_id = int(path.rstrip("/").split("/")[-2])
+                    from django.db import connection
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT invoice_type FROM invoice_exchange_settlements WHERE id=%s",
+                            [exchange_id],
+                        )
+                        row = cursor.fetchone()
+                    invoice_type = row[0] if row else ""
+                except (TypeError, ValueError, IndexError):
+                    return False
+            else:
+                invoice_type = request.query_params.get("invoice_type", "") if method == "GET" else request.data.get("invoice_type", "")
+            model = {"sales": "salesinvoice", "purchase": "purchaseinvoice"}.get(invoice_type)
+            if not model:
+                return False
+            action = "view" if method == "GET" else "change"
+            required = f"core.{action}_{model}"
         elif path.startswith("/api/invoices/") or path.startswith("/api/invoice-management/"):
             if path.startswith("/api/invoice-management/") and path.rstrip("/") != "/api/invoice-management":
                 segments = path.rstrip("/").split("/")
