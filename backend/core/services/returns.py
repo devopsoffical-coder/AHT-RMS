@@ -965,7 +965,7 @@ def receive_supplier_credit_settlement(
             warehouse_id = int(raw.get("warehouse_id"))
             quantity = Decimal(str(raw.get("quantity")))
             unit_cost = Decimal(str(raw.get("unit_cost")))
-        except (TypeError, ValueError, InvalidOperation):
+        except (TypeError, ValueError, OverflowError, InvalidOperation):
             raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
         if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
             raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
