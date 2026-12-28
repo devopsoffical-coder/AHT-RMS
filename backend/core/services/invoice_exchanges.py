@@ -161,6 +161,28 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
     account_id = None
     if cash > ZERO:
         account_id = _identifier(financial_account_id, "الحساب المالي")
+    elif financial_account_id not in (None, "", 0, "0"):
+        raise ValidationError("لا تحدد حسابًا ماليًا إذا لم يوجد جزء نقدي.")
+
+    fingerprint_data = {
+        "invoice_type": invoice_type, "invoice_id": invoice.pk, "party_id": party_id,
+        "cash": str(cash), "account_id": account_id, "payment_method": payment_method,
+        "settlement_date": settled_on.isoformat(),
+        "reference_no": str(reference_no or ""), "notes": str(notes or ""),
+        "goods": [{
+            "item_id": x["item_id"], "warehouse_id": x["warehouse_id"],
+            "quantity": str(x["quantity"]), "unit_value": str(x["unit_value"]),
+        } for x in normalized],
+    }
+    fingerprint = hashlib.sha256(json.dumps(
+        fingerprint_data, sort_keys=True, ensure_ascii=False
+    ).encode("utf-8")).hexdigest()
+    if existing:
+        if existing[1] != fingerprint:
+            raise ValidationError("مفتاح منع التكرار مستخدم مع بيانات مقايضة مختلفة.")
+        return _exchange_data(existing[0])
+
+    if cash > ZERO:
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT account_type, currency_code FROM financial_accounts WHERE id=%s AND is_active=TRUE FOR UPDATE",
@@ -183,26 +205,6 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
                 balance = cursor.fetchone()
                 if not balance or Decimal(balance[0]) < cash:
                     raise ValidationError("رصيد الخزينة أو البنك غير كافٍ لسداد الجزء النقدي للمورد.")
-    elif financial_account_id not in (None, "", 0, "0"):
-        raise ValidationError("لا تحدد حسابًا ماليًا إذا لم يوجد جزء نقدي.")
-
-    fingerprint_data = {
-        "invoice_type": invoice_type, "invoice_id": invoice.pk, "party_id": party_id,
-        "cash": str(cash), "account_id": account_id, "payment_method": payment_method,
-        "settlement_date": settled_on.isoformat(),
-        "reference_no": str(reference_no or ""), "notes": str(notes or ""),
-        "goods": [{
-            "item_id": x["item_id"], "warehouse_id": x["warehouse_id"],
-            "quantity": str(x["quantity"]), "unit_value": str(x["unit_value"]),
-        } for x in normalized],
-    }
-    fingerprint = hashlib.sha256(json.dumps(
-        fingerprint_data, sort_keys=True, ensure_ascii=False
-    ).encode("utf-8")).hexdigest()
-    if existing:
-        if existing[1] != fingerprint:
-            raise ValidationError("مفتاح منع التكرار مستخدم مع بيانات مقايضة مختلفة.")
-        return _exchange_data(existing[0])
 
     allocation_column = "sales_invoice_id" if invoice_type == "sales" else "purchase_invoice_id"
     with connection.cursor() as cursor:
