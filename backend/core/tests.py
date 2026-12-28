@@ -1315,6 +1315,21 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
         self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
 
+    def test_supplier_barter_rejects_negative_and_subcent_cash_with_goods(self):
+        supplier = Supplier.objects.create(code=f"SMALL-{self.token}", name="Small cash supplier")
+        goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "1", "unit_cost": "1"}
+        for index, amount in enumerate(("-0.001", "0.001")):
+            with self.subTest(amount=amount):
+                key = f"small-cash-{self.token}-{index}"
+                with self.assertRaises(ValidationError):
+                    receive_supplier_credit_settlement(
+                        supplier_id=supplier.pk, cash_amount=Decimal(amount), payment_method="",
+                        financial_account_id=None, document_reference=f"SMALL-{self.token}",
+                        idempotency_key=key, goods_lines=[goods])
+                self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+                self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_sums_credit_beyond_single_transaction_range(self):
         supplier = Supplier.objects.create(code=f"CREDIT-{self.token}", name="Credit range supplier")
         for index in (1, 2):
