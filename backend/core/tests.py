@@ -2359,6 +2359,30 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(calculation.customer_due, Decimal("52.00"))
         self.assertEqual(calculation.consumption_type, "mixed")
 
+        # Removing the manual piece must preserve the remaining historical
+        # percentage calculation and reverse exactly one unit of stock.
+        from .services.return_corrections import correct_posted_return_piece_set
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"delete_piece_ids": [pieces[1].pk]}},
+            reason="حذف القطعة ذات الاستهلاك اليدوي",
+            actor_id=123, request_key=f"mixed-delete-{self.token}",
+        )
+        line.refresh_from_db()
+        pieces[0].refresh_from_db()
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(line.accepted_quantity, Decimal("1.000"))
+        self.assertEqual(pieces[0].consumption_amount, Decimal("3.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("3.00"))
+        self.assertEqual(calculation.customer_due, Decimal("27.00"))
+        self.assertFalse(ReturnPieceDetail.objects.filter(pk=pieces[1].pk).exists())
+        movement = StockMovement.objects.get(
+            idempotency_key=f"correction:{header.pk}:mixed-delete-{self.token}:stock:{line.pk}",
+        )
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("7.5000"))
+
     def test_admin_production_date_correction_recalculates_historical_consumption(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ReturnActionAPIView, _next_piece_code
