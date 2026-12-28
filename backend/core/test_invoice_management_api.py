@@ -842,8 +842,8 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertTrue(preview.data["preview_only"])
         self.assertTrue(preview.data["has_changes"])
         self.assertTrue(preview.data["inventory_feasible"])
-        self.assertFalse(preview.data["posting_supported"])
-        self.assertTrue(preview.data["posting_blocking_reasons"])
+        self.assertTrue(preview.data["posting_supported"])
+        self.assertFalse(preview.data["posting_blocking_reasons"])
         self.assertEqual(self._stock_quantity(), before_stock)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
         invoice = SalesInvoice.objects.get(pk=sales.data["id"])
@@ -954,7 +954,7 @@ class InvoiceManagementApiTests(APITestCase):
             "reason": "تصحيح كمية فاتورة المشتريات",
             "idempotency_key": "purchase-correction-once",
             "expected_version": None,
-            "lines": [{"line_id": line.pk, "quantity": "7", "unit_price": "4.50"}],
+            "lines": [{"line_id": line.pk, "quantity": "7", "unit_cost": "4.50"}],
         }
         url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
         result = self.client.post(url, payload, format="json")
