@@ -542,3 +542,51 @@ class InvoiceManagementApiTests(APITestCase):
         }, format="json")
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(PurchaseInvoice.objects.filter(supplier=supplier).exists())
+
+    def test_party_settlement_rejects_boolean_and_fractional_identifiers_without_side_effects(self):
+        supplier = Supplier.objects.create(
+            code=f"SP-ID-{uuid4().hex[:8]}", name="مورد اختبار المعرفات",
+            phone="", address="", is_active=True,
+        )
+        base_payload = {
+            "party_type": "customers", "party_id": self.customer.pk,
+            "financial_account_id": self.cash_account_id, "amount": "5.00",
+            "settlement_date": "2026-12-21", "payment_method": "cash",
+            "idempotency_key": "invalid-party-settlement-identifiers",
+            "allocations": [],
+        }
+        invalid_payloads = []
+        for invalid_party_id in (True, 1.5):
+            payload = dict(base_payload)
+            payload["party_id"] = invalid_party_id
+            invalid_payloads.append(payload)
+        payload = dict(base_payload)
+        payload["party_id"] = supplier.pk
+        payload["financial_account_id"] = 1.5
+        invalid_payloads.append(payload)
+        payload = dict(base_payload)
+        payload["allocations"] = [{"invoice_id": 1.5, "amount": "1.00"}]
+        invalid_payloads.append(payload)
+        payload = dict(base_payload)
+        payload["allocations"] = [{"invoice_id": True, "amount": "1.00"}]
+        invalid_payloads.append(payload)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM party_settlements")
+            settlements_before = cursor.fetchone()[0]
+            cursor.execute("SELECT COUNT(*) FROM financial_account_transactions")
+            movements_before = cursor.fetchone()[0]
+
+        for index, payload in enumerate(invalid_payloads):
+            payload["idempotency_key"] = f"invalid-party-settlement-identifiers-{index}"
+            response = self.client.post("/api/party-settlements/", payload, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM party_settlements")
+            settlements_after = cursor.fetchone()[0]
+            cursor.execute("SELECT COUNT(*) FROM financial_account_transactions")
+            movements_after = cursor.fetchone()[0]
+        self.assertEqual(settlements_after, settlements_before)
+        self.assertEqual(movements_after, movements_before)
+
