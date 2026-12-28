@@ -59,6 +59,10 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
   useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل بيانات المقايضة."));},[load]);
   const goodsTotal=useMemo(()=>goodsLines.filter(line=>line.item_id).reduce((sum,line)=>sum+(Number(line.quantity)||0)*(Number(line.unit_value)||0),0),[goodsLines]);
   const cash=Number(cashAmount)||0;
+  const eligibleAccounts=accounts.filter(account=>
+    paymentMethod==="cash"?account.account_type==="cash":
+    paymentMethod==="bank_transfer"||paymentMethod==="cheque"?account.account_type==="bank":true
+  );
   const exchangeTotal=cash+goodsTotal;
   const updateLine=(index:number,patch:Partial<GoodsLine>)=>setGoodsLines(old=>old.map((line,i)=>i===index?{...line,...patch}:line));
   const submit=async()=>{
@@ -100,8 +104,8 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
       <h4>الجزء النقدي</h4>
       <div className="form-grid">
         <label>المبلغ النقدي (EGP)<input type="number" min="0" step="0.01" value={cashAmount} onChange={e=>setCashAmount(e.target.value)}/></label>
-        <label>الخزينة / البنك<select value={accountId} onChange={e=>setAccountId(e.target.value)} disabled={cash<=0}><option value="">— اختر الحساب عند وجود مبلغ نقدي —</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code} · {a.name} · {money(a.balance)}</option>)}</select></label>
-        <label>طريقة الدفع<select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="bank_transfer">تحويل بنكي</option><option value="cheque">شيك</option><option value="other">أخرى</option></select></label>
+        <label>الخزينة / البنك<select value={accountId} onChange={e=>setAccountId(e.target.value)} disabled={cash<=0}><option value="">— اختر الحساب عند وجود مبلغ نقدي —</option>{eligibleAccounts.map(a=><option key={a.id} value={a.id}>{a.code} · {a.name} · {money(a.balance)}</option>)}</select></label>
+        <label>طريقة الدفع<select value={paymentMethod} onChange={e=>{setPaymentMethod(e.target.value);setAccountId("");}}><option value="cash">نقدي</option><option value="bank_transfer">تحويل بنكي</option><option value="cheque">شيك</option><option value="other">أخرى</option></select></label>
         <label>تاريخ التسوية<input type="date" value={settlementDate} onChange={e=>setSettlementDate(e.target.value)}/></label>
         <label>رقم المرجع<input value={referenceNo} onChange={e=>setReferenceNo(e.target.value)} placeholder="اختياري"/></label>
         <label>ملاحظات<input value={notes} onChange={e=>setNotes(e.target.value)} placeholder="اختياري"/></label>
