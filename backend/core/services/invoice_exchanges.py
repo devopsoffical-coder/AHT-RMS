@@ -120,7 +120,10 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
         existing = cursor.fetchone()
 
     invoice_model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
-    invoice = invoice_model.objects.select_for_update().get(pk=_identifier(invoice_id, "الفاتورة"))
+    try:
+        invoice = invoice_model.objects.select_for_update().get(pk=_identifier(invoice_id, "الفاتورة"))
+    except invoice_model.DoesNotExist:
+        raise ValidationError("الفاتورة غير موجودة.")
     if invoice.status != "posted":
         raise ValidationError("لا يمكن إجراء مقايضة إلا على فاتورة مرحلة.")
     party_type = "customer" if invoice_type == "sales" else "supplier"
@@ -452,3 +455,17 @@ def reverse_invoice_exchange(*, exchange_id):
         details={"voucher_no": voucher, "cash_amount": str(cash), "goods_amount": str(goods)},
     )
     return _exchange_data(exchange_id)
+
+
+def list_invoice_exchanges(*, invoice_type, invoice_id):
+    if invoice_type not in ("sales", "purchase"):
+        raise ValidationError("نوع الفاتورة غير صحيح.")
+    invoice_id = _identifier(invoice_id, "الفاتورة")
+    column = "sales_invoice_id" if invoice_type == "sales" else "purchase_invoice_id"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT id FROM invoice_exchange_settlements WHERE {column}=%s ORDER BY id DESC",
+            [invoice_id],
+        )
+        ids = [row[0] for row in cursor.fetchall()]
+    return [_exchange_data(exchange_id) for exchange_id in ids]
