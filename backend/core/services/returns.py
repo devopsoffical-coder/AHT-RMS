@@ -220,6 +220,34 @@ def calculate_return(
     ):
         raise ValidationError("يجب إنهاء فحص جميع الكميات قبل الحساب.")
 
+    # Consumption basis is selected once per original invoice section. A return
+    # may contain several invoices, but accepted pieces belonging to one invoice
+    # must never mix invoice-date and production-date calculations.
+    basis_by_invoice = {}
+    source_model = SalesInvoiceLine if header.return_type == "sales" else PurchaseInvoiceLine
+    for line in lines:
+        if line.original_invoice_line_id:
+            source_invoice_id = source_model.objects.filter(
+                pk=line.original_invoice_line_id
+            ).values_list("invoice_id", flat=True).first()
+            invoice_group = ("invoice", source_invoice_id)
+        elif line.external_invoice_no:
+            invoice_group = ("external", line.external_invoice_no, line.original_invoice_date)
+        else:
+            invoice_group = ("return", header.pk)
+        if header.return_type != "sales":
+            continue
+        for piece in line.pieces.filter(inspection_status="accepted"):
+            supplied = manual_inputs.get(f"piece:{piece.pk}") or {}
+            basis = supplied.get("date_basis") or piece.consumption_date_basis or "invoice"
+            if basis not in ("invoice", "production"):
+                raise ValidationError("نوع تاريخ الاستهلاك غير صحيح.")
+            previous = basis_by_invoice.setdefault(invoice_group, basis)
+            if previous != basis:
+                raise ValidationError(
+                    "يجب توحيد أساس تاريخ الاستهلاك لكل فاتورة؛ اختر تاريخ الفاتورة أو تاريخ الإنتاج لجميع قطع الفاتورة."
+                )
+
     base_invoice_date = invoice_date
     results: list[ReturnCalculation] = []
     for line in lines:
