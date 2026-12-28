@@ -125,4 +125,14 @@ class RMSRolePermission(BasePermission):
             action = "view" if method == "GET" else "add" if method == "POST" else "change"
             required = f"core.{action}_financialaccount"
 
-        return False if required is None else user.has_perm(required)
+        if required is None:
+            return False
+        if user.has_perm(required):
+            return True
+        # Invoice exchange is also a customer/supplier settlement operation.
+        # Keep it available to roles granted settlement permission where unmanaged
+        # invoice models do not expose generated Django model permissions.
+        if path.startswith("/api/invoice-exchanges/"):
+            fallback = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
+            return user.has_perm(fallback)
+        return False
