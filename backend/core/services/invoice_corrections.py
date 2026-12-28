@@ -256,7 +256,6 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
 def _purchase_cost_revaluation_block_reason(*, invoice_id, line_id, warehouse_id, item_id, quantity):
     """Allow cost-only revaluation only while the corrected receipt remains untouched."""
     original_key = f"invoice:purchase:{invoice_id}:line:{line_id}:stock"
-    allowed_correction_pattern = f"invoice-correction:%:line:{line_id}"
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT id FROM stock_movements
@@ -268,11 +267,21 @@ def _purchase_cost_revaluation_block_reason(*, invoice_id, line_id, warehouse_id
             return "لا توجد حركة استلام أصلية موثوقة لسطر فاتورة الشراء."
         cursor.execute(
             """SELECT EXISTS(
-                 SELECT 1 FROM stock_movements
-                 WHERE warehouse_id = %s AND item_id = %s AND id > %s
-                   AND idempotency_key NOT LIKE %s
+                 SELECT 1 FROM stock_movements m
+                 WHERE m.warehouse_id = %s AND m.item_id = %s AND m.id > %s
+                   AND NOT EXISTS (
+                     SELECT 1
+                     FROM invoice_correction_lines l
+                     JOIN invoice_corrections c ON c.id = l.correction_id
+                     WHERE c.purchase_invoice_id = %s AND l.purchase_line_id = %s
+                       AND m.idempotency_key IN (
+                         'invoice-correction:' || c.id::text || ':line:' || l.purchase_line_id::text,
+                         'invoice-correction:' || c.id::text || ':line:' || l.purchase_line_id::text || ':revalue-in',
+                         'invoice-correction:' || c.id::text || ':line:' || l.purchase_line_id::text || ':revalue-out'
+                       )
+                   )
                )""",
-            [warehouse_id, item_id, receipt[0], allowed_correction_pattern],
+            [warehouse_id, item_id, receipt[0], invoice_id, line_id],
         )
         has_later_movement = cursor.fetchone()[0]
     if has_later_movement:
