@@ -638,21 +638,21 @@ class InvoiceManagementApiTests(APITestCase):
             "payment_method": "cash", "idempotency_key": "sales-exchange-mixed-001",
             "goods_lines": [{
                 "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
-                "quantity": "1", "unit_value": "5.00",
+                "quantity": "1", "unit_value": "5.005",
             }],
         }
         exchanged = self.client.post("/api/invoice-exchanges/", payload, format="json")
         self.assertEqual(exchanged.status_code, 201, exchanged.data)
         self.assertEqual(exchanged.data["cash_amount"], "10.00")
-        self.assertEqual(exchanged.data["goods_amount"], "5.00")
-        self.assertEqual(exchanged.data["total_amount"], "15.00")
+        self.assertEqual(exchanged.data["goods_amount"], "5.01")
+        self.assertEqual(exchanged.data["total_amount"], "15.01")
         self.assertEqual(self._stock_quantity(), stock_before + Decimal("1"))
-        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("25.00"))
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("24.99"))
         open_invoices = self.client.get(
             f"/api/party-open-invoices/?type=customers&party_id={self.customer.pk}"
         )
         self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
-        self.assertEqual(open_invoices.data[0]["outstanding"], "25.00")
+        self.assertEqual(open_invoices.data[0]["outstanding"], "24.99")
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("10.00"))
@@ -732,4 +732,14 @@ class InvoiceManagementApiTests(APITestCase):
                                    "quantity": "1", "unit_value": "2.00"}]
         self.assertEqual(self.client.post("/api/invoice-exchanges/", invalid, format="json").status_code, 400)
         self.assertEqual(self._stock_quantity(), before)
+        wrong_account_type = dict(base)
+        wrong_account_type.update({
+            "idempotency_key": "exchange-wrong-account-method-001",
+            "cash_amount": "1.00", "financial_account_id": self.cash_account_id,
+            "payment_method": "bank_transfer", "goods_lines": [],
+        })
+        self.assertEqual(
+            self.client.post("/api/invoice-exchanges/", wrong_account_type, format="json").status_code,
+            400,
+        )
 
