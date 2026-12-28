@@ -747,6 +747,16 @@ class InvoiceManagementApiTests(APITestCase):
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
+        reversal_retry = self.client.post(
+            f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
+        )
+        self.assertEqual(reversal_retry.status_code, 200, reversal_retry.data)
+        self.assertEqual(reversal_retry.data["status"], "reversed")
+        self.assertEqual(self._stock_quantity(), stock_before)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("40.00"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
 
     def test_sales_invoice_exchange_reversal_is_blocked_after_received_goods_are_sold(self):
         purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.50")
