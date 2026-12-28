@@ -7,7 +7,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice, ReturnHeader
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoice, SalesInvoiceLine, PurchaseInvoice, ReturnHeader
 
 
 class InvoiceManagementApiTests(APITestCase):
