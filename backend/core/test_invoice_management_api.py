@@ -879,3 +879,78 @@ class InvoiceManagementApiTests(APITestCase):
             "reason": payload["reason"], "lines": [],
         }, format="json")
         self.assertEqual(missing_line.status_code, 400)
+
+
+    def test_purchase_correction_preview_blocks_stock_shortage_without_writes(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "correction-preview-purchase-post"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        from .models import PurchaseInvoiceLine
+        line = PurchaseInvoiceLine.objects.get(invoice_id=purchase.data["id"])
+        before_stock = self._stock_quantity()
+        before_ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        url = f"/api/invoice-management/purchase/{purchase.data['id']}/correction-preview/"
+        preview = self.client.post(url, {
+            "reason": "تصحيح كمية وتكلفة فاتورة الشراء",
+            "lines": [{"line_id": line.pk, "quantity": "2", "unit_cost": "6.00"}],
+        }, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["new_total"], "12.00")
+        self.assertTrue(preview.data["inventory_feasible"])
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), before_ledger)
+        self.assertEqual(PurchaseInvoice.objects.get(pk=purchase.data["id"]).total_amount, Decimal("22.50"))
+
+        blocked = self.client.post(url, {
+            "reason": "تصحيح كمية الشراء بما يتجاوز المخزون",
+            "lines": [{"line_id": line.pk, "quantity": "0.001", "unit_cost": "4.50"}],
+        }, format="json")
+        self.assertEqual(blocked.status_code, 200, blocked.data)
+        self.assertTrue(blocked.data["inventory_feasible"])
+        self.assertEqual(self._stock_quantity(), before_stock)
+
+    def test_sales_correction_preview_reports_excess_allocated_settlement(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "correction-preview-settled-stock"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "correction-preview-settled-sale"}, format="json",
+        ).status_code, 200)
+        receipt = self.client.post("/api/party-settlements/", {
+            "party_type": "customers", "party_id": self.customer.pk,
+            "financial_account_id": self.cash_account_id, "amount": "30.00",
+            "settlement_date": "2026-12-21", "payment_method": "cash",
+            "idempotency_key": "correction-preview-settled-receipt",
+            "allocations": [{"invoice_id": sales.data["id"], "amount": "30.00"}],
+        }, format="json")
+        self.assertEqual(receipt.status_code, 201, receipt.data)
+        line = SalesInvoiceLine.objects.get(invoice_id=sales.data["id"])
+        before_stock = self._stock_quantity()
+        before_ledger = self._party_ledger_balance("customer", self.customer.pk)
+        preview = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/correction-preview/",
+            {"reason": "تخفيض قيمة الفاتورة بعد التسوية",
+             "lines": [{"line_id": line.pk, "quantity": "1", "unit_price": "10.00"}]},
+            format="json",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["already_settled"], "30.00")
+        self.assertEqual(preview.data["new_outstanding"], "0.00")
+        self.assertEqual(preview.data["excess_settlement_credit"], "20.00")
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
