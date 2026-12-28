@@ -174,7 +174,7 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         "new_outstanding": str(max(new_total - settled, ZERO).quantize(MONEY)),
         "excess_settlement_credit": str(max(settled - new_total, ZERO).quantize(MONEY)),
         "inventory_checks": inventory,
-        "can_proceed_to_posting": not blocked,
+        "inventory_feasible": not blocked,
         "blocking_reasons": ([f"الرصيد غير كافٍ للأصناف: {', '.join(blocked)}"] if blocked else []),
         "lines": result_lines,
         "preview_only": True,
