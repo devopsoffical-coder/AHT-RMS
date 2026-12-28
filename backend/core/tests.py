@@ -2152,6 +2152,70 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         ).count(), 1)
         self.assertEqual(self.client.get(url).data["available_credit"], "0.00")
 
+    def test_supplier_credit_api_combined_settlement_retry_is_atomic_and_idempotent(self):
+        supplier = Supplier.objects.create(
+            code=f"API-COMBO-{self.token}", name="API Combined Supplier",
+        )
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no=f"API-COMBO-OPEN-{self.token}",
+            idempotency_key=f"api-combo-open-{self.token}",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts "
+                "(code, name, account_type, currency_code, opening_balance, is_active) "
+                "VALUES (%s, %s, 'cash', 'EGP', 0, TRUE) RETURNING id",
+                [f"API-COMBO-FA-{self.token}", "API Combined Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
+
+        payload = {
+            "operation": "receive_settlement",
+            "cash_amount": "20.00",
+            "payment_method": "cash",
+            "financial_account_id": account_id,
+            "document_reference": f"API-COMBO-{self.token}",
+            "goods_lines": [{
+                "item_id": self.item.pk,
+                "warehouse_id": self.warehouse.pk,
+                "quantity": "2.000",
+                "unit_cost": "15.0000",
+            }],
+            "idempotency_key": f"api-combo-settle-{self.token}",
+        }
+        url = f"/api/suppliers/{supplier.pk}/credit/"
+        first = self.client.post(url, payload, format="json")
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(first.data, retry.data)
+        self.assertEqual(first.data["goods_amount"], "30.00")
+        self.assertEqual(first.data["cash_amount"], "20.00")
+        self.assertEqual(first.data["remaining_credit"], "50.00")
+        self.assertEqual(self.client.get(url).data["available_credit"], "50.00")
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(
+            supplier=supplier,
+            idempotency_key__in=[
+                f"api-combo-settle-{self.token}:goods",
+                f"api-combo-settle-{self.token}:cash",
+            ],
+        ).count(), 2)
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key=f"api-combo-settle-{self.token}:stock:1",
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT balance FROM v_financial_account_balances WHERE account_id = %s",
+                [account_id],
+            )
+            self.assertEqual(cursor.fetchone()[0], Decimal("20.00"))
+        self.assertEqual(AuditLog.objects.filter(
+            entity_type="supplier", entity_id=supplier.pk,
+            action="credit_settlement_received",
+            details__idempotency_key=f"api-combo-settle-{self.token}",
+        ).count(), 1)
+
     def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
         tiers = [{
             "month_number": month, "value_type": "percent", "value": "10.0000"
