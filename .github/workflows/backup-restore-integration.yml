@@ -37,7 +37,7 @@ jobs:
           dump=$(find "$AHT_RMS_BACKUP_ROOT" -maxdepth 1 -name '*.dump' -print -quit)
           media=$(find "$AHT_RMS_BACKUP_ROOT" -maxdepth 1 -type d -name 'media-*' -print -quit)
           test -n "$dump" && test -n "$media"
-          printf 'RESTORE\n' | pwsh -NoProfile -File ./scripts/restore-windows.ps1 -DumpFile "$dump" -MediaFolder "$media"
+          printf 'RESTORE\n' | script -q -e -c "pwsh -NoProfile -File ./scripts/restore-windows.ps1 -DumpFile '$dump' -MediaFolder '$media'" /dev/null
       - name: Verify restored database and media
         run: |
           test "$(docker compose exec -T db psql -U aht_rms -d aht_rms -Atc 'SELECT value FROM restore_ci_probe')" = "before-backup"
