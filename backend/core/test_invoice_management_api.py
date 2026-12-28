@@ -711,12 +711,12 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(posted_purchase.status_code, 200, posted_purchase.data)
 
-        def post_sale(key):
+        def post_sale(key, quantity="1"):
             sale = self.client.post("/api/invoice-management/", {
                 "invoice_type": "sales", "invoice_date": "2026-12-21",
                 "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
                 "customer_id": self.customer.pk,
-                "lines": [{"item_id": self.item.pk, "quantity": "1", "unit_price": "20.00"}],
+                "lines": [{"item_id": self.item.pk, "quantity": quantity, "unit_price": "20.00"}],
             }, format="json")
             self.assertEqual(sale.status_code, 201, sale.data)
             posted = self.client.post(
@@ -738,7 +738,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(exchanged.status_code, 201, exchanged.data)
         self.assertEqual(self._stock_quantity(), Decimal("1"))
 
-        post_sale("exchange-reversal-consume-received-stock-001")
+        post_sale("exchange-reversal-consume-received-stock-001", quantity="2")
         stock_before_reverse = self._stock_quantity()
         self.assertEqual(stock_before_reverse, Decimal("0"))
         movement_count_before = StockMovement.objects.count()
