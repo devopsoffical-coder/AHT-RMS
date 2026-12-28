@@ -245,7 +245,9 @@ class MasterDataAPIView(APIView):
                 raise ValueError("النوع يجب أن يكون نصًا لا يتجاوز 100 حرف.")
             values["item_type"] = values["item_type"].strip()
         if "model" in values:
-            if not isinstance(values["model"], str):
+            if values["model"] is None:
+                values["model"] = ""
+            elif not isinstance(values["model"], str):
                 raise ValueError("الطراز يجب أن يكون نصًا لا يتجاوز 100 حرف.")
             values["model"] = values["model"].strip()
             if len(values["model"]) > 100:
