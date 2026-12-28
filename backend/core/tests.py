@@ -116,6 +116,51 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                                    [invoice.invoice_no])
                     self.assertEqual(cursor.fetchone()[0], 0)
 
+    def test_invoice_posting_rejects_duplicate_items_without_side_effects(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"DUP-{self.token}", name="Supplier")
+        for kind, model, line_model, party_field, party, price_field in (
+            ("sales", SalesInvoice, SalesInvoiceLine, "customer", self.customer, "unit_price"),
+            ("purchase", PurchaseInvoice, PurchaseInvoiceLine, "supplier", supplier, "unit_cost"),
+        ):
+            with self.subTest(kind=kind):
+                invoice = model.objects.create(
+                    invoice_no=f"DUP-{kind}-{self.token}", branch=self.branch,
+                    warehouse=self.warehouse, invoice_date=date(2026, 2, 1),
+                    status="draft", total_amount="20.00", **{party_field: party},
+                )
+                for _ in range(2):
+                    line_model.objects.create(invoice=invoice, item=self.item, quantity="1",
+                                              **{price_field: "10.00"})
+                with self.assertRaisesMessage(ValidationError, "لا يمكن تكرار الصنف"):
+                    post_invoice(invoice_type=kind, invoice_id=invoice.pk,
+                                 idempotency_key=f"dup-{kind}-{self.token}")
+                invoice.refresh_from_db()
+                self.assertEqual(invoice.status, "draft")
+                self.assertFalse(StockMovement.objects.filter(reference_no=invoice.invoice_no).exists())
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE reference_no = %s",
+                                   [invoice.invoice_no])
+                    self.assertEqual(cursor.fetchone()[0], 0)
+
+    def test_invoice_posting_rounds_fractional_quantity_total_half_up(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"ROUND-{self.token}", name="Supplier")
+        invoice = PurchaseInvoice.objects.create(
+            invoice_no=f"ROUND-{self.token}", supplier=supplier, branch=self.branch,
+            warehouse=self.warehouse, invoice_date=date(2026, 2, 1),
+            status="draft", total_amount="1.01",
+        )
+        PurchaseInvoiceLine.objects.create(invoice=invoice, item=self.item,
+                                           quantity="0.100", unit_cost="10.05")
+        post_invoice(invoice_type="purchase", invoice_id=invoice.pk,
+                     idempotency_key=f"round-{self.token}")
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, "posted")
+        self.assertEqual(invoice.total_amount, Decimal("1.01"))
+
     def test_negative_purchase_cost_cannot_post_stock_or_party_ledger(self):
         from .services.invoices import post_invoice
 
