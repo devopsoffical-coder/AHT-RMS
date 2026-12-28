@@ -326,8 +326,8 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
                             idempotency_key, expected_version):
     """Post an immutable correction and its stock/party adjustments atomically.
 
-    Purchase cost changes are deliberately blocked until inventory revaluation
-    of already-consumed goods is implemented. Cash settlements are not altered.
+    Purchase cost-only revaluation is limited to untouched receipt stock.
+    Cash settlements are not altered.
     """
     if invoice_type not in ("sales", "purchase"):
         raise ValidationError("نوع الفاتورة غير صحيح.")
