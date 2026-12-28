@@ -25,8 +25,8 @@ class RMSRolePermission(BasePermission):
         elif path.startswith("/api/invoices/") or path.startswith("/api/invoice-management/"):
             if path.startswith("/api/invoice-management/") and path.rstrip("/") != "/api/invoice-management":
                 segments = path.rstrip("/").split("/")
-                if segments[-1] in ("post", "cancel"):
-                    invoice_type = segments[-2]
+                if segments[-1] in ("post", "cancel") and len(segments) >= 5:
+                    invoice_type = segments[-3]
                 elif len(segments) >= 4 and segments[-1].isdigit():
                     invoice_type = segments[-2]
                 else:
