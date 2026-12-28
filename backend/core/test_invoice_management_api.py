@@ -525,3 +525,20 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("مرتجع العميل", response.data["error"])
 
+
+
+    def test_invoice_creation_rejects_malformed_line_payload(self):
+        supplier = Supplier.objects.create(
+            code=f"SUP-BAD-{uuid4().hex[:8]}", name="مورد اختبار البيانات",
+            phone="", address="", is_active=True,
+        )
+        response = self.client.post("/api/invoice-management/", {
+            "invoice_type": "purchase",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "supplier_id": supplier.pk,
+            "lines": [None],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(PurchaseInvoice.objects.filter(supplier=supplier).exists())
