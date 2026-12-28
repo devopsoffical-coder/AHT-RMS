@@ -86,6 +86,8 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
             raise ValidationError("كمية الصنف يجب أن تكون أكبر من صفر.")
         if invoice_type == "purchase":
             unit_cost = Decimal(line.unit_cost).quantize(FOUR_PLACES)
+            if unit_cost < ZERO:
+                raise ValidationError("تكلفة شراء الصنف لا يمكن أن تكون سالبة.")
         else:
             on_hand, unit_cost = _average_stock_cost(
                 warehouse_id=warehouse.pk, item_id=line.item_id
