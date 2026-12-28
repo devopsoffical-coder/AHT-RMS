@@ -14,7 +14,7 @@ class DetailedReturnsReportAPIView(APIView):
     def get(self, request):
         try:
             mode = request.query_params.get("mode", "inspection")
-            if mode not in ("inspection", "consumption", "settlement", "supplier-origin"):
+            if mode not in ("inspection", "consumption", "settlement", "supplier-origin", "invoice-exchange"):
                 return _error("نوع التقرير غير صحيح.")
             start = _query_date(request, "date_from")
             end = _query_date(request, "date_to")
@@ -54,6 +54,37 @@ class DetailedReturnsReportAPIView(APIView):
                     data = cursor.fetchall()
                 columns = ["رقم المرتجع", "تاريخ الطلب", "العميل", "الفرع", "الاستحقاق", "سند التسوية", "نقدية", "بضاعة", "المتبقي من الاستحقاق", "حالة التسوية"]
                 rows = [list(row) + ["تمت التسوية" if row[5] else "لم تتم التسوية"] for row in data]
+            elif mode == "invoice-exchange":
+                with connection.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT e.voucher_no, e.created_at::date,
+                               CASE WHEN e.invoice_type='sales' THEN 'مبيعات' ELSE 'مشتريات' END,
+                               COALESCE(si.invoice_no, pi.invoice_no),
+                               COALESCE(c.name, s.name), b.name,
+                               e.total_amount, e.cash_amount, e.goods_amount,
+                               CASE WHEN e.status='posted' THEN 'مرحّلة' ELSE 'معكوسة' END,
+                               COALESCE(ps.voucher_no, ''),
+                               CASE WHEN e.cash_amount=0 THEN 'بدون جزء نقدي'
+                                    WHEN ps.status='posted' THEN 'مرحّل'
+                                    WHEN ps.status='reversed' THEN 'معكوس'
+                                    ELSE 'غير مكتمل' END
+                        FROM invoice_exchange_settlements e
+                        LEFT JOIN sales_invoices si ON si.id=e.sales_invoice_id
+                        LEFT JOIN purchase_invoices pi ON pi.id=e.purchase_invoice_id
+                        LEFT JOIN customers c ON c.id=e.customer_id
+                        LEFT JOIN suppliers s ON s.id=e.supplier_id
+                        JOIN branches b ON b.id=COALESCE(si.branch_id, pi.branch_id)
+                        LEFT JOIN party_settlements ps ON ps.id=e.cash_settlement_id
+                        WHERE (%s::date IS NULL OR e.created_at::date >= %s)
+                          AND (%s::date IS NULL OR e.created_at::date <= %s)
+                          AND (%s::bigint IS NULL OR b.id=%s)
+                        ORDER BY e.created_at DESC, e.id DESC LIMIT 1001
+                    """, [start, start, end, end, branch, branch])
+                    data = cursor.fetchall()
+                columns = ["رقم مستند المقايضة", "تاريخ المقايضة", "نوع الفاتورة",
+                           "رقم الفاتورة", "العميل أو المورد", "الفرع", "إجمالي المقايضة",
+                           "نقدية", "بضاعة", "حالة المقايضة", "سند الجزء النقدي", "حالة السند النقدي"]
+                rows = [list(row) for row in data]
             else:
                 lines = ReturnLine.objects.filter(return_header__in=headers).select_related(
                     "return_header__customer", "return_header__supplier", "return_header__branch",
