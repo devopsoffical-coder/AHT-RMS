@@ -1,9 +1,12 @@
+import hashlib
+import json
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
-from django.db import connection
+from django.db import connection, transaction
 
-from ..models import PurchaseInvoice, PurchaseInvoiceLine, SalesInvoice, SalesInvoiceLine
+from ..models import AuditLog, Item, PurchaseInvoice, PurchaseInvoiceLine, SalesInvoice, SalesInvoiceLine, StockMovement, Warehouse
+from .invoices import _average_stock_cost
 
 MONEY = Decimal("0.01")
 ZERO = Decimal("0")
@@ -215,3 +218,125 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         ),
         "preview_only": True,
     }
+
+
+@transaction.atomic
+def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
+                            idempotency_key, expected_version):
+    """Post an immutable correction and its stock/party adjustments atomically.
+
+    Purchase cost changes are deliberately blocked until inventory revaluation
+    of already-consumed goods is implemented. Cash settlements are not altered.
+    """
+    if invoice_type not in ("sales", "purchase"):
+        raise ValidationError("نوع الفاتورة غير صحيح.")
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 128 حرفًا.")
+    key = idempotency_key.strip()
+    if expected_version is not None and (isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version <= 0):
+        raise ValidationError("إصدار التصحيح غير صحيح.")
+    fingerprint = hashlib.sha256(json.dumps(
+        {"invoice_type": invoice_type, "invoice_id": invoice_id, "lines": lines,
+         "reason": reason, "expected_version": expected_version},
+        sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"),
+    ).encode()).hexdigest()
+    model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
+    invoice = model.objects.select_for_update().filter(pk=invoice_id).first()
+    if invoice is None:
+        raise ValidationError("الفاتورة غير موجودة.")
+    # Serialize retries even when the same key is used against different invoices.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+        cursor.execute(
+            "SELECT id, payload_fingerprint FROM invoice_corrections WHERE idempotency_key=%s",
+            [key],
+        )
+        previous = cursor.fetchone()
+    if previous:
+        if previous[1] != fingerprint:
+            raise ValidationError("مفتاح منع التكرار مستخدم ببيانات مختلفة.")
+        return {"correction_id": previous[0], "idempotent": True}
+    preview = preview_posted_invoice_correction(
+        invoice_type=invoice_type, invoice_id=invoice_id, lines=lines, reason=reason,
+    )
+    if preview["correction_version"] != expected_version:
+        raise ValidationError("تغيرت الفاتورة بعد المعاينة؛ أعد المعاينة قبل الاعتماد.")
+    if not preview["has_changes"]:
+        raise ValidationError("لا توجد تغييرات لاعتمادها.")
+    if not preview["inventory_feasible"]:
+        raise ValidationError(preview["blocking_reasons"])
+    if invoice_type == "purchase" and any(
+        row["old_unit_price"] != row["new_unit_price"] for row in preview["lines"]
+    ):
+        raise ValidationError(
+            "تصحيح تكلفة المشتريات غير متاح بعد؛ يلزم دعم إعادة تقييم المخزون المباع."
+        )
+    warehouse = Warehouse.objects.select_for_update().get(pk=invoice.warehouse_id)
+    if not warehouse.is_active or warehouse.branch_id != invoice.branch_id:
+        raise ValidationError("مخزن الفاتورة غير نشط أو لا يتبع الفرع.")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO invoice_corrections
+               (sales_invoice_id,purchase_invoice_id,idempotency_key,payload_fingerprint,
+                reason,old_total,new_total)
+               VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            [invoice.pk if invoice_type == "sales" else None,
+             invoice.pk if invoice_type == "purchase" else None,
+             key, fingerprint, preview["reason"], preview["old_total"], preview["new_total"]],
+        )
+        correction_id = cursor.fetchone()[0]
+    line_column = "sales_line_id" if invoice_type == "sales" else "purchase_line_id"
+    for row in sorted(preview["lines"], key=lambda entry: entry["item_id"]):
+        delta = Decimal(row["quantity_delta"])
+        if delta:
+            # Lock the item as well as warehouse before checking weighted average.
+            item = Item.objects.select_for_update().get(pk=row["item_id"])
+            direction = (-1 if delta > ZERO else 1) if invoice_type == "sales" else (1 if delta > ZERO else -1)
+            quantity = abs(delta)
+            on_hand, average = _average_stock_cost(warehouse_id=warehouse.pk, item_id=item.pk)
+            if direction < 0 and (on_hand < quantity or average is None):
+                raise ValidationError(f"الرصيد غير كافٍ للصنف {item.code}.")
+            # Receipts from a sales correction use current weighted average;
+            # purchase additions use the unchanged purchase unit cost.
+            cost = average if invoice_type == "sales" or direction < 0 else Decimal(row["new_unit_price"])
+            if cost is None:
+                raise ValidationError("لا توجد تكلفة مخزون صالحة للصنف.")
+            StockMovement.objects.create(
+                warehouse=warehouse, item=item, movement_type="adjustment",
+                quantity=quantity, direction=direction, unit_cost=cost,
+                reference_no=invoice.invoice_no,
+                idempotency_key=f"invoice-correction:{correction_id}:line:{row['line_id']}",
+            )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""INSERT INTO invoice_correction_lines
+                    (correction_id,{line_column},old_quantity,new_quantity,old_unit_price,new_unit_price)
+                    VALUES (%s,%s,%s,%s,%s,%s)""",
+                [correction_id, row["line_id"], row["old_quantity"], row["new_quantity"],
+                 row["old_unit_price"], row["new_unit_price"]],
+            )
+    delta = Decimal(preview["total_delta"])
+    if delta:
+        debit = max(delta, ZERO) if invoice_type == "sales" else max(-delta, ZERO)
+        credit = max(-delta, ZERO) if invoice_type == "sales" else max(delta, ZERO)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO invoice_party_ledger
+                   (party_type,customer_id,supplier_id,sales_invoice_id,purchase_invoice_id,
+                    transaction_type,debit,credit,reference_no,idempotency_key)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                ["customer" if invoice_type == "sales" else "supplier",
+                 invoice.customer_id if invoice_type == "sales" else None,
+                 invoice.supplier_id if invoice_type == "purchase" else None,
+                 invoice.pk if invoice_type == "sales" else None,
+                 invoice.pk if invoice_type == "purchase" else None,
+                 "sales_invoice" if invoice_type == "sales" else "purchase_invoice",
+                 debit, credit, invoice.invoice_no, f"invoice-correction-party:{correction_id}"],
+            )
+    AuditLog.objects.create(
+        entity_type=f"{invoice_type}_invoice", entity_id=invoice.pk,
+        action="corrected", details={"correction_id": correction_id,
+                                     "old_total": preview["old_total"],
+                                     "new_total": preview["new_total"]},
+    )
+    return {"correction_id": correction_id, "idempotent": False}
