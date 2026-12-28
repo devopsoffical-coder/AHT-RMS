@@ -1516,6 +1516,60 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual([Decimal(value) for value in row[6:9]], [Decimal("10"), Decimal("10"), Decimal("16")])
         self.assertEqual(row[9], "تمت التسوية")
 
+        # Exercise the public API boundary as well as the service-level idempotency.
+        api_header = self.create_return(warehouse=self.warehouse)
+        api_line = ReturnLine.objects.create(
+            return_header=api_header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(return_id=api_header.pk, line_id=api_line.pk,
+                            accepted_quantity="2.000", rejected_quantity="0.000")
+        calculate_return(return_id=api_header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=api_header.pk)
+        post_return(return_id=api_header.pk, idempotency_key=f"api-settle-post-{self.token}")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance, is_active) "
+                "VALUES (%s, %s, 'cash', 'EGP', 100, true) RETURNING id",
+                [f"API-SETTLE-CASH-{self.token}", "API settlement cash"])
+            api_account_id = cursor.fetchone()[0]
+        api_payload = {
+            "return_id": api_header.pk,
+            "cash_amount": "10.00",
+            "financial_account_id": api_account_id,
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "1.000", "unit_sale_price": "10.00",
+            }],
+            "idempotency_key": f"api-return-settle-{self.token}",
+        }
+        first_api = self.client.post("/api/return-settlements/", api_payload, format="json")
+        self.assertEqual(first_api.status_code, 201, first_api.data)
+        retry_api = self.client.post("/api/return-settlements/", api_payload, format="json")
+        self.assertEqual(retry_api.status_code, 201, retry_api.data)
+        self.assertEqual(first_api.data, retry_api.data)
+        self.assertEqual(first_api.data["cash_amount"], "10.00")
+        self.assertEqual(first_api.data["goods_amount"], "10.00")
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=api_header, transaction_type__in=["cash_refund", "purchase_use"],
+                direction=-1,
+            ).count(), 2,
+        )
+        self.assertEqual(
+            StockMovement.objects.filter(
+                return_header=api_header, reference_no__startswith=f"RSET-{api_header.pk:08d}-GOODS-",
+            ).count(), 1,
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return_settlement", entity_id=first_api.data["id"], action="posted",
+            ).count(), 1,
+        )
+
+
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
             "return_type": "sales",
