@@ -675,7 +675,7 @@ class InvoiceManagementApiTests(APITestCase):
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
 
-    def test_purchase_invoice_exchange_pays_supplier_with_goods_and_reverses(self):
+    def test_purchase_invoice_exchange_pays_supplier_with_goods_and_cash_and_reverses(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
         posted = self.client.post(
@@ -684,10 +684,17 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(posted.status_code, 200, posted.data)
         supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
+        cash_account = self.client.post("/api/financial-accounts/", {
+            "name": "خزينة مقايضة المورد", "account_type": "cash",
+            "currency_code": "EGP", "opening_balance": "100.00",
+        }, format="json")
+        self.assertEqual(cash_account.status_code, 201, cash_account.data)
+        exchange_account_id = cash_account.data["id"]
         stock_before = self._stock_quantity()
         payload = {
             "invoice_type": "purchase", "invoice_id": purchase.data["id"],
-            "cash_amount": "0", "idempotency_key": "purchase-exchange-goods-001",
+            "cash_amount": "5.00", "financial_account_id": exchange_account_id,
+            "payment_method": "cash", "idempotency_key": "purchase-exchange-goods-cash-001",
             "goods_lines": [{
                 "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
                 "quantity": "1", "unit_value": "7.00",
@@ -695,20 +702,28 @@ class InvoiceManagementApiTests(APITestCase):
         }
         exchanged = self.client.post("/api/invoice-exchanges/", payload, format="json")
         self.assertEqual(exchanged.status_code, 201, exchanged.data)
+        self.assertEqual(exchanged.data["cash_amount"], "5.00")
         self.assertEqual(exchanged.data["goods_amount"], "7.00")
+        self.assertEqual(exchanged.data["total_amount"], "12.00")
         self.assertEqual(self._stock_quantity(), stock_before - Decimal("1"))
-        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("15.50"))
+        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("10.50"))
         open_invoices = self.client.get(
             f"/api/party-open-invoices/?type=suppliers&party_id={supplier_id}"
         )
         self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
-        self.assertEqual(open_invoices.data[0]["outstanding"], "15.50")
+        self.assertEqual(open_invoices.data[0]["outstanding"], "10.50")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("95.00"))
         reversed_result = self.client.post(
             f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
         )
         self.assertEqual(reversed_result.status_code, 200, reversed_result.data)
         self.assertEqual(self._stock_quantity(), stock_before)
         self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("22.50"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("100.00"))
 
     def test_invoice_exchange_rejects_over_settlement_and_fractional_item_ids(self):
         purchase = self._create_purchase_invoice(quantity="4", unit_cost="5.00")
