@@ -900,6 +900,42 @@ class InvoiceManagementApiTests(APITestCase):
 
 
 
+    def test_correction_preview_nets_repeated_item_quantities(self):
+        purchase = self._create_purchase_invoice(quantity="6", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "correction-net-purchase"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [
+                {"item_id": self.item.pk, "quantity": "2", "unit_price": "10.00"},
+                {"item_id": self.item.pk, "quantity": "2", "unit_price": "11.00"},
+            ],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "correction-net-sales"}, format="json",
+        ).status_code, 200)
+        lines = list(SalesInvoiceLine.objects.filter(invoice_id=sales.data["id"]).order_by("pk"))
+        self.assertEqual(len(lines), 2)
+        before = self._stock_quantity()
+        response = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/correction-preview/",
+            {"reason": "إعادة توزيع الكميات بين أسطر الصنف", "lines": [
+                {"line_id": lines[0].pk, "quantity": "1", "unit_price": "10.00"},
+                {"line_id": lines[1].pk, "quantity": "5", "unit_price": "11.00"},
+            ]}, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["inventory_feasible"])
+        self.assertEqual(Decimal(response.data["inventory_checks"][0]["required_issue_quantity"]), Decimal("2"))
+        self.assertEqual(self._stock_quantity(), before)
+
     def test_purchase_correction_preview_checks_stock_without_writes(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
