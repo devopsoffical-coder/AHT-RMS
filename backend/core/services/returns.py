@@ -909,9 +909,11 @@ def receive_supplier_credit_settlement(
         raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
     try:
         raw_cash = Decimal(str(cash_amount))
-        if not raw_cash.is_finite():
+        if not raw_cash.is_finite() or raw_cash < 0:
             raise InvalidOperation
         cash = money(raw_cash)
+        if raw_cash > 0 and cash == ZERO:
+            raise InvalidOperation
     except (TypeError, ValueError, InvalidOperation):
         raise ValidationError("المبلغ النقدي غير صحيح.")
     if cash < ZERO:
