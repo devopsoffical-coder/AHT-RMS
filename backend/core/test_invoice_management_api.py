@@ -935,6 +935,36 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._stock_quantity(), stock + 1)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
 
+    def test_purchase_correction_quantity_adds_stock_and_supplier_balance_once(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-correction-base"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        from core.models import PurchaseInvoiceLine
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("supplier", self.supplier.pk)
+        payload = {
+            "reason": "تصحيح كمية فاتورة المشتريات",
+            "idempotency_key": "purchase-correction-once",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "7", "unit_price": "4.50"}],
+        }
+        url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        result = self.client.post(url, payload, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(self._stock_quantity(), stock + 2)
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertTrue(retry.data["idempotent"])
+        self.assertEqual(self._stock_quantity(), stock + 2)
+        self.assertEqual(self._party_ledger_balance("supplier", self.supplier.pk), ledger - 9)
+        self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("5"))
+
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
