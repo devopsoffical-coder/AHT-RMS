@@ -156,7 +156,7 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.assertEqual(first["id"], retry["id"])
         self.assertEqual(first["remaining_credit"], "0.00")
         with connection.cursor() as cursor:
-            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE id = %s", [self.account_id])
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id = %s", [self.account_id])
             self.assertEqual(cursor.fetchone()[0], Decimal("0.00"))
             cursor.execute("SELECT COUNT(*) FROM return_settlement_cash_movements WHERE settlement_id = %s", [first["id"]])
             self.assertEqual(cursor.fetchone()[0], 1)
