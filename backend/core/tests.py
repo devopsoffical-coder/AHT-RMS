@@ -2091,6 +2091,24 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         balance = self.client.get(f"/api/suppliers/{supplier.pk}/credit/")
         self.assertEqual(balance.data["available_credit"], "30.00")
 
+    def test_supplier_credit_rejects_overuse_without_changing_balance(self):
+        supplier = Supplier.objects.create(code=f"LIMIT-S-{self.token}", name="Limited Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="40.00",
+            direction=1, reference_no="OPEN-LIMIT", idempotency_key=f"seed-limit-{self.token}",
+        )
+        payload = {
+            "operation": "use", "amount": "40.01",
+            "document_reference": "SUP-OVERUSE", "idempotency_key": f"overuse-{self.token}",
+        }
+        before_count = SupplierBalanceTransaction.objects.filter(supplier=supplier).count()
+        response = self.client.post(f"/api/suppliers/{supplier.pk}/credit/", payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(supplier=supplier).count(), before_count)
+        balance = self.client.get(f"/api/suppliers/{supplier.pk}/credit/")
+        self.assertEqual(balance.status_code, 200)
+        self.assertEqual(balance.data["available_credit"], "40.00")
+
     def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
         tiers = [{
             "month_number": month, "value_type": "percent", "value": "10.0000"
