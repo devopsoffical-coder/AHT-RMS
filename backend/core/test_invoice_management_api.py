@@ -937,6 +937,42 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._stock_quantity(), stock + 1)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
 
+    def test_sales_correction_restores_cost_when_stock_was_exhausted(self):
+        from .models import StockMovement
+        purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.50")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "exhausted-purchase"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "exhausted-sales"}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self._stock_quantity(), 0)
+        line = SalesInvoiceLine.objects.get(invoice_id=sales.data["id"])
+        original_cost = line.original_unit_cost
+        self.assertIsNotNone(original_cost)
+        result = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/correction-post/",
+            {"reason": "تخفيض كمية فاتورة مستهلكة للمخزون",
+             "idempotency_key": "exhausted-correction", "expected_version": None,
+             "lines": [{"line_id": line.pk, "quantity": "1", "unit_price": "20.00"}]},
+            format="json",
+        )
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(self._stock_quantity(), 1)
+        movement = StockMovement.objects.get(
+            idempotency_key=f"invoice-correction:{result.data['correction_id']}:line:{line.pk}"
+        )
+        self.assertEqual(movement.unit_cost, original_cost)
+
     def test_purchase_correction_quantity_adds_stock_and_supplier_balance_once(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
