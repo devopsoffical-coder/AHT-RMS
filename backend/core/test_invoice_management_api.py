@@ -840,12 +840,23 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(preview.data["new_outstanding"], "15.00")
         self.assertEqual(preview.data["excess_settlement_credit"], "0.00")
         self.assertTrue(preview.data["preview_only"])
+        self.assertTrue(preview.data["has_changes"])
         self.assertTrue(preview.data["inventory_feasible"])
         self.assertEqual(self._stock_quantity(), before_stock)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
         invoice = SalesInvoice.objects.get(pk=sales.data["id"])
         self.assertEqual(invoice.total_amount, Decimal("40.00"))
         self.assertEqual(SalesInvoiceLine.objects.get(invoice=invoice).quantity, Decimal("2.000"))
+        unchanged = self.client.post(
+            f"/api/invoice-management/sales/{invoice.pk}/correction-preview/",
+            {"reason": "مراجعة الفاتورة بدون تغيير",
+             "lines": [{"line_id": invoice.lines.get().pk, "quantity": "2.000", "unit_price": "20.00"}]},
+            format="json",
+        )
+        self.assertEqual(unchanged.status_code, 200, unchanged.data)
+        self.assertFalse(unchanged.data["has_changes"])
+        self.assertEqual(unchanged.data["total_delta"], "0.00")
+
 
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
