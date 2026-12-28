@@ -136,14 +136,14 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
             raise ValidationError("لا يمكن تكرار الصنف أكثر من مرة في مستند المقايضة.")
         seen.add(item_id)
         quantity = _decimal(raw.get("quantity"), "الكمية")
-        unit_value = _decimal(raw.get("unit_value"), "قيمة وحدة البضاعة")
+        unit_value = _decimal(raw.get("unit_value"), "قيمة وحدة البضاعة").quantize(CENT, rounding=ROUND_HALF_UP)
         if quantity <= 0 or quantity != quantity.quantize(Decimal("0.001")) or unit_value <= 0:
-            raise ValidationError("الكمية يجب أن تكون موجبة حتى 3 منازل، وقيمة الوحدة أكبر من صفر.")
+            raise ValidationError("الكمية يجب أن تكون موجبة حتى 3 منازل، وقيمة الوحدة أكبر من صفر بعد التقريب لأقرب قرش.")
         line_total = (quantity * unit_value).quantize(CENT, rounding=ROUND_HALF_UP)
         goods_total += line_total
         normalized.append({
             "item_id": item_id, "warehouse_id": warehouse_id, "quantity": quantity,
-            "unit_value": unit_value.quantize(CENT), "line_total": line_total,
+            "unit_value": unit_value, "line_total": line_total,
         })
     goods_total = goods_total.quantize(CENT, rounding=ROUND_HALF_UP)
     total = cash + goods_total
@@ -155,11 +155,18 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
         account_id = _identifier(financial_account_id, "الحساب المالي")
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT id FROM financial_accounts WHERE id=%s AND is_active=TRUE AND currency_code='EGP' FOR UPDATE",
+                "SELECT account_type, currency_code FROM financial_accounts WHERE id=%s AND is_active=TRUE FOR UPDATE",
                 [account_id],
             )
-            if not cursor.fetchone():
-                raise ValidationError("اختر حساب خزينة أو بنك نشطًا بالجنيه المصري.")
+            account_row = cursor.fetchone()
+            if not account_row:
+                raise ValidationError("اختر حساب خزينة أو بنك نشطًا.")
+            if account_row[1] != "EGP":
+                raise ValidationError("يجب أن تكون عملة حساب المقايضة بالجنيه المصري.")
+            if payment_method == "cash" and account_row[0] != "cash":
+                raise ValidationError("الدفع النقدي يتطلب اختيار حساب خزينة.")
+            if payment_method in ("bank_transfer", "cheque") and account_row[0] != "bank":
+                raise ValidationError("التحويل البنكي أو الشيك يتطلب اختيار حساب بنكي.")
             if invoice_type == "purchase":
                 cursor.execute(
                     "SELECT balance FROM v_financial_account_balances WHERE account_id=%s",
