@@ -143,6 +143,53 @@ class InvoiceManagementApiTests(APITestCase):
             403,
         )
 
+    def test_invoice_drafts_reject_quantity_and_price_precision_beyond_database_columns(self):
+        base = {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+        }
+        for line in (
+            {"item_id": self.item.pk, "quantity": "1.0005", "unit_price": "10.00"},
+            {"item_id": self.item.pk, "quantity": "3.000", "unit_price": "1.005"},
+        ):
+            with self.subTest(line=line):
+                response = self.client.post(
+                    "/api/invoice-management/",
+                    {**base, "lines": [line]},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(SalesInvoice.objects.count(), 0)
+
+        created = self.client.post("/api/invoice-management/", {
+            **base,
+            "lines": [{"item_id": self.item.pk, "quantity": "3.000", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        invoice = SalesInvoice.objects.get(pk=created.data["id"])
+
+        edited = self.client.put(
+            f"/api/invoice-management/sales/{invoice.pk}/",
+            {
+                "invoice_date": "2026-12-21",
+                "branch_id": self.branch.pk,
+                "warehouse_id": self.warehouse.pk,
+                "party_id": self.customer.pk,
+                "currency_code": "EGP",
+                "lines": [{"item_id": self.item.pk, "quantity": "3.000", "unit_price": "1.005"}],
+            },
+            format="json",
+        )
+        self.assertEqual(edited.status_code, 400, edited.data)
+        invoice.refresh_from_db()
+        line = SalesInvoiceLine.objects.get(invoice=invoice)
+        self.assertEqual(invoice.total_amount, Decimal("30.00"))
+        self.assertEqual(line.quantity, Decimal("3.000"))
+        self.assertEqual(line.unit_price, Decimal("10.00"))
+
     def test_sales_invoice_draft_gets_automatic_number_and_calculated_total(self):
         response = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
