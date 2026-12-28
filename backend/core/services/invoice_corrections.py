@@ -328,9 +328,7 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
                 ["customer" if invoice_type == "sales" else "supplier",
                  invoice.customer_id if invoice_type == "sales" else None,
                  invoice.supplier_id if invoice_type == "purchase" else None,
-                 invoice.pk if invoice_type == "sales" else None,
-                 invoice.pk if invoice_type == "purchase" else None,
-                 "sales_invoice" if invoice_type == "sales" else "purchase_invoice",
+                 None, None, "adjustment",
                  debit, credit, invoice.invoice_no, f"invoice-correction-party:{correction_id}"],
             )
     AuditLog.objects.create(
