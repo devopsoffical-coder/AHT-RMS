@@ -2313,6 +2313,52 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(calculation.customer_due, Decimal("39.60"))
 
 
+    def test_mixed_consumption_price_correction_preserves_piece_amounts(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        pieces = [ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+            production_date=date(2026, 1, 10),
+        ) for _ in range(2)]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=[
+            {"id": piece.pk, "inspection_status": "accepted"} for piece in pieces
+        ])
+        calculate_return(return_id=header.pk, manual_inputs={
+            f"piece:{pieces[0].pk}": {"date_basis": "production"},
+            f"piece:{pieces[1].pk}": {"date_basis": "manual", "manual_consumption_amount": "5.00",
+                                    "manual_reason": "تقدير يدوي"},
+        }, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"mixed-price-post-{self.token}")
+        correct_posted_return(return_id=header.pk, changes={
+            str(line.pk): {"original_unit_price": "30.00"},
+        }, reason="تصحيح سعر المرتجع", actor_id=123,
+            request_key=f"mixed-price-{self.token}")
+        pieces[0].refresh_from_db()
+        pieces[1].refresh_from_db()
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(pieces[0].consumption_amount, Decimal("3.00"))
+        self.assertEqual(pieces[1].consumption_amount, Decimal("5.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("8.00"))
+        self.assertEqual(calculation.customer_due, Decimal("52.00"))
+        self.assertEqual(calculation.consumption_type, "mixed")
+
     def test_admin_production_date_correction_recalculates_historical_consumption(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ReturnActionAPIView, _next_piece_code
