@@ -66,6 +66,31 @@ class InvoiceManagementApiTests(APITestCase):
                 }, format="json")
                 self.assertEqual(response.status_code, 403)
 
+    def test_sales_exchange_permission_does_not_grant_purchase_exchange_access(self):
+        user = get_user_model().objects.create_user(
+            username=f"sales-only-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        role = Group.objects.create(name=f"sales-only-role-{uuid4().hex[:8]}")
+        role.permissions.set(Permission.objects.filter(
+            content_type__app_label="core",
+            codename__in=["view_salesinvoice", "change_salesinvoice"],
+        ))
+        user.groups.add(role)
+        self.client.force_authenticate(user=user)
+        self.assertEqual(
+            self.client.get("/api/invoice-exchanges/", {"invoice_type": "sales"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/invoice-exchanges/", {"invoice_type": "purchase"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post("/api/invoice-exchanges/", {"invoice_type": "purchase"}, format="json").status_code,
+            403,
+        )
+
     def test_sales_invoice_draft_gets_automatic_number_and_calculated_total(self):
         response = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
