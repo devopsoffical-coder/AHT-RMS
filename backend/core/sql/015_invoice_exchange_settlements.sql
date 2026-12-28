@@ -128,6 +128,8 @@ DECLARE
   cash_row_amount NUMERIC(14,2);
   allocated_total NUMERIC(14,2);
   invoice_allocated NUMERIC(14,2);
+  expected_settlement_type VARCHAR(20);
+  expected_party_type VARCHAR(20);
 BEGIN
   SELECT * INTO current_row FROM invoice_exchange_settlements WHERE id=NEW.id;
   IF NOT FOUND OR current_row.status='reversed' THEN
@@ -144,10 +146,17 @@ BEGIN
       RAISE EXCEPTION 'Cash component must reference a posted cash settlement.';
     END IF;
     cash_row_amount := cash_row.amount;
+    IF current_row.invoice_type='sales' THEN
+      expected_settlement_type := 'receipt';
+      expected_party_type := 'customer';
+    ELSE
+      expected_settlement_type := 'payment';
+      expected_party_type := 'supplier';
+    END IF;
     IF cash_row.amount <> current_row.cash_amount
        OR cash_row.financial_account_id IS DISTINCT FROM current_row.financial_account_id
-       OR cash_row.settlement_type <> CASE WHEN current_row.invoice_type='sales' THEN 'receipt' ELSE 'payment' END
-       OR cash_row.party_type <> CASE WHEN current_row.invoice_type='sales' THEN 'customer' ELSE 'supplier' END
+       OR cash_row.settlement_type <> expected_settlement_type
+       OR cash_row.party_type <> expected_party_type
        OR cash_row.customer_id IS DISTINCT FROM current_row.customer_id
        OR cash_row.supplier_id IS DISTINCT FROM current_row.supplier_id THEN
       RAISE EXCEPTION 'Cash settlement owner, amount, and account must match the invoice exchange.';
