@@ -311,6 +311,11 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
             # Receipts from a sales correction use current weighted average;
             # purchase additions use the unchanged purchase unit cost.
             cost = average if invoice_type == "sales" or direction < 0 else Decimal(row["new_unit_price"])
+            if cost is None and invoice_type == "sales" and direction > 0 and on_hand == ZERO:
+                # When the sale exhausted stock, the original issue snapshot is the
+                # only defensible cost basis for returning the corrected quantity.
+                original_line = SalesInvoiceLine.objects.get(pk=row["line_id"], invoice_id=invoice.pk)
+                cost = original_line.original_unit_cost
             if cost is None:
                 raise ValidationError("لا توجد تكلفة مخزون صالحة للصنف.")
             StockMovement.objects.create(
