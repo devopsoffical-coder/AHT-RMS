@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Configure disposable database
         run: |
-          printf 'POSTGRES_PASSWORD=%s\nDJANGO_SECRET_KEY=%s\nAPP_PORT=8080\n' 'ci_restore_password_only' 'ci_restore_secret_key_0123456789012345678901234567890123456789' > .env
+          printf 'POSTGRES_PASSWORD=%s\\nDJANGO_SECRET_KEY=%s\\nAPP_PORT=8080\\n' 'ci_restore_password_only' 'ci_restore_secret_key_0123456789012345678901234567890123456789' > .env
       - name: Start isolated application
         run: docker compose up -d --build --wait
       - name: Seed database and media
@@ -54,7 +54,7 @@ jobs:
           $dump = Get-ChildItem -LiteralPath $env:AHT_RMS_BACKUP_ROOT -Filter "aht-rms-*.dump" -File |
             Sort-Object LastWriteTimeUtc | Select-Object -First 1
           if ($null -eq $dump) { throw "Selected test backup could not be located." }
-          $timestamp = [regex]::Match($dump.Name, '\d{8}-\d{6}-\d{3}').Value
+          $timestamp = [regex]::Match($dump.Name, '\\d{8}-\\d{6}-\\d{3}').Value
           if (-not $timestamp) { throw "Selected test backup filename is invalid." }
           $media = Join-Path $env:AHT_RMS_BACKUP_ROOT "media-$timestamp"
           if (-not (Test-Path -LiteralPath $media -PathType Container)) { throw "Selected test media backup could not be located." }
@@ -67,8 +67,8 @@ jobs:
             if ($rollbackMessage -notlike "*automatic rollback succeeded*") { throw }
           }
           if ((docker compose exec -T db psql -U aht_rms -d aht_rms -Atc 'SELECT value FROM restore_ci_probe') -ne "rollback-preserved") { throw "Database safety snapshot was not restored." }
-          docker compose exec -T backend sh -c "test \"\$(cat /app/media/ci/probe.txt)\" = rollback-preserved"
-          if ($LASTEXITCODE -ne 0) { throw "Media safety snapshot was not restored." }
+          $restoredMedia = (docker compose exec -T backend cat /app/media/ci/probe.txt).Trim()
+          if ($LASTEXITCODE -ne 0 -or $restoredMedia -ne "rollback-preserved") { throw "Media safety snapshot was not restored." }
           $health = Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:8080/api/health/" -TimeoutSec 10
           if ($health.StatusCode -ne 200) { throw "Application did not become healthy after rollback." }
       - name: Remove disposable environment
