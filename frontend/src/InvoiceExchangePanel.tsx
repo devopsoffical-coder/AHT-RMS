@@ -100,8 +100,10 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
   const goodsLinesValid=goodsLines.every(line=>!line.item_id
     ? !line.unit_value.trim()
     : !!line.warehouse_id&&Number(line.quantity)>0&&Number(line.unit_value)>0);
+  const selectedItemIds=goodsLines.map(line=>line.item_id).filter(Boolean);
+  const hasDuplicateItems=new Set(selectedItemIds).size!==selectedItemIds.length;
   const canSubmit=!busy&&cash>=0&&exchangeTotal>0&&exchangeTotal<=Number(outstanding)+0.00001&&
-    (cash===0||!!accountId)&&goodsLinesValid;
+    (cash===0||!!accountId)&&goodsLinesValid&&!hasDuplicateItems;
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">GOODS & CASH EXCHANGE</span><h3>مقايضة الفاتورة {invoice.invoice_no}</h3><p>{invoice.invoice_type==="sales"?"استلام بضاعة من العميل مع تسوية نقدية اختيارية.":"تسليم بضاعة للمورد مع سداد نقدي اختياري."} · {invoice.party_name}</p></div><button className="secondary" onClick={onClose} disabled={busy}>إغلاق</button></div>
     {error&&<div className="alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
@@ -126,6 +128,7 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
       </div>)}
       <div className="quick-actions"><button className="secondary" disabled={busy} onClick={()=>setGoodsLines(old=>[...old,blankLine(invoice.warehouse_id)])}>إضافة صنف بضاعة</button><strong>قيمة البضاعة: {money(goodsTotal.toFixed(2))}</strong><button className="primary" disabled={!canSubmit} onClick={()=>void submit()}>{busy?"جارٍ التنفيذ...":"تسجيل المقايضة"}</button></div>
       {exchangeTotal>Number(outstanding)+0.00001&&<p className="alert">إجمالي المقايضة أكبر من المتبقي على الفاتورة.</p>}
+      {hasDuplicateItems&&<p className="alert">لا يمكن تكرار الصنف في مستند المقايضة. عدّل الكمية في السطر الحالي.</p>}
     </>}
     <div className="panel-head"><div><h4>سجل المقايضات</h4><p>يظهر كل مستند وحالته، مع إمكانية العكس للمستند المرحّل.</p></div></div>
     <div className="table-wrap"><table><thead><tr><th>رقم المستند</th><th>نقدي</th><th>بضاعة</th><th>الإجمالي</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
