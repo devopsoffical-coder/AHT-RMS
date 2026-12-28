@@ -96,10 +96,10 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             branch=self.branch, warehouse=self.warehouse,
             invoice_date=date(2026, 2, 1), status="draft", total_amount="0.00",
         )
-        PurchaseInvoiceLine.objects.create(
-            invoice=invoice, item=self.item, quantity="1.000", unit_cost="-7.50",
-        )
-        with self.assertRaisesMessage(ValidationError, "لا يمكن أن تكون سالبة"):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PurchaseInvoiceLine.objects.create(
+                invoice=invoice, item=self.item, quantity="1.000", unit_cost="-7.50",
+            )
             post_invoice(invoice_type="purchase", invoice_id=invoice.pk,
                          idempotency_key=f"negative-cost-{self.token}")
         invoice.refresh_from_db()
