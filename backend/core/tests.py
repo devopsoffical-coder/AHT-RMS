@@ -1303,6 +1303,18 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
         self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
 
+    def test_supplier_barter_rejects_goods_rounding_to_zero_value(self):
+        supplier = Supplier.objects.create(code=f"ZERO-{self.token}", name="Zero value supplier")
+        goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "0.001", "unit_cost": "0.0001"}
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                       financial_account_id=None, document_reference=f"ZERO-{self.token}",
+                       idempotency_key=f"zero-{self.token}", goods_lines=[goods])
+        with self.assertRaisesMessage(ValidationError, "قيمة بند البضاعة البديلة أقل من دقة العملة"):
+            receive_supplier_credit_settlement(**payload)
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_rejects_overflowing_combined_total(self):
         supplier = Supplier.objects.create(code=f"COMB-{self.token}", name="Combined range supplier")
         with connection.cursor() as cursor:
