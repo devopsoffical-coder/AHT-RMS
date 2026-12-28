@@ -890,7 +890,7 @@ class InvoiceManagementApiTests(APITestCase):
             "reason": payload["reason"], "lines": [],
         }, format="json")
         self.assertEqual(missing_line.status_code, 400)
-        for quantity, price in (("1.0001", "20.00"), ("1", "20.001"), ("100000000000", "1.00")):
+        for quantity, price in (("1.0001", "20.00"), ("1", "20.001"), ("100000000000", "1.00"), ("1e-100000", "20.00"), ("1", "1e-100000")):
             with self.subTest(quantity=quantity, price=price):
                 invalid = self.client.post(url, {
                     "reason": payload["reason"],
