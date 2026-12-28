@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
@@ -105,6 +106,13 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
     if payment_method not in ("cash", "bank_transfer", "cheque", "other"):
         raise ValidationError("طريقة الدفع غير صحيحة.")
+    try:
+        settled_on = date.fromisoformat(str(settlement_date or timezone.localdate()))
+    except (TypeError, ValueError):
+        raise ValidationError("تاريخ التسوية غير صحيح.")
+    reference_no = str(reference_no or "")
+    if len(reference_no) > 80:
+        raise ValidationError("رقم المرجع لا يمكن أن يتجاوز 80 حرفًا.")
     if not isinstance(goods_lines, list) or any(not isinstance(x, dict) for x in goods_lines):
         raise ValidationError("بنود البضاعة المتبادلة غير صحيحة.")
     cash = _decimal(cash_amount or "0", "المبلغ النقدي").quantize(CENT, rounding=ROUND_HALF_UP)
@@ -136,9 +144,12 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
             raise ValidationError("لا يمكن تكرار الصنف أكثر من مرة في مستند المقايضة.")
         seen.add(item_id)
         quantity = _decimal(raw.get("quantity"), "الكمية")
-        unit_value = _decimal(raw.get("unit_value"), "قيمة وحدة البضاعة").quantize(CENT, rounding=ROUND_HALF_UP)
+        unit_value = _decimal(raw.get("unit_value"), "قيمة وحدة البضاعة")
         if quantity <= 0 or quantity != quantity.quantize(Decimal("0.001")) or unit_value <= 0:
-            raise ValidationError("الكمية يجب أن تكون موجبة حتى 3 منازل، وقيمة الوحدة أكبر من صفر بعد التقريب لأقرب قرش.")
+            raise ValidationError("الكمية يجب أن تكون موجبة حتى 3 منازل، وقيمة الوحدة أكبر من صفر.")
+        if unit_value != unit_value.quantize(CENT):
+            raise ValidationError("قيمة الوحدة يجب ألا تتجاوز منزلتين عشريتين.")
+        unit_value = unit_value.quantize(CENT)
         line_total = (quantity * unit_value).quantize(CENT, rounding=ROUND_HALF_UP)
         goods_total += line_total
         normalized.append({
@@ -181,7 +192,7 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
     fingerprint_data = {
         "invoice_type": invoice_type, "invoice_id": invoice.pk, "party_id": party_id,
         "cash": str(cash), "account_id": account_id, "payment_method": payment_method,
-        "settlement_date": str(settlement_date or timezone.localdate()),
+        "settlement_date": settled_on.isoformat(),
         "reference_no": str(reference_no or ""), "notes": str(notes or ""),
         "goods": [{
             "item_id": x["item_id"], "warehouse_id": x["warehouse_id"],
@@ -307,7 +318,7 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
                 [cash_voucher, party_type, party_id if invoice_type == "sales" else None,
                  party_id if invoice_type == "purchase" else None,
                  "receipt" if invoice_type == "sales" else "payment", account_id, cash,
-                 payment_method, settlement_date or timezone.localdate(), reference_no or voucher,
+                 payment_method, settled_on, reference_no or voucher,
                  notes or f"الجزء النقدي من المقايضة {voucher}", cash_key, cash_fingerprint],
             )
             cash_settlement_id = cursor.fetchone()[0]
@@ -381,14 +392,18 @@ def reverse_invoice_exchange(*, exchange_id):
         customer_id, supplier_id = cursor.fetchone()
 
     for line_id, item_id, warehouse_id, quantity, unit_cost in lines:
+        reversal_cost = unit_cost
         if invoice_type == "sales":
-            on_hand, _ = _average_stock_cost(warehouse_id=warehouse_id, item_id=item_id)
+            on_hand, current_average_cost = _average_stock_cost(warehouse_id=warehouse_id, item_id=item_id)
             if on_hand < Decimal(quantity):
                 raise ValidationError("لا يمكن عكس المقايضة: رصيد البضاعة المستلمة لم يعد كافيًا في المخزن.")
+            if current_average_cost is None:
+                raise ValidationError("لا يمكن عكس المقايضة: متوسط تكلفة المخزون الحالي غير صالح.")
+            reversal_cost = current_average_cost
         StockMovement.objects.create(
             warehouse_id=warehouse_id, item_id=item_id, movement_type="reversal",
             quantity=quantity, direction=-1 if invoice_type == "sales" else 1,
-            unit_cost=unit_cost, reference_no=f"REV-{voucher}",
+            unit_cost=reversal_cost, reference_no=f"REV-{voucher}",
             idempotency_key=f"invoice-exchange:{exchange_id}:reverse:line:{line_id}",
         )
 
