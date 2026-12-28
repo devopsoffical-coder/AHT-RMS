@@ -183,5 +183,10 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         "inventory_feasible": not blocked,
         "blocking_reasons": ([f"الرصيد غير كافٍ للأصناف: {', '.join(blocked)}"] if blocked else []),
         "lines": result_lines,
+        "has_changes": any(
+            Decimal(line["quantity_delta"]) != ZERO
+            or Decimal(line["new_unit_price"]) != Decimal(line["old_unit_price"])
+            for line in result_lines
+        ),
         "preview_only": True,
     }
