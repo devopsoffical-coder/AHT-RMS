@@ -232,6 +232,30 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
     }
 
 
+def _sales_correction_return_cost(*, invoice_id, line_id):
+    """Average cost of the net quantity actually issued for this invoice line."""
+    line = SalesInvoiceLine.objects.get(pk=line_id, invoice_id=invoice_id)
+    if line.original_unit_cost is None:
+        raise ValidationError("لا توجد تكلفة أصلية مسجلة لسطر فاتورة البيع.")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT COALESCE(SUM(m.quantity * m.direction), 0),
+                      COALESCE(SUM(m.quantity * m.direction * m.unit_cost), 0)
+               FROM invoice_correction_lines l
+               JOIN invoice_corrections c ON c.id = l.correction_id
+               JOIN stock_movements m ON m.idempotency_key =
+                   'invoice-correction:' || c.id::text || ':line:' || l.sales_line_id::text
+               WHERE c.sales_invoice_id = %s AND l.sales_line_id = %s""",
+            [invoice_id, line_id],
+        )
+        quantity_delta, value_delta = cursor.fetchone()
+    net_quantity = Decimal(line.quantity) - Decimal(quantity_delta)
+    net_value = Decimal(line.quantity) * Decimal(line.original_unit_cost) - Decimal(value_delta)
+    if net_quantity <= ZERO or net_value < ZERO:
+        raise ValidationError("تعذر تحديد تكلفة الكمية المصروفة من سطر فاتورة البيع.")
+    return (net_value / net_quantity).quantize(Decimal("0.0001"))
+
+
 @transaction.atomic
 def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
                             idempotency_key, expected_version):
@@ -308,14 +332,14 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
             on_hand, average = _average_stock_cost(warehouse_id=warehouse.pk, item_id=item.pk)
             if direction < 0 and (on_hand < quantity or average is None):
                 raise ValidationError(f"الرصيد غير كافٍ للصنف {item.code}.")
-            # Receipts from a sales correction use current weighted average;
-            # purchase additions use the unchanged purchase unit cost.
-            cost = average if invoice_type == "sales" or direction < 0 else Decimal(row["new_unit_price"])
-            if cost is None and invoice_type == "sales" and direction > 0 and on_hand == ZERO:
-                # When the sale exhausted stock, the original issue snapshot is the
-                # only defensible cost basis for returning the corrected quantity.
-                original_line = SalesInvoiceLine.objects.get(pk=row["line_id"], invoice_id=invoice.pk)
-                cost = original_line.original_unit_cost
+            # Returning a corrected sale reverses the cost of this invoice's
+            # net issues, not the unrelated current cost of other stock receipts.
+            if invoice_type == "sales" and direction > 0:
+                cost = _sales_correction_return_cost(invoice_id=invoice.pk, line_id=row["line_id"])
+            elif direction < 0:
+                cost = average
+            else:
+                cost = Decimal(row["new_unit_price"])
             if cost is None:
                 raise ValidationError("لا توجد تكلفة مخزون صالحة للصنف.")
             StockMovement.objects.create(
