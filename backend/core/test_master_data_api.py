@@ -62,6 +62,34 @@ class MasterDataApiTests(APITestCase):
         self.assertEqual(item.unit_id, unit.pk)
         self.assertTrue(item.track_lot)
 
+    def test_item_model_is_trimmed_and_length_validated_on_create_and_update(self):
+        unit = Unit.objects.create(code=f"UM-{uuid4().hex[:8]}", name="قطعة")
+        created = self.client.post("/api/master-data/items/", {
+            "code": f"IM-{uuid4().hex[:8]}",
+            "name": "صنف بطراز",
+            "unit_id": unit.pk,
+            "model": "  MODEL-ONE  ",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        item_id = created.data["id"]
+        self.assertEqual(created.data["model"], "MODEL-ONE")
+
+        too_long = self.client.patch(
+            f"/api/master-data/items/{item_id}/",
+            {"model": "X" * 101},
+            format="json",
+        )
+        self.assertEqual(too_long.status_code, 400, too_long.data)
+        self.assertEqual(Item.objects.get(pk=item_id).model, "MODEL-ONE")
+
+        updated = self.client.patch(
+            f"/api/master-data/items/{item_id}/",
+            {"model": "  MODEL-TWO  "},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(updated.data["model"], "MODEL-TWO")
+
     def test_warehouse_must_belong_to_an_active_branch(self):
         branch = Branch.objects.create(code=f"B-{uuid4().hex[:8]}", name="فرع اختبار")
         response = self.client.post("/api/master-data/warehouses/", {
