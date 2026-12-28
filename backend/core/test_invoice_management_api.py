@@ -45,6 +45,27 @@ class InvoiceManagementApiTests(APITestCase):
             unit=self.unit, is_active=True, track_lot=False,
         )
 
+    def test_return_only_role_cannot_access_invoice_exchanges(self):
+        user = get_user_model().objects.create_user(
+            username=f"return-only-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        role = Group.objects.create(name=f"return-only-role-{uuid4().hex[:8]}")
+        role.permissions.set(Permission.objects.filter(
+            content_type__app_label="core",
+            codename__in=["view_returnheader", "change_returnheader"],
+        ))
+        user.groups.add(role)
+        self.client.force_authenticate(user=user)
+        for invoice_type in ("sales", "purchase"):
+            with self.subTest(invoice_type=invoice_type):
+                response = self.client.get("/api/invoice-exchanges/", {"invoice_type": invoice_type})
+                self.assertEqual(response.status_code, 403)
+                response = self.client.post("/api/invoice-exchanges/", {
+                    "invoice_type": invoice_type,
+                }, format="json")
+                self.assertEqual(response.status_code, 403)
+
     def test_sales_invoice_draft_gets_automatic_number_and_calculated_total(self):
         response = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
