@@ -1218,6 +1218,11 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._stock_quantity(), stock + 2)
         self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger + 9)
         self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("5"))
+        open_invoices = self.client.get("/api/party-open-invoices/", {"type": "suppliers", "party_id": line.invoice.supplier_id})
+        self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
+        corrected = next(row for row in open_invoices.data if row["invoice_id"] == invoice_id)
+        self.assertEqual(Decimal(corrected["total_amount"]), Decimal("31.50"))
+        self.assertEqual(Decimal(corrected["outstanding"]), Decimal("31.50"))
 
     def test_purchase_quantity_increase_after_partial_sale_preserves_sales_cost(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
