@@ -2188,6 +2188,11 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         second_invoice_line = SalesInvoiceLine.objects.create(
             invoice=self.invoice, item=second_item, quantity="2.000", unit_price="20.00",
         )
+        StockMovement.objects.create(
+            warehouse=self.warehouse, item=second_item,
+            movement_type="purchase_receipt", quantity="2.000",
+            direction=1, unit_cost="7.5000", reference_no=f"SECOND-ITEM-{self.token}",
+        )
         response = self.client.post("/api/returns/", {
             "return_type":"sales", "invoice_id":self.invoice.pk, "return_no":f"MIX-{self.token}",
             "request_date":"2026-02-10", "warehouse_id":self.warehouse.pk,
