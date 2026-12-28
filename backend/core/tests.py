@@ -1131,6 +1131,57 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(result.consumption_amount, Decimal("5.00"))
         self.assertEqual(result.customer_due, Decimal("15.00"))
 
+    def test_manual_piece_consumption_rejects_invalid_amount_and_rolls_back(self):
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+
+        ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        pieces = [
+            ReturnPieceDetail.objects.create(
+                return_line=line, piece_code=f"25-01-{int(self.token[:6], 16) % 800000 + 100000 + n:06d}",
+                production_date=date(2025, 1, 10),
+            ) for n in (0, 1)
+        ]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=[
+            {"id": p.pk, "inspection_status": "accepted", "rejection_reason": ""}
+            for p in pieces
+        ])
+        for amount, reason in (("20.01", "فحص"), ("-0.01", "فحص"), ("5.00", "")):
+            inputs = {
+                f"piece:{pieces[0].pk}": {"amount": "5.00", "reason": "فحص"},
+                f"piece:{pieces[1].pk}": {"amount": amount, "reason": reason},
+            }
+            with self.subTest(amount=amount, reason=reason):
+                with self.assertRaises(ValidationError):
+                    calculate_return(return_id=header.pk, calculation_date=date(2027, 2, 10), manual_inputs=inputs)
+                self.assertFalse(ReturnCalculation.objects.filter(return_line=line).exists())
+                for piece in pieces:
+                    piece.refresh_from_db()
+                    self.assertIsNone(piece.consumption_amount)
+
+        inputs = {
+            f"piece:{pieces[0].pk}": {"amount": "0.00", "reason": "فحص"},
+            f"piece:{pieces[1].pk}": {"amount": "20.00", "reason": "فحص"},
+        }
+        result = calculate_return(
+            return_id=header.pk, calculation_date=date(2027, 2, 10), manual_inputs=inputs,
+        )[0]
+        self.assertEqual(result.consumption_amount, Decimal("20.00"))
+        self.assertEqual(result.customer_due, Decimal("20.00"))
+        for piece, expected in zip(pieces, (Decimal("0.00"), Decimal("20.00"))):
+            piece.refresh_from_db()
+            self.assertEqual(piece.consumption_amount, expected)
+            self.assertEqual(piece.consumption_type, "manual")
+
     def test_supplier_credit_idempotency_rejects_changed_payload(self):
         supplier = Supplier.objects.create(code=f"IDEM-S-{self.token}", name="Idempotency Supplier")
         SupplierBalanceTransaction.objects.create(
