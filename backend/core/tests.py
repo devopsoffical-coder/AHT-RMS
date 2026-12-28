@@ -1928,7 +1928,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
             original_invoice_date=date(2026, 1, 10), no_invoice_reason="بضاعة مرتجعة من العميل")
         ReturnLine.objects.create(return_header=purchase, item=self.item,
-                                  source_customer_return_line=source, requested_quantity="1",
+                                  source_customer_return_line=source, requested_quantity="1", accepted_quantity="1",
                                   original_unit_price="20")
         params = {"date_from": "2026-02-10", "date_to": "2026-02-10", "branch_id": self.branch.pk}
         origin = self.client.get("/api/reports/returns/detailed/", dict(params, mode="supplier-origin"))
