@@ -31,6 +31,7 @@ from .services.returns import (
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
 from .services.return_corrections import correct_posted_return, correct_posted_return_piece_set
+from .services.invoice_exchanges import create_invoice_exchange, reverse_invoice_exchange, list_invoice_exchanges
 
 
 def _error(message, status=400):
@@ -590,6 +591,41 @@ class InvoicePostingAPIView(APIView):
                 "status": invoice.status,
                 "posted_at": invoice.posted_at.isoformat() if invoice.posted_at else None,
             })
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class InvoiceExchangeAPIView(APIView):
+    permission_classes = [RMSRolePermission]
+
+    def get(self, request):
+        try:
+            rows = list_invoice_exchanges(
+                invoice_type=request.query_params.get("invoice_type", ""),
+                invoice_id=request.query_params.get("invoice_id"),
+            )
+            return Response(rows)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+    def post(self, request, exchange_id=None):
+        try:
+            if exchange_id is not None:
+                return Response(reverse_invoice_exchange(exchange_id=exchange_id))
+            data = request.data
+            result = create_invoice_exchange(
+                invoice_type=data.get("invoice_type"),
+                invoice_id=data.get("invoice_id"),
+                cash_amount=data.get("cash_amount", "0"),
+                financial_account_id=data.get("financial_account_id"),
+                goods_lines=data.get("goods_lines", []),
+                idempotency_key=data.get("idempotency_key", ""),
+                payment_method=data.get("payment_method", "cash"),
+                settlement_date=data.get("settlement_date"),
+                reference_no=data.get("reference_no", ""),
+                notes=data.get("notes", ""),
+            )
+            return Response(result, status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
