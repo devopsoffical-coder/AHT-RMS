@@ -133,10 +133,12 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
 
         # Sales quantity increases issue more stock; purchase quantity decreases issue stock.
         stock_out = quantity_delta if invoice_type == "sales" else -quantity_delta
-        # Net all lines for the same item: stock returned by one corrected
-        # line can cover an issue from another line of that item.
+        # Invoice creation forbids duplicate items. Keep one stock delta
+        # per item and reject legacy invalid invoices rather than masking them.
         key = line.item_id
-        inventory_checks[key] = inventory_checks.get(key, ZERO) + stock_out
+        if key in inventory_checks:
+            raise ValidationError("لا يمكن تصحيح فاتورة تحتوي على صنف مكرر.")
+        inventory_checks[key] = stock_out
 
         result_lines.append({
             "line_id": line.pk,
