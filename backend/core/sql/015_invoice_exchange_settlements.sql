@@ -120,27 +120,32 @@ BEFORE INSERT ON invoice_exchange_goods_lines
 FOR EACH ROW EXECUTE FUNCTION aht_validate_invoice_exchange_goods_line();
 
 CREATE OR REPLACE FUNCTION aht_validate_invoice_exchange_totals()
-RETURNS trigger LANGUAGE plpgsql AS $$
+RETURNS trigger LANGUAGE plpgsql AS $
 DECLARE
+  current_row invoice_exchange_settlements%ROWTYPE;
   goods_total NUMERIC(14,2);
   cash_row_amount NUMERIC(14,2);
 BEGIN
+  SELECT * INTO current_row FROM invoice_exchange_settlements WHERE id=NEW.id;
+  IF NOT FOUND OR current_row.status='reversed' THEN
+    RETURN NEW;
+  END IF;
   SELECT COALESCE(SUM(line_total),0)::NUMERIC(14,2)
-    INTO goods_total FROM invoice_exchange_goods_lines WHERE settlement_id=NEW.id;
-  IF NEW.cash_settlement_id IS NULL THEN
+    INTO goods_total FROM invoice_exchange_goods_lines WHERE settlement_id=current_row.id;
+  IF current_row.cash_settlement_id IS NULL THEN
     cash_row_amount := 0;
   ELSE
     SELECT amount INTO cash_row_amount FROM party_settlements
-      WHERE id=NEW.cash_settlement_id AND status='posted';
+      WHERE id=current_row.cash_settlement_id AND status='posted';
   END IF;
-  IF goods_total <> NEW.goods_amount OR COALESCE(cash_row_amount,0) <> NEW.cash_amount THEN
+  IF goods_total <> current_row.goods_amount OR COALESCE(cash_row_amount,0) <> current_row.cash_amount THEN
     RAISE EXCEPTION 'Invoice exchange components do not reconcile to settlement header.';
   END IF;
   RETURN NEW;
 END;
-$$;
+$;
 CREATE CONSTRAINT TRIGGER trg_invoice_exchange_totals
-AFTER INSERT ON invoice_exchange_settlements
+AFTER INSERT OR UPDATE ON invoice_exchange_settlements
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION aht_validate_invoice_exchange_totals();
 
