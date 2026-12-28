@@ -389,6 +389,19 @@ class InvoiceManagementAPIView(APIView):
         rows = model.objects.select_related(
             "customer" if kind == "sales" else "supplier", "branch", "warehouse"
         ).order_by("-invoice_date", "-id")[:200]
+        rows = list(rows)
+        effective_totals = {}
+        if rows:
+            invoice_column = "sales_invoice_id" if kind == "sales" else "purchase_invoice_id"
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""SELECT DISTINCT ON ({invoice_column}) {invoice_column}, new_total
+                        FROM invoice_corrections
+                        WHERE {invoice_column} = ANY(%s)
+                        ORDER BY {invoice_column}, id DESC""",
+                    [[invoice.pk for invoice in rows]],
+                )
+                effective_totals = dict(cursor.fetchall())
         result = []
         for invoice in rows:
             party = invoice.customer if kind == "sales" else invoice.supplier
@@ -401,7 +414,8 @@ class InvoiceManagementAPIView(APIView):
                 "branch_id": invoice.branch_id,
                 "warehouse_id": invoice.warehouse_id,
                 "branch_name": invoice.branch.name,
-                "total_amount": str(invoice.total_amount),
+                "total_amount": str(effective_totals.get(invoice.pk, invoice.total_amount)),
+                "original_total_amount": str(invoice.total_amount),
                 "line_count": invoice_lines.count(),
                 "lines": [{
                     "item_id": line.item_id,
