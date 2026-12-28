@@ -1319,6 +1319,17 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(sale_posted.status_code, 200, sale_posted.data)
         remaining = self._stock_quantity()
+        cost_only = self.client.post(url, {
+            "reason": "Purchase cost correction after partial sale",
+            "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "6.00"}],
+        }, format="json")
+        self.assertEqual(cost_only.status_code, 200, cost_only.data)
+        self.assertTrue(cost_only.data["inventory_feasible"])
+        self.assertTrue(cost_only.data["has_changes"])
+        self.assertFalse(cost_only.data["posting_supported"])
+        self.assertTrue(cost_only.data["posting_blocking_reasons"])
+        self.assertEqual(self._stock_quantity(), remaining)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), before_ledger)
         blocked = self.client.post(url, {
             "reason": "تصحيح كمية الشراء بما يتجاوز المخزون",
             "lines": [{"line_id": line.pk, "quantity": "2", "unit_cost": "4.50"}],
