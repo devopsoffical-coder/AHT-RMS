@@ -1166,6 +1166,36 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger + 9)
         self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("5"))
 
+    def test_purchase_cost_only_post_is_atomic_and_rejected(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-cost-guard-base"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        movements = StockMovement.objects.count()
+        url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        payload = {
+            "reason": "Correct purchase cost without changing quantity",
+            "idempotency_key": "purchase-cost-guard-rejected",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "6.00"}],
+        }
+        rejected = self.client.post(url, payload, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertEqual(self._stock_quantity(), stock)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger)
+        self.assertEqual(StockMovement.objects.count(), movements)
+        self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).unit_cost, Decimal("4.50"))
+        preview = self.client.get(f"/api/invoice-management/purchase/{invoice_id}/correction-preview/")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertIsNone(preview.data["correction_version"])
+
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
