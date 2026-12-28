@@ -9,7 +9,7 @@ from .network_settings_views import network_configuration
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
-    InvoiceCorrectionPreviewAPIView, ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView, ReturnSettlementAPIView, InvoiceExchangeAPIView,
+    InvoiceCorrectionPreviewAPIView, InvoiceCorrectionPostingAPIView, ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView, ReturnSettlementAPIView, InvoiceExchangeAPIView,
 )
 
 urlpatterns = [
@@ -40,6 +40,7 @@ urlpatterns = [
     path("invoices/", InvoiceLookupAPIView.as_view(), name="invoice-lookup"),    path("invoice-management/", InvoiceManagementAPIView.as_view(), name="invoice-management"),
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/", InvoiceManagementAPIView.as_view(), name="invoice-management-detail"),
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/correction-preview/", InvoiceCorrectionPreviewAPIView.as_view(), name="invoice-correction-preview"),
+    path("invoice-management/<str:invoice_type>/<int:invoice_id>/correction-post/", InvoiceCorrectionPostingAPIView.as_view(), name="invoice-correction-post"),
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/cancel/", InvoiceDraftActionAPIView.as_view(), name="invoice-draft-cancel"),
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/post/", InvoicePostingAPIView.as_view(), name="invoice-post"),
     path("invoice-exchanges/", InvoiceExchangeAPIView.as_view(), name="invoice-exchanges"),
