@@ -642,7 +642,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         line.rejected_quantity = new_rejected
         line.rejection_reason = new_reason
         line.save(update_fields=["original_unit_price", "accepted_quantity", "rejected_quantity", "rejection_reason"])
-        if calc:
+        # Supplier returns have a zero-consumption snapshot and must never
+        # enter customer warranty-policy recalculation, even on price changes.
+        if calc and header.return_type != "purchase":
             audited_piece_ids = {entry["id"] for entry in piece_audit}
             for piece in pieces if price_changed else ():
                 previous_amount = piece.consumption_amount
