@@ -2109,6 +2109,27 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(balance.status_code, 200)
         self.assertEqual(balance.data["available_credit"], "40.00")
 
+    def test_supplier_credit_exact_balance_is_idempotent(self):
+        supplier = Supplier.objects.create(code=f"EXACT-S-{self.token}", name="Exact Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="40.00",
+            direction=1, reference_no="OPEN-EXACT", idempotency_key=f"seed-exact-{self.token}",
+        )
+        payload = {
+            "operation": "use", "amount": "40.00",
+            "document_reference": "SUP-EXACT", "idempotency_key": f"exact-use-{self.token}",
+        }
+        url = f"/api/suppliers/{supplier.pk}/credit/"
+        first = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(
+            supplier=supplier, transaction_type="settlement_use"
+        ).count(), 1)
+        balance = self.client.get(url)
+        self.assertEqual(balance.data["available_credit"], "0.00")
+
     def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
         tiers = [{
             "month_number": month, "value_type": "percent", "value": "10.0000"
