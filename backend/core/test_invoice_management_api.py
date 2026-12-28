@@ -1224,6 +1224,53 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(Decimal(corrected["total_amount"]), Decimal("31.50"))
         self.assertEqual(Decimal(corrected["outstanding"]), Decimal("31.50"))
 
+    def test_purchase_correction_after_partial_payment_creates_supplier_credit_once(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-correction-paid-base"}, format="json",
+        ).status_code, 200)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        payment = self.client.post("/api/party-settlements/", {
+            "party_type": "suppliers", "party_id": line.invoice.supplier_id,
+            "financial_account_id": self.cash_account_id, "amount": "18.00",
+            "settlement_date": "2026-12-21", "payment_method": "cash",
+            "idempotency_key": "purchase-correction-paid-payment",
+            "allocations": [{"invoice_id": invoice_id, "amount": "18.00"}],
+        }, format="json")
+        self.assertEqual(payment.status_code, 201, payment.data)
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        payload = {"reason": "تصحيح فاتورة مشتريات بعد السداد",
+                   "idempotency_key": "purchase-correction-paid-post",
+                   "expected_version": None,
+                   "lines": [{"line_id": line.pk, "quantity": "2", "unit_cost": "4.50"}]}
+        preview = self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/correction-preview/",
+            payload, format="json",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["already_settled"], "18.00")
+        self.assertEqual(preview.data["new_outstanding"], "0.00")
+        self.assertEqual(preview.data["excess_settlement_credit"], "9.00")
+        url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        posted = self.client.post(url, payload, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+        self.assertEqual(self._stock_quantity(), stock - 3)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger - Decimal("13.50"))
+        open_invoices = self.client.get("/api/party-open-invoices/", {
+            "type": "suppliers", "party_id": line.invoice.supplier_id,
+        })
+        self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
+        self.assertNotIn(invoice_id, [row["invoice_id"] for row in open_invoices.data])
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertTrue(retry.data["idempotent"])
+        self.assertEqual(self._stock_quantity(), stock - 3)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger - Decimal("13.50"))
+
     def test_purchase_quantity_increase_after_partial_sale_preserves_sales_cost(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
