@@ -102,6 +102,12 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         price = _number(entry.get(price_field), "سعر الوحدة")
         if quantity <= ZERO or price < ZERO:
             raise ValidationError("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+        # Match the posted invoice line column precision before computing a preview.
+        # Reject silent rounding so preview and any future posting use identical values.
+        if quantity >= Decimal("100000000000") or price >= Decimal("1000000000000"):
+            raise ValidationError("الكمية أو السعر يتجاوز الحد المسموح به.")
+        if quantity != quantity.quantize(Decimal("0.001")) or price != price.quantize(MONEY):
+            raise ValidationError("الكمية تقبل 3 منازل عشرية والسعر منزلتين عشريتين فقط.")
         prepared[line_id] = (quantity, price)
 
     if set(prepared) != set(by_id):
