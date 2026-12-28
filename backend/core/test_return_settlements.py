@@ -331,4 +331,4 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.assertEqual(row[6], "10.00")
         self.assertEqual(row[7], "0.00")
         self.assertEqual(row[8], "50.00")
-        self.assertEqual(row[9], "تمت التسوية")
+        self.assertEqual(row[9], "تسوية جزئية")
