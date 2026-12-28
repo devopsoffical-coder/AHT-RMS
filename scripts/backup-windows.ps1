@@ -1,6 +1,14 @@
+param([switch]$LockAlreadyHeld)
+
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. (Join-Path $PSScriptRoot "backup-restore-lock.ps1")
+$operationLock = $null
+if (-not $LockAlreadyHeld) {
+  $operationLock = Enter-AhtRmsBackupRestoreLock
+}
 
+try {
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
 $backupRoot = if ($env:AHT_RMS_BACKUP_ROOT -and $env:AHT_RMS_BACKUP_ROOT.Trim()) {
   [Environment]::ExpandEnvironmentVariables($env:AHT_RMS_BACKUP_ROOT.Trim())
@@ -110,3 +118,9 @@ if (-not $completed) { throw "Backup did not complete. Check the error above and
 Write-Host "Backup completed: $dumpPath"
 Write-Host "Media copy: $mediaPath"
 Write-Host "Manifest includes the database SHA-256. Keep all three together and store a second copy on a separate disk."
+}
+finally {
+  if ($null -ne $operationLock) {
+    Exit-AhtRmsBackupRestoreLock -Mutex $operationLock
+  }
+}
