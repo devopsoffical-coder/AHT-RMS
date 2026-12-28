@@ -8,6 +8,7 @@ on:
 jobs:
   build-and-theme-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
