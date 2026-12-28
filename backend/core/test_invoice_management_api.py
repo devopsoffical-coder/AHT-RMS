@@ -66,6 +66,49 @@ class InvoiceManagementApiTests(APITestCase):
                 }, format="json")
                 self.assertEqual(response.status_code, 403)
 
+    def test_invoice_exchange_report_requires_sales_and_purchase_view_permissions(self):
+        report_url = "/api/reports/returns/detailed/?mode=invoice-exchange"
+
+        return_user = get_user_model().objects.create_user(
+            username=f"report-return-only-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        return_role = Group.objects.create(name=f"report-return-role-{uuid4().hex[:8]}")
+        return_role.permissions.set(Permission.objects.filter(
+            content_type__app_label="core",
+            codename__in=["view_returnheader", "change_returnheader"],
+        ))
+        return_user.groups.add(return_role)
+        self.client.force_authenticate(user=return_user)
+        self.assertEqual(self.client.get(report_url).status_code, 403)
+
+        sales_user = get_user_model().objects.create_user(
+            username=f"report-sales-only-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        sales_role = Group.objects.create(name=f"report-sales-role-{uuid4().hex[:8]}")
+        sales_role.permissions.set(Permission.objects.filter(
+            content_type__app_label="core",
+            codename="view_salesinvoice",
+        ))
+        sales_user.groups.add(sales_role)
+        self.client.force_authenticate(user=sales_user)
+        self.assertEqual(self.client.get(report_url).status_code, 403)
+
+        both_user = get_user_model().objects.create_user(
+            username=f"report-both-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        both_role = Group.objects.create(name=f"report-both-role-{uuid4().hex[:8]}")
+        both_role.permissions.set(Permission.objects.filter(
+            content_type__app_label="core",
+            codename__in=["view_salesinvoice", "view_purchaseinvoice"],
+        ))
+        both_user.groups.add(both_role)
+        self.client.force_authenticate(user=both_user)
+        response = self.client.get(report_url)
+        self.assertEqual(response.status_code, 200, response.data)
+
     def test_sales_exchange_permission_does_not_grant_purchase_exchange_access(self):
         sale = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales",
