@@ -230,6 +230,12 @@ class MasterDataAPIView(APIView):
             if not isinstance(values["item_type"], str) or len(values["item_type"].strip()) > 100:
                 raise ValueError("النوع يجب أن يكون نصًا لا يتجاوز 100 حرف.")
             values["item_type"] = values["item_type"].strip()
+        if "model" in values:
+            if not isinstance(values["model"], str):
+                raise ValueError("الطراز يجب أن يكون نصًا لا يتجاوز 100 حرف.")
+            values["model"] = values["model"].strip()
+            if len(values["model"]) > 100:
+                raise ValueError("الطراز يجب ألا يتجاوز 100 حرف.")
         if "warranty_months" in values:
             raw = values["warranty_months"]
             if raw in (None, ""): values["warranty_months"] = None
@@ -310,9 +316,6 @@ class MasterDataAPIView(APIView):
                 get_object_or_404(Unit, pk=values["unit_id"])
                 if values.get("category_id"):
                     get_object_or_404(ItemCategory, pk=values["category_id"])
-            if kind == "items" and "model" in values:
-                values["model"] = str(values["model"] or "").strip()
-                if len(values["model"]) > 100: return _error("الطراز يجب ألا يتجاوز 100 حرف.")
             if "opening_balance" in values:
                 values["opening_balance"] = _decimal(values["opening_balance"], "الرصيد الافتتاحي")
                 if values["opening_balance"] < 0:
