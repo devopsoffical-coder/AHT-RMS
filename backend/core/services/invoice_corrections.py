@@ -133,9 +133,10 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
 
         # Sales quantity increases issue more stock; purchase quantity decreases issue stock.
         stock_out = quantity_delta if invoice_type == "sales" else -quantity_delta
-        if stock_out > ZERO:
-            key = line.item_id
-            inventory_checks[key] = inventory_checks.get(key, ZERO) + stock_out
+        # Net all lines for the same item: stock returned by one corrected
+        # line can cover an issue from another line of that item.
+        key = line.item_id
+        inventory_checks[key] = inventory_checks.get(key, ZERO) + stock_out
 
         result_lines.append({
             "line_id": line.pk,
@@ -158,9 +159,10 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
     inventory = []
     blocked = []
     for item_id, required in inventory_checks.items():
+        if required <= ZERO:
+            continue
         balance = _stock_balance(invoice.warehouse_id, item_id)
         row = next(line for line in original if line.item_id == item_id)
-        available = max(balance, ZERO)
         inventory.append({
             "item_id": item_id,
             "item_code": row.item.code,
