@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Invoice = {
   id:number; invoice_no:string; invoice_type:"sales"|"purchase"; invoice_date:string;
@@ -41,6 +41,7 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
   const [notes,setNotes]=useState("");
   const [goodsLines,setGoodsLines]=useState<GoodsLine[]>([blankLine(invoice.warehouse_id)]);
   const [busy,setBusy]=useState(false);
+  const pendingRequest=useRef<{fingerprint:string;key:string}|null>(null);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const partyType=invoice.invoice_type==="sales"?"customers":"suppliers";
@@ -69,13 +70,18 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
     setBusy(true);setError("");setNotice("");
     try{
       const lines=goodsLines.filter(line=>line.item_id&&line.warehouse_id&&line.quantity.trim()&&line.unit_value.trim());
-      const key=typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():`exchange-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const result=await api<Exchange>("/api/invoice-exchanges/",{method:"POST",body:JSON.stringify({
+      const payload={
         invoice_type:invoice.invoice_type,invoice_id:invoice.id,cash_amount:cashAmount||"0",
         financial_account_id:cash>0?Number(accountId):null,payment_method:paymentMethod,
-        settlement_date:settlementDate,reference_no:referenceNo,notes,idempotency_key:key,
+        settlement_date:settlementDate,reference_no:referenceNo,notes,
         goods_lines:lines.map(line=>({item_id:Number(line.item_id),warehouse_id:Number(line.warehouse_id),quantity:line.quantity,unit_value:line.unit_value}))
-      })});
+      };
+      const fingerprint=JSON.stringify(payload);
+      if(pendingRequest.current?.fingerprint!==fingerprint){
+        pendingRequest.current={fingerprint,key:typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():`exchange-${Date.now()}-${Math.random().toString(36).slice(2)}`};
+      }
+      const result=await api<Exchange>("/api/invoice-exchanges/",{method:"POST",body:JSON.stringify({...payload,idempotency_key:pendingRequest.current.key})});
+      pendingRequest.current=null;
       setNotice(`تم تسجيل المقايضة ${result.voucher_no} بإجمالي ${money(result.total_amount)}.`);
       setCashAmount("0");setAccountId("");setReferenceNo("");setNotes("");setGoodsLines([blankLine(invoice.warehouse_id)]);
       await load();onChanged();
