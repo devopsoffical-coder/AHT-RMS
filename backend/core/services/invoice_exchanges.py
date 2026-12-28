@@ -234,16 +234,33 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
     if total > outstanding:
         raise ValidationError(f"إجمالي المقايضة يتجاوز المتبقي على الفاتورة ({outstanding.quantize(CENT)} جنيه).")
 
+    # Acquire inventory row locks in one deterministic order for both posting
+    # and reversal: all warehouses, then all items, then stock advisory locks.
+    warehouse_ids = sorted({line["warehouse_id"] for line in normalized})
+    item_ids = sorted({line["item_id"] for line in normalized})
+    warehouses = {
+        row.pk: row for row in Warehouse.objects.select_for_update()
+        .filter(pk__in=warehouse_ids, branch_id=invoice.branch_id, is_active=True)
+        .order_by("pk")
+    }
+    items = {
+        row.pk: row for row in Item.objects.select_for_update()
+        .filter(pk__in=item_ids, is_active=True)
+        .order_by("pk")
+    }
+    if len(warehouses) != len(warehouse_ids) or len(items) != len(item_ids):
+        raise ValidationError("الصنف أو المخزن غير نشط أو المخزن لا يتبع فرع الفاتورة.")
+    stock_lock_keys = sorted(
+        f"exchange-stock:{line['warehouse_id']}:{line['item_id']}" for line in normalized
+    )
+    with connection.cursor() as cursor:
+        for lock_key in stock_lock_keys:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [lock_key])
+
     prepared = []
     for line in normalized:
-        warehouse = Warehouse.objects.select_for_update().filter(
-            pk=line["warehouse_id"], branch_id=invoice.branch_id, is_active=True
-        ).first()
-        item = Item.objects.select_for_update().filter(pk=line["item_id"], is_active=True).first()
-        if not warehouse or not item:
-            raise ValidationError("الصنف أو المخزن غير نشط أو المخزن لا يتبع فرع الفاتورة.")
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [f"exchange-stock:{warehouse.pk}:{item.pk}"])
+        warehouse = warehouses[line["warehouse_id"]]
+        item = items[line["item_id"]]
         if invoice_type == "purchase":
             on_hand, unit_cost = _average_stock_cost(warehouse_id=warehouse.pk, item_id=item.pk)
             if on_hand < line["quantity"]:
