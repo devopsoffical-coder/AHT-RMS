@@ -2218,6 +2218,26 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         with self.assertRaisesRegex(ValidationError, "توحيد أساس تاريخ الاستهلاك"):
             calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=mixed_inputs)
 
+        # Reject a mismatch that exists only between separate invoice lines.
+        cross_line_inputs = {
+            f"piece:{piece['id']}": {
+                "date_basis": "invoice" if index < 2 else "production",
+            }
+            for index, piece in enumerate(pieces)
+        }
+        with self.assertRaisesRegex(ValidationError, "توحيد أساس تاريخ الاستهلاك"):
+            calculate_return(
+                return_id=response.data["id"],
+                calculation_date=date(2026, 2, 10),
+                manual_inputs=cross_line_inputs,
+            )
+        self.assertFalse(
+            ReturnPieceDetail.objects.filter(
+                return_line_id__in=[line["id"] for line in lines],
+                consumption_date_basis="production",
+            ).exists()
+        )
+
         unified_inputs = {f"piece:{piece['id']}":{"date_basis":"production"} for piece in pieces}
         results = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=unified_inputs)
         self.assertEqual(len(results), 2)
