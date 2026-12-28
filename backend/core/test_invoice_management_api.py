@@ -831,7 +831,7 @@ class InvoiceManagementApiTests(APITestCase):
         supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
         cash_account = self.client.post("/api/financial-accounts/", {
             "name": "خزينة مقايضة المورد", "account_type": "cash",
-            "currency_code": "EGP", "opening_balance": "100.00",
+            "currency_code": "EGP", "opening_balance": "5.00",
         }, format="json")
         self.assertEqual(cash_account.status_code, 201, cash_account.data)
         exchange_account_id = cash_account.data["id"]
@@ -867,7 +867,13 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(exchange_report.data["rows"][0][7:9], ["5.00", "7.00"])
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
-            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("95.00"))
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
+        # Retry must return the original exchange even though its first posting exhausted the cash account.
+        retry = self.client.post("/api/invoice-exchanges/", payload, format="json")
+        self.assertEqual(retry.status_code, 201, retry.data)
+        self.assertEqual(retry.data["id"], exchanged.data["id"])
+        self.assertEqual(self._stock_quantity(), stock_before - Decimal("1"))
+        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("10.50"))
         reversed_result = self.client.post(
             f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
         )
@@ -881,7 +887,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("22.50"))
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
-            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("100.00"))
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("5.00"))
         reversal_retry = self.client.post(
             f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
         )
@@ -891,7 +897,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("22.50"))
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
-            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("100.00"))
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("5.00"))
 
     def test_invoice_exchange_rejects_over_settlement_and_fractional_item_ids(self):
         purchase = self._create_purchase_invoice(quantity="4", unit_cost="5.00")
