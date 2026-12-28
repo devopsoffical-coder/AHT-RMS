@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 type Invoice={id:number;invoice_no:string;invoice_type:"sales"|"purchase"};
 type Line={line_id:number;item_name:string;new_quantity:string;new_unit_price:string};
 type Preview={correction_version:number|null;lines:Line[];new_total:string;total_delta:string;inventory_feasible:boolean;posting_supported:boolean;has_changes:boolean;posting_blocking_reasons:string[];blocking_reasons:string[]};
+const newKey=()=>globalThis.crypto?.randomUUID?.()??`correction-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const money=(v:string)=>new Intl.NumberFormat("ar-EG",{style:"currency",currency:"EGP"}).format(Number(v));
 function csrf(){return document.cookie.split("; ").find(x=>x.startsWith("csrftoken="))?.split("=")[1]||"";}
 async function request<T>(url:string,method:string,body:unknown):Promise<T>{
@@ -28,8 +29,8 @@ export default function InvoiceCorrectionPanel({invoice,onClose,onChanged}:{invo
   };
   useEffect(()=>{void load().catch(e=>setError(String(e)));},[base]);
   const change=(id:number,patch:Partial<Line>)=>{setLines(old=>old.map(l=>l.line_id===id?{...l,...patch}:l));setPreview(null);setKey("");};
-  const inspect=async()=>{setBusy(true);setError("");try{const data=await request<Preview>(base+"/correction-preview/","POST",payload());setPreview(data);setKey(crypto.randomUUID());}catch(e){setError(String(e));}finally{setBusy(false);}};
-  const post=async()=>{if(!preview||!key||!window.confirm("اعتماد التصحيح وتحديث المخزون وحساب الطرف؟"))return;setBusy(true);setError("");try{await request(base+"/correction-post/","POST",{...payload(),expected_version:preview.correction_version,idempotency_key:key});onChanged();onClose();}catch(e){setError(String(e));setPreview(null);}finally{setBusy(false);}};
+  const inspect=async()=>{setBusy(true);setError("");try{const data=await request<Preview>(base+"/correction-preview/","POST",payload());setPreview(data);setKey(old=>old||newKey());}catch(e){setError(String(e));}finally{setBusy(false);}};
+  const post=async()=>{if(!preview||!key||!window.confirm("اعتماد التصحيح وتحديث المخزون وحساب الطرف؟"))return;setBusy(true);setError("");try{await request(base+"/correction-post/","POST",{...payload(),expected_version:preview.correction_version,idempotency_key:key});onChanged();onClose();}catch(e){setError(String(e));}finally{setBusy(false);}};
   return <section className="panel"><div className="panel-head"><h3>تصحيح فاتورة {invoice.invoice_no}</h3><button className="secondary" onClick={onClose}>إغلاق</button></div>
   {lines.map(l=><div className="form-grid" key={l.line_id}><strong>{l.item_name}</strong><label>الكمية<input type="number" min="0.001" step="0.001" value={l.new_quantity} onChange={e=>change(l.line_id,{new_quantity:e.target.value})}/></label><label>{invoice.invoice_type==="sales"?"سعر البيع":"تكلفة الشراء"}<input type="number" min="0" step="0.01" value={l.new_unit_price} onChange={e=>change(l.line_id,{new_unit_price:e.target.value})}/></label></div>)}
   <label>سبب التصحيح<textarea value={reason} onChange={e=>{setReason(e.target.value);setPreview(null);setKey("");}}/></label>
