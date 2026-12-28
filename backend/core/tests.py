@@ -1603,7 +1603,9 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(row[9], "تمت التسوية")
 
         # Exercise the public API boundary as well as the service-level idempotency.
-        api_header = self.create_return(warehouse=self.warehouse)
+        api_header = self.create_return(
+            return_no=f"SR-API-SETTLE-{self.token}", warehouse=self.warehouse,
+        )
         api_line = ReturnLine.objects.create(
             return_header=api_header, item=self.item,
             original_invoice_line_id=self.invoice_line.pk,
