@@ -1176,6 +1176,18 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(posted.status_code, 200, posted.data)
         line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        sale = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "3", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        sale_posted = self.client.post(
+            f"/api/invoice-management/sales/{sale.data['id']}/post/",
+            {"idempotency_key": "purchase-cost-guard-partial-sale"}, format="json",
+        )
+        self.assertEqual(sale_posted.status_code, 200, sale_posted.data)
         stock = self._stock_quantity()
         ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
         movements = StockMovement.objects.count()
