@@ -232,7 +232,7 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
     }
 
 
-def _sales_correction_return_cost(*, invoice_id, line_id):
+def _sales_correction_return_cost(*, invoice_id, line_id, expected_quantity):
     """Average cost of the net quantity actually issued for this invoice line."""
     line = SalesInvoiceLine.objects.get(pk=line_id, invoice_id=invoice_id)
     if line.original_unit_cost is None:
@@ -251,8 +251,14 @@ def _sales_correction_return_cost(*, invoice_id, line_id):
         quantity_delta, value_delta = cursor.fetchone()
     net_quantity = Decimal(line.quantity) - Decimal(quantity_delta)
     net_value = Decimal(line.quantity) * Decimal(line.original_unit_cost) - Decimal(value_delta)
-    if net_quantity <= ZERO or net_value < ZERO:
-        raise ValidationError("تعذر تحديد تكلفة الكمية المصروفة من سطر فاتورة البيع.")
+    # A missing or inconsistent prior stock adjustment must never silently
+    # become a new inventory valuation. The effective line snapshot is the
+    # independent quantity baseline, including price-only corrections.
+    if net_quantity != Decimal(expected_quantity) or net_quantity <= ZERO or net_value < ZERO:
+        raise ValidationError("تعذر مطابقة تكلفة حركات المخزون السابقة مع كمية سطر فاتورة البيع.")
+    if not net_value.is_finite():
+        raise ValidationError("قيمة تكلفة المخزون غير صالحة.")
+
     return (net_value / net_quantity).quantize(Decimal("0.0001"))
 
 
@@ -335,7 +341,10 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
             # Returning a corrected sale reverses the cost of this invoice's
             # net issues, not the unrelated current cost of other stock receipts.
             if invoice_type == "sales" and direction > 0:
-                cost = _sales_correction_return_cost(invoice_id=invoice.pk, line_id=row["line_id"])
+                cost = _sales_correction_return_cost(
+                    invoice_id=invoice.pk, line_id=row["line_id"],
+                    expected_quantity=row["old_quantity"],
+                )
             elif direction < 0:
                 cost = average
             else:
