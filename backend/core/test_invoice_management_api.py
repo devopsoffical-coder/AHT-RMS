@@ -601,9 +601,10 @@ class InvoiceManagementApiTests(APITestCase):
 
     def _party_ledger_balance(self, party_type, party_id):
         column = "customer_id" if party_type == "customer" else "supplier_id"
+        expression = "debit-credit" if party_type == "customer" else "credit-debit"
         with connection.cursor() as cursor:
             cursor.execute(
-                f"SELECT COALESCE(SUM(debit-credit),0) FROM invoice_party_ledger WHERE {column}=%s",
+                f"SELECT COALESCE(SUM({expression}),0) FROM invoice_party_ledger WHERE {column}=%s",
                 [party_id],
             )
             return Decimal(cursor.fetchone()[0])
