@@ -1315,6 +1315,24 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
         self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
 
+    def test_supplier_barter_rejects_overflowing_supplier_credit(self):
+        supplier = Supplier.objects.create(code=f"CREDIT-{self.token}", name="Credit range supplier")
+        for index in (1, 2):
+            SupplierBalanceTransaction.objects.create(
+                supplier=supplier, transaction_type="adjustment", amount=Decimal("9e25"),
+                direction=1, reference_no=f"CREDIT-{self.token}-{index}",
+                idempotency_key=f"credit-open-{self.token}-{index}")
+        goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "1", "unit_cost": "1"}
+        key = f"credit-range-{self.token}"
+        with self.assertRaisesMessage(ValidationError, "رصيد المورد خارج النطاق المسموح"):
+            receive_supplier_credit_settlement(
+                supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                financial_account_id=None, document_reference=f"CREDIT-{self.token}",
+                idempotency_key=key, goods_lines=[goods])
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(supplier=supplier).count(), 2)
+
     def test_supplier_barter_rejects_overflowing_combined_total(self):
         supplier = Supplier.objects.create(code=f"COMB-{self.token}", name="Combined range supplier")
         with connection.cursor() as cursor:
