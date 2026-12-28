@@ -77,6 +77,20 @@ def _decimal(value, field):
     return result
 
 
+def _validate_invoice_line_precision(quantity, price):
+    if abs(quantity) >= Decimal("100000000000") or abs(price) >= Decimal("1000000000000"):
+        raise ValidationError("الكمية أو السعر يتجاوز الحد المسموح به.")
+    try:
+        valid_precision = (
+            quantity == quantity.quantize(Decimal("0.001"))
+            and price == price.quantize(Decimal("0.01"))
+        )
+    except InvalidOperation:
+        valid_precision = False
+    if not valid_precision:
+        raise ValidationError("الكمية تقبل 3 منازل عشرية والسعر منزلتين عشريتين فقط.")
+
+
 def _positive_identifier(value, field):
     if isinstance(value, bool) or value is None:
         raise ValidationError(f"معرف {field} غير صحيح.")
@@ -465,6 +479,7 @@ class InvoiceManagementAPIView(APIView):
                     item = get_object_or_404(Item, pk=item_id, is_active=True)
                     quantity = _decimal(entry.get("quantity"), "الكمية")
                     price = _decimal(entry.get(price_key), "سعر الوحدة")
+                    _validate_invoice_line_precision(quantity, price)
                     if quantity <= 0 or price < 0:
                         return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
                     total += quantity * price
@@ -536,6 +551,7 @@ class InvoiceManagementAPIView(APIView):
                 item = get_object_or_404(Item, pk=item_id, is_active=True)
                 quantity = _decimal(entry.get("quantity"), "الكمية")
                 price = _decimal(entry.get(price_key), "سعر الوحدة")
+                _validate_invoice_line_precision(quantity, price)
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
                 total += quantity * price
