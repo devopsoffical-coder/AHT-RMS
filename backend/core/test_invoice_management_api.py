@@ -1289,6 +1289,53 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).unit_cost, Decimal("4.50"))
 
+    def test_purchase_cost_revaluation_rechecks_stock_after_preview(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-recheck-base"}, format="json",
+        ).status_code, 200)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        correction_url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        payload = {
+            "reason": "Cost correction preview before stock issue",
+            "idempotency_key": "purchase-recheck-stale-preview",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "6.00"}],
+        }
+        preview = self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/correction-preview/",
+            {"reason": payload["reason"], "lines": payload["lines"]}, format="json",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertTrue(preview.data["posting_supported"], preview.data)
+
+        sale = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "1", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sale.data['id']}/post/",
+            {"idempotency_key": "purchase-recheck-stock-issue"}, format="json",
+        ).status_code, 200)
+
+        stock = self._stock_quantity()
+        supplier_balance = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        movement_count = StockMovement.objects.count()
+        rejected = self.client.post(correction_url, payload, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertEqual(self._stock_quantity(), stock)
+        self.assertEqual(
+            self._party_ledger_balance("supplier", line.invoice.supplier_id), supplier_balance,
+        )
+        self.assertEqual(StockMovement.objects.count(), movement_count)
+        self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).unit_cost, Decimal("4.50"))
+
     def test_purchase_cost_only_post_is_atomic_and_rejected(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
