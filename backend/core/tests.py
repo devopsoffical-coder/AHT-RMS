@@ -2186,7 +2186,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             ItemConsumptionTier.objects.create(rule=policy, month_number=1, value_type="percent", value="10")
             ItemConsumptionTier.objects.create(rule=policy, month_number=2, value_type="percent", value="20")
         second_invoice_line = SalesInvoiceLine.objects.create(
-            invoice=self.invoice, item=second_item, quantity="2.000", unit_price="20.00",
+            invoice=self.invoice, item=second_item, quantity="2.000", unit_price="20.00", original_unit_cost="7.5000",
         )
         StockMovement.objects.create(
             warehouse=self.warehouse, item=second_item,
