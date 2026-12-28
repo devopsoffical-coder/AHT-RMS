@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
-from django.db import IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
 from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoiceLine, PurchaseInvoice, ReturnHeader
@@ -664,6 +664,20 @@ class InvoiceManagementApiTests(APITestCase):
         changed = dict(payload)
         changed["cash_amount"] = "9.00"
         self.assertEqual(self.client.post("/api/invoice-exchanges/", changed, format="json").status_code, 400)
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE invoice_exchange_settlements SET total_amount=total_amount+1 WHERE id=%s",
+                        [exchanged.data["id"]],
+                    )
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM invoice_exchange_goods_lines WHERE settlement_id=%s",
+                        [exchanged.data["id"]],
+                    )
         reversed_result = self.client.post(
             f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
         )
