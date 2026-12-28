@@ -67,6 +67,15 @@ class InvoiceManagementApiTests(APITestCase):
                 self.assertEqual(response.status_code, 403)
 
     def test_sales_exchange_permission_does_not_grant_purchase_exchange_access(self):
+        sale = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales",
+            "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "1", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
         user = get_user_model().objects.create_user(
             username=f"sales-only-{uuid4().hex[:8]}",
             password="Test-Only-Password-2026!",
@@ -79,11 +88,11 @@ class InvoiceManagementApiTests(APITestCase):
         user.groups.add(role)
         self.client.force_authenticate(user=user)
         self.assertEqual(
-            self.client.get("/api/invoice-exchanges/", {"invoice_type": "sales"}).status_code,
+            self.client.get("/api/invoice-exchanges/", {"invoice_type": "sales", "invoice_id": sale.data["id"]}).status_code,
             200,
         )
         self.assertEqual(
-            self.client.get("/api/invoice-exchanges/", {"invoice_type": "purchase"}).status_code,
+            self.client.get("/api/invoice-exchanges/", {"invoice_type": "purchase", "invoice_id": sale.data["id"]}).status_code,
             403,
         )
         self.assertEqual(
