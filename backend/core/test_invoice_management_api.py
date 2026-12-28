@@ -1204,6 +1204,48 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), before_supplier + Decimal("9.00"))
         self.assertEqual(SalesInvoiceLine.objects.get(pk=sale_line.pk).original_unit_cost, Decimal("4.5000"))
 
+    def test_purchase_cost_only_correction_revalues_untouched_inventory(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-cost-only-untouched-base"}, format="json",
+        ).status_code, 200)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        before_stock = self._stock_quantity()
+        before_supplier = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        payload = {
+            "reason": "Correct cost before any stock issue",
+            "idempotency_key": "purchase-cost-only-untouched-revalue",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "6.00"}],
+        }
+        preview = self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/correction-preview/",
+            {"reason": payload["reason"], "lines": payload["lines"]}, format="json",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertTrue(preview.data["posting_supported"], preview.data)
+        result = self.client.post(url, payload, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(
+            self._party_ledger_balance("supplier", line.invoice.supplier_id),
+            before_supplier + Decimal("7.50"),
+        )
+        from core.services.invoices import _average_stock_cost
+        on_hand, average = _average_stock_cost(
+            warehouse_id=self.warehouse.pk, item_id=self.item.pk,
+        )
+        self.assertEqual(on_hand, Decimal("5"))
+        self.assertEqual(average, Decimal("6.0000"))
+        self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).unit_cost, Decimal("4.50"))
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key__startswith=f"invoice-correction:{result.data['correction_id']}:line:{line.pk}:revalue-"
+        ).count(), 2)
+
     def test_purchase_cost_only_post_is_atomic_and_rejected(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
