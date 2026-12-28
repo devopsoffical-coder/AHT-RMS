@@ -1330,6 +1330,21 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
                 self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
 
+    def test_supplier_barter_rejects_fractional_identifiers_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"FRACT-{self.token}", name="Fractional identifier supplier")
+        for index, (item_id, warehouse_id) in enumerate(((1.5, self.warehouse.pk), (self.item.pk, 1.5), (True, self.warehouse.pk))):
+            key = f"fractional-{self.token}-{index}"
+            with self.subTest(item_id=item_id, warehouse_id=warehouse_id):
+                with self.assertRaises(ValidationError):
+                    receive_supplier_credit_settlement(
+                        supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                        financial_account_id=None, document_reference=f"FRACT-{self.token}",
+                        idempotency_key=key,
+                        goods_lines=[{"item_id": item_id, "warehouse_id": warehouse_id,
+                                      "quantity": "1", "unit_cost": "1"}])
+                self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+                self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_rejects_overflowing_item_identifier_without_side_effects(self):
         supplier = Supplier.objects.create(code=f"BAD-ID-{self.token}", name="Invalid item supplier")
         key = f"bad-item-{self.token}"
