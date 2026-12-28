@@ -270,7 +270,8 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             )
             self.assertEqual(cursor.fetchone()[0], 0)
 
-
+        insufficient.total_amount = Decimal("42.00")
+        insufficient.save(update_fields=["total_amount"])
         insufficient_line.quantity = Decimal("6.000")
         insufficient_line.save(update_fields=["quantity"])
         post_invoice(
