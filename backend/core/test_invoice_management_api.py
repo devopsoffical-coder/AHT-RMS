@@ -950,6 +950,55 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._stock_quantity(), stock + 1)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
 
+    def test_sequential_sales_corrections_use_latest_version_and_apply_only_delta(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "sequential-base-stock"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        invoice_id = sales.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{invoice_id}/post/",
+            {"idempotency_key": "sequential-base-sale"}, format="json",
+        ).status_code, 200)
+        line = SalesInvoiceLine.objects.get(invoice_id=invoice_id)
+        url = f"/api/invoice-management/sales/{invoice_id}/correction-post/"
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("customer", self.customer.pk)
+
+        def payload(key, version, quantity, price):
+            return {"reason": "تصحيح متتابع للفحص", "idempotency_key": key,
+                    "expected_version": version,
+                    "lines": [{"line_id": line.pk, "quantity": quantity, "unit_price": price}]}
+
+        first = self.client.post(url, payload("sequential-first", None, "1", "15.00"), format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(self._stock_quantity(), stock + 1)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
+
+        stale = self.client.post(url, payload("sequential-stale", None, "2", "20.00"), format="json")
+        self.assertEqual(stale.status_code, 400, stale.data)
+        self.assertEqual(self._stock_quantity(), stock + 1)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
+
+        second = self.client.post(url, payload("sequential-second", first.data["correction_id"], "2", "20.00"), format="json")
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(self._stock_quantity(), stock)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger)
+        effective = self.client.get(f"/api/invoice-management/sales/{invoice_id}/correction-preview/")
+        self.assertEqual(effective.status_code, 200, effective.data)
+        self.assertEqual(effective.data["correction_version"], second.data["correction_id"])
+        self.assertEqual(Decimal(effective.data["new_total"]), Decimal("40.00"))
+        self.assertFalse(effective.data["has_changes"])
+        self.assertEqual(SalesInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("2"))
+
     def test_sales_correction_restores_cost_when_stock_was_exhausted(self):
         from .models import StockMovement
         purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.50")
