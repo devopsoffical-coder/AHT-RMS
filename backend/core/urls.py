@@ -9,7 +9,7 @@ from .network_settings_views import network_configuration
 from .api import (
     ConsumptionPolicyAPIView, CustomerCreditAPIView, SupplierCreditAPIView, DashboardAPIView, InvoiceLookupAPIView, LookupAPIView,
     ReturnActionAPIView, ReturnDetailAPIView, ReturnListCreateAPIView, MasterDataAPIView, InvoiceManagementAPIView, InvoiceDraftActionAPIView, InvoicePostingAPIView,
-    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView, ReturnSettlementAPIView,
+    ReturnsReportAPIView, StockInquiryAPIView, StockMovementsAPIView, PartyBalancesAPIView, PartyLedgerStatementAPIView, PartyOpenInvoicesAPIView, PartySettlementsAPIView, PartySettlementReverseAPIView, FinancialAccountsAPIView, ReturnSettlementAPIView, InvoiceExchangeAPIView,
 )
 
 urlpatterns = [
@@ -41,6 +41,8 @@ urlpatterns = [
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/", InvoiceManagementAPIView.as_view(), name="invoice-management-detail"),
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/cancel/", InvoiceDraftActionAPIView.as_view(), name="invoice-draft-cancel"),
     path("invoice-management/<str:invoice_type>/<int:invoice_id>/post/", InvoicePostingAPIView.as_view(), name="invoice-post"),
+    path("invoice-exchanges/", InvoiceExchangeAPIView.as_view(), name="invoice-exchanges"),
+    path("invoice-exchanges/<int:exchange_id>/reverse/", InvoiceExchangeAPIView.as_view(), name="invoice-exchange-reverse"),
     path("consumption-policies/", ConsumptionPolicyAPIView.as_view(), name="consumption-policies"),
     path("returns/", ReturnListCreateAPIView.as_view(), name="return-list-create"),
     path("returns/<int:return_id>/", ReturnDetailAPIView.as_view(), name="return-detail"),
