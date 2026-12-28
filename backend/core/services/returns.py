@@ -967,8 +967,11 @@ def receive_supplier_credit_settlement(
             raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
         if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
             raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
-        quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-        unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        try:
+            quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            raise ValidationError("كمية أو تكلفة البضاعة البديلة خارج النطاق المسموح.")
         if quantity <= 0 or unit_cost <= 0:
             raise ValidationError("الكمية أو تكلفة الوحدة أقل من دقة التخزين المسموح بها.")
         if (item_id, warehouse_id) in seen:
