@@ -946,6 +946,11 @@ class InvoiceManagementApiTests(APITestCase):
     def test_correction_document_schema_preserves_immutable_audit(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "schema-audit-post"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
         line = PurchaseInvoiceLine.objects.get(invoice_id=purchase.data["id"])
         with connection.cursor() as cursor:
             cursor.execute("""
