@@ -149,7 +149,7 @@ class PartySettlementFinancialAccountTests(TransactionTestCase):
             )
             self.assertEqual(cursor.fetchone()[0], 0)
             cursor.execute(
-                "SELECT COUNT(*) FROM financial_account_transactions WHERE idempotency_key = %s",
-                [f"settlement-cash-malformed-allocation-{self.token}"],
+                "SELECT COUNT(*) FROM financial_account_transactions WHERE account_id = %s",
+                [account_id],
             )
             self.assertEqual(cursor.fetchone()[0], 0)
