@@ -882,6 +882,16 @@ class InvoiceManagementApiTests(APITestCase):
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("100.00"))
+        reversal_retry = self.client.post(
+            f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
+        )
+        self.assertEqual(reversal_retry.status_code, 200, reversal_retry.data)
+        self.assertEqual(reversal_retry.data["status"], "reversed")
+        self.assertEqual(self._stock_quantity(), stock_before)
+        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("22.50"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [exchange_account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("100.00"))
 
     def test_invoice_exchange_rejects_over_settlement_and_fractional_item_ids(self):
         purchase = self._create_purchase_invoice(quantity="4", unit_cost="5.00")
