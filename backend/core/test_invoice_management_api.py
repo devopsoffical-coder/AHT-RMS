@@ -798,3 +798,84 @@ class InvoiceManagementApiTests(APITestCase):
             400,
         )
 
+
+    def test_posted_invoice_correction_preview_is_read_only_and_accounts_for_settlements(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted_purchase = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "correction-preview-stock-001"}, format="json",
+        )
+        self.assertEqual(posted_purchase.status_code, 200, posted_purchase.data)
+
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        posted_sales = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "correction-preview-sales-001"}, format="json",
+        )
+        self.assertEqual(posted_sales.status_code, 200, posted_sales.data)
+
+        before_stock = self._stock_quantity()
+        before_ledger = self._party_ledger_balance("customer", self.customer.pk)
+        preview = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/correction-preview/",
+            {
+                "reason": "تصحيح سعر وكمية بناءً على مراجعة المستند",
+                "lines": [{
+                    "line_id": SalesInvoiceLine.objects.get(invoice_id=sales.data["id"]).pk,
+                    "quantity": "1", "unit_price": "15.00",
+                }],
+            }, format="json",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["old_total"], "40.00")
+        self.assertEqual(preview.data["new_total"], "15.00")
+        self.assertEqual(preview.data["total_delta"], "-25.00")
+        self.assertEqual(preview.data["new_outstanding"], "15.00")
+        self.assertEqual(preview.data["excess_settlement_credit"], "0.00")
+        self.assertTrue(preview.data["preview_only"])
+        self.assertTrue(preview.data["can_proceed_to_posting"])
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
+        invoice = SalesInvoice.objects.get(pk=sales.data["id"])
+        self.assertEqual(invoice.total_amount, Decimal("40.00"))
+        self.assertEqual(SalesInvoiceLine.objects.get(invoice=invoice).quantity, Decimal("2.000"))
+
+    def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "correction-preview-stock-002"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "correction-preview-sales-002"}, format="json",
+        ).status_code, 200)
+        line_id = SalesInvoiceLine.objects.get(invoice_id=sales.data["id"]).pk
+        url = f"/api/invoice-management/sales/{sales.data['id']}/correction-preview/"
+        payload = {
+            "reason": "زيادة كمية الفاتورة بعد مراجعة العميل",
+            "lines": [{"line_id": line_id, "quantity": "10", "unit_price": "20.00"}],
+        }
+        blocked = self.client.post(url, payload, format="json")
+        self.assertEqual(blocked.status_code, 200, blocked.data)
+        self.assertFalse(blocked.data["can_proceed_to_posting"])
+        self.assertFalse(blocked.data["inventory_checks"][0]["sufficient"])
+        missing_line = self.client.post(url, {
+            "reason": payload["reason"], "lines": [],
+        }, format="json")
+        self.assertEqual(missing_line.status_code, 400)
