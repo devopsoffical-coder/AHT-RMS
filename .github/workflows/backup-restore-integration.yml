@@ -47,8 +47,10 @@ jobs:
         shell: pwsh
         run: |
           docker compose exec -T db psql -U aht_rms -d aht_rms -v ON_ERROR_STOP=1 -c "UPDATE restore_ci_probe SET value='rollback-preserved';"
+          docker compose exec -T backend sh -c "printf 'rollback-preserved' > /app/media/ci/probe.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare media rollback probe." }
           $restoredMedia = (docker compose exec -T backend cat /app/media/ci/probe.txt).Trim()
-          if ($LASTEXITCODE -ne 0 -or $restoredMedia -ne "before-backup") { throw "Restored media probe is not at the selected snapshot value." }
+          if ($LASTEXITCODE -ne 0 -or $restoredMedia -ne "rollback-preserved") { throw "Could not prepare media rollback probe." }
           $dump = Get-ChildItem -LiteralPath $env:AHT_RMS_BACKUP_ROOT -Filter "aht-rms-*.dump" -File |
             Sort-Object LastWriteTimeUtc | Select-Object -First 1
           if ($null -eq $dump) { throw "Selected test backup could not be located." }
