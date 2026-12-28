@@ -1248,6 +1248,12 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         result = receive_supplier_credit_settlement(**payload, goods_lines=goods)
         self.assertEqual(result, receive_supplier_credit_settlement(**payload, goods_lines=goods))
         self.assertEqual(Decimal(result["goods_amount"]), Decimal("40.00"))
+        self.assertEqual(Decimal(result["remaining_credit"]), Decimal("60.00"))
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(idempotency_key=f"{payload['idempotency_key']}:goods").count(), 1)
+        for index, line in enumerate(goods, 1):
+            movement = StockMovement.objects.get(idempotency_key=f"{payload['idempotency_key']}:stock:{index}")
+            self.assertEqual(movement.warehouse_id, line["warehouse_id"])
+            self.assertEqual(movement.quantity, Decimal(line["quantity"]))
         self.assertEqual(StockMovement.objects.filter(
             idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").count(), 2)
 
