@@ -123,8 +123,8 @@ export default function Invoices() {
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">INVOICE ENTRY</span><h2>إدارة فواتير المبيعات والمشتريات</h2><p>إنشاء مسودات فواتير بأرقام تلقائية. لا يتم ترحيل المخزون أو الأرصدة من المسودة.</p></div></div>
     <div className="quick-actions">
-      <button className={kind==="sales"?"chosen":""} onClick={()=>{if(kind!=="sales")setLines([{item_id:"",quantity:"1",price:""}]);setKind("sales");}}>فواتير المبيعات</button>
-      <button className={kind==="purchase"?"chosen":""} onClick={()=>{if(kind!=="purchase")setLines([{item_id:"",quantity:"1",price:""}]);setKind("purchase");}}>فواتير المشتريات</button>
+      <button className={kind==="sales"?"chosen":""} disabled={editingId!==null||busy} onClick={()=>{if(kind!=="sales")setLines([{item_id:"",quantity:"1",price:""}]);setKind("sales");}}>فواتير المبيعات</button>
+      <button className={kind==="purchase"?"chosen":""} disabled={editingId!==null||busy} onClick={()=>{if(kind!=="purchase")setLines([{item_id:"",quantity:"1",price:""}]);setKind("purchase");}}>فواتير المشتريات</button>
     </div>
     {error&&<div className="alert">{error}<button onClick={()=>setError("")}>إغلاق</button></div>}
     {notice&&<div className="notice">{notice}</div>}
