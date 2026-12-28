@@ -919,6 +919,14 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertFalse(posted.data["idempotent"])
         self.assertEqual(self._stock_quantity(), stock + 1)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
+        effective = self.client.get(
+            f"/api/invoice-management/sales/{sales.data['id']}/correction-preview/"
+        )
+        self.assertEqual(effective.status_code, 200, effective.data)
+        self.assertFalse(effective.data["has_changes"])
+        self.assertEqual(effective.data["correction_version"], posted.data["correction_id"])
+        self.assertEqual(Decimal(effective.data["lines"][0]["new_quantity"]), Decimal("1"))
+        self.assertEqual(Decimal(effective.data["lines"][0]["new_unit_price"]), Decimal("15.00"))
         listing = self.client.get("/api/invoice-management/", {"type": "sales"})
         self.assertEqual(listing.status_code, 200, listing.data)
         listed = next(row for row in listing.data if row["id"] == sales.data["id"])
