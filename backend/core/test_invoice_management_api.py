@@ -842,6 +842,8 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertTrue(preview.data["preview_only"])
         self.assertTrue(preview.data["has_changes"])
         self.assertTrue(preview.data["inventory_feasible"])
+        self.assertFalse(preview.data["posting_supported"])
+        self.assertTrue(preview.data["posting_blocking_reasons"])
         self.assertEqual(self._stock_quantity(), before_stock)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
         invoice = SalesInvoice.objects.get(pk=sales.data["id"])
