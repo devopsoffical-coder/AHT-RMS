@@ -1166,6 +1166,44 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger + 9)
         self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("5"))
 
+    def test_purchase_quantity_increase_after_partial_sale_preserves_sales_cost(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-qty-after-sale-base"}, format="json",
+        ).status_code, 200)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        sale = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "3", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sale.data['id']}/post/",
+            {"idempotency_key": "purchase-qty-after-sale-issue"}, format="json",
+        ).status_code, 200)
+        sale_line = SalesInvoiceLine.objects.get(invoice_id=sale.data["id"])
+        self.assertEqual(sale_line.original_unit_cost, Decimal("4.5000"))
+        before_stock = self._stock_quantity()
+        before_supplier = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        result = self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/correction-post/",
+            {
+                "reason": "Increase received quantity after partial sale",
+                "idempotency_key": "purchase-qty-after-sale-correction",
+                "expected_version": None,
+                "lines": [{"line_id": line.pk, "quantity": "7", "unit_cost": "4.50"}],
+            }, format="json",
+        )
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(self._stock_quantity(), before_stock + 2)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), before_supplier + Decimal("9.00"))
+        self.assertEqual(SalesInvoiceLine.objects.get(pk=sale_line.pk).original_unit_cost, Decimal("4.5000"))
+
     def test_purchase_cost_only_post_is_atomic_and_rejected(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
