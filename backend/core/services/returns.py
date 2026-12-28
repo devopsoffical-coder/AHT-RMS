@@ -1023,8 +1023,15 @@ def receive_supplier_credit_settlement(
             expected_type = "settlement_use" if suffix == ":goods" else "cash_refund"
             if prior.transaction_type != expected_type or prior.direction != -1:
                 raise ValidationError("مفتاح منع التكرار مستخدم في حركة مورد مختلفة.")
-            already_applied += prior.amount
-    if total > money(supplier_available_credit(supplier_id=supplier.pk) + already_applied):
+            try:
+                already_applied = money(already_applied + prior.amount)
+            except InvalidOperation:
+                raise ValidationError("إجمالي حركات التسوية السابقة خارج النطاق المسموح.")
+    try:
+        available_with_retry = money(supplier_available_credit(supplier_id=supplier.pk) + already_applied)
+    except InvalidOperation:
+        raise ValidationError("رصيد المورد خارج النطاق المسموح.")
+    if total > available_with_retry:
         raise ValidationError("إجمالي البضاعة والنقد أكبر من رصيد المورد المتاح.")
 
     prior_stock_count = StockMovement.objects.filter(
