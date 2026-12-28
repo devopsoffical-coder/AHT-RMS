@@ -32,7 +32,7 @@ from .services.returns import (
 from .services.return_settlements import create_return_settlement, get_return_settlement
 from .services.return_corrections import correct_posted_return, correct_posted_return_piece_set
 from .services.invoice_exchanges import create_invoice_exchange, reverse_invoice_exchange, list_invoice_exchanges
-from .services.invoice_corrections import preview_posted_invoice_correction
+from .services.invoice_corrections import post_invoice_correction, preview_posted_invoice_correction
 
 
 def _error(message, status=400):
@@ -565,6 +565,24 @@ class InvoiceCorrectionPreviewAPIView(APIView):
                 invoice_id=invoice_id,
                 lines=request.data.get("lines"),
                 reason=request.data.get("reason", ""),
+            )
+            return Response(result)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class InvoiceCorrectionPostingAPIView(APIView):
+    permission_classes = [RMSRolePermission]
+
+    def post(self, request, invoice_type, invoice_id):
+        if "expected_version" not in request.data:
+            return _error("إصدار المعاينة مطلوب.")
+        try:
+            result = post_invoice_correction(
+                invoice_type=invoice_type, invoice_id=invoice_id,
+                lines=request.data.get("lines"), reason=request.data.get("reason", ""),
+                idempotency_key=request.data.get("idempotency_key"),
+                expected_version=request.data.get("expected_version"),
             )
             return Response(result)
         except (TypeError, ValueError, ValidationError) as exc:
