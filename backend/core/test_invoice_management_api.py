@@ -913,6 +913,7 @@ class InvoiceManagementApiTests(APITestCase):
             ],
         }, format="json")
         self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(SalesInvoice.objects.filter(customer_id=self.customer.pk, invoice_date="2026-12-21").exists())
 
     def test_purchase_correction_preview_checks_stock_without_writes(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
