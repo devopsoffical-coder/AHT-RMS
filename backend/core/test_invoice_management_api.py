@@ -840,7 +840,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(preview.data["new_outstanding"], "15.00")
         self.assertEqual(preview.data["excess_settlement_credit"], "0.00")
         self.assertTrue(preview.data["preview_only"])
-        self.assertTrue(preview.data["can_proceed_to_posting"])
+        self.assertTrue(preview.data["inventory_feasible"])
         self.assertEqual(self._stock_quantity(), before_stock)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
         invoice = SalesInvoice.objects.get(pk=sales.data["id"])
@@ -873,7 +873,7 @@ class InvoiceManagementApiTests(APITestCase):
         }
         blocked = self.client.post(url, payload, format="json")
         self.assertEqual(blocked.status_code, 200, blocked.data)
-        self.assertFalse(blocked.data["can_proceed_to_posting"])
+        self.assertFalse(blocked.data["inventory_feasible"])
         self.assertFalse(blocked.data["inventory_checks"][0]["sufficient"])
         missing_line = self.client.post(url, {
             "reason": payload["reason"], "lines": [],
