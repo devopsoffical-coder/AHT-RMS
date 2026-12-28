@@ -903,6 +903,8 @@ class InvoiceManagementApiTests(APITestCase):
     def test_invoice_creation_rejects_repeated_item_before_correction(self):
         # The invoice API prohibits duplicate items, so a correction preview
         # cannot be tested by creating an invalid duplicate-line invoice.
+        before_stock = self._stock_quantity()
+        before_ledger = self._party_ledger_balance("customer", self.customer.pk)
         response = self.client.post("/api/invoice-management/", {
             "invoice_type": "sales", "invoice_date": "2026-12-21",
             "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
@@ -913,7 +915,11 @@ class InvoiceManagementApiTests(APITestCase):
             ],
         }, format="json")
         self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("تكرار الصنف", response.data["error"])
         self.assertFalse(SalesInvoice.objects.filter(customer_id=self.customer.pk, invoice_date="2026-12-21").exists())
+
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
 
     def test_purchase_invoice_creation_rejects_duplicate_items_without_writes(self):
         supplier = Supplier.objects.create(
