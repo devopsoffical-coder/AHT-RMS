@@ -1303,6 +1303,21 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
         self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
 
+    def test_supplier_barter_rejects_overflowing_combined_total(self):
+        supplier = Supplier.objects.create(code=f"COMB-{self.token}", name="Combined range supplier")
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id", [f"COMB-FA-{self.token}", "Combined cash"])
+            account_id = cursor.fetchone()[0]
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("9e25"), payment_method="cash",
+                       financial_account_id=account_id, document_reference=f"COMB-{self.token}",
+                       idempotency_key=f"comb-{self.token}",
+                       goods_lines=[{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                                     "quantity": "9e19", "unit_cost": "1e6"}])
+        with self.assertRaisesMessage(ValidationError, "إجمالي البضاعة والنقد خارج النطاق"):
+            receive_supplier_credit_settlement(**payload)
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_supports_cash_only_and_goods_only_with_exact_retry(self):
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
