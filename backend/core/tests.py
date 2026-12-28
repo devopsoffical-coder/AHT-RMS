@@ -2641,6 +2641,13 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(first.status_code, 200, first.data)
         self.assertEqual(retry.status_code, 200, retry.data)
         self.assertEqual(first.data, retry.data)
+        for changed in (
+            {**payload, "cash_amount": "21.00"},
+            {**payload, "goods_lines": [{**payload["goods_lines"][0], "quantity": "3.000"}]},
+        ):
+            with self.subTest(changed=changed):
+                rejected = self.client.post(url, changed, format="json")
+                self.assertEqual(rejected.status_code, 400, rejected.data)
         self.assertEqual(first.data["goods_amount"], "30.00")
         self.assertEqual(first.data["cash_amount"], "20.00")
         self.assertEqual(first.data["remaining_credit"], "50.00")
