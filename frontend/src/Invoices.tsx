@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { matchesSearch } from "./search";
+import InvoiceExchangePanel from "./InvoiceExchangePanel";
 
 type Option = { id: number; code: string; name: string; branch_id?: number; model?: string; default_sale_price?: string | null; default_cost_price?: string | null };
 type InvoiceRow = { id: number; invoice_no: string; invoice_type: "sales" | "purchase"; invoice_date: string; status: string; party_name: string; party_id: number; branch_id: number; warehouse_id: number; branch_name: string; total_amount: string; line_count: number; lines: Array<{item_id:number;quantity:string;price:string}> };
@@ -35,6 +36,7 @@ export default function Invoices() {
   const [query,setQuery] = useState("");
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
+  const [exchangeInvoice,setExchangeInvoice] = useState<InvoiceRow|null>(null);
   const load = useCallback(async () => {
     const [list,cs,ss,bs,it] = await Promise.all([
       api<InvoiceRow[]>(`/api/invoice-management/?type=${kind}`),
@@ -147,8 +149,14 @@ export default function Invoices() {
     <div className="panel-head"><div><h3>الفواتير المسجلة</h3><p>{rows.length} فاتورة</p></div></div>
 <input aria-label="بحث شامل" placeholder="بحث شامل..." value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>{kind==="sales"?"العميل":"المورد"}</th><th>الفرع</th><th>التاريخ</th><th>عدد الأصناف</th><th>الإجمالي</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
-      {rows.filter(x=>matchesSearch(x,query)).map(x=><tr key={x.id}><td><b>{x.invoice_no}</b></td><td>{x.party_name}</td><td>{x.branch_name}</td><td>{x.invoice_date}</td><td>{x.line_count}</td><td>{money(x.total_amount)}</td><td><span className="status">{x.status==="draft"?"مسودة":x.status==="posted"?"مرحّلة":"ملغاة"}</span></td><td>{x.status==="draft"?<div className="quick-actions"><button className="secondary" disabled={busy} onClick={()=>void editDraft(x)}>تعديل</button><button className="primary" disabled={busy} onClick={()=>void postDraft(x)}>ترحيل</button><button className="secondary" disabled={busy} onClick={()=>void cancelDraft(x)}>إلغاء المسودة</button></div>:"—"}</td></tr>)}
+      {rows.filter(x=>matchesSearch(x,query)).map(x=><tr key={x.id}><td><b>{x.invoice_no}</b></td><td>{x.party_name}</td><td>{x.branch_name}</td><td>{x.invoice_date}</td><td>{x.line_count}</td><td>{money(x.total_amount)}</td><td><span className="status">{x.status==="draft"?"مسودة":x.status==="posted"?"مرحّلة":"ملغاة"}</span></td><td>{x.status==="draft"?<div className="quick-actions"><button className="secondary" disabled={busy} onClick={()=>void editDraft(x)}>تعديل</button><button className="primary" disabled={busy} onClick={()=>void postDraft(x)}>ترحيل</button><button className="secondary" disabled={busy} onClick={()=>void cancelDraft(x)}>إلغاء المسودة</button></div>:x.status==="posted"?<button className="secondary" disabled={busy} onClick={()=>setExchangeInvoice(x)}>مقايضة بضاعة + نقد</button>:"—"}</td></tr>)}
       {!rows.length&&<tr><td colSpan={8} className="empty">لا توجد فواتير مسجلة.</td></tr>}
     </tbody></table></div>
+    {exchangeInvoice&&<InvoiceExchangePanel
+      invoice={exchangeInvoice}
+      items={items}
+      onClose={()=>setExchangeInvoice(null)}
+      onChanged={()=>{void load();}}
+    />}
   </section>;
 }
