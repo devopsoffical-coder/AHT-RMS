@@ -17,13 +17,13 @@ This document separates repository/CI evidence from checks that still require a 
 
 ## Latest CI evidence
 
-Reviewed commit: `3a78efddc8f6b745c9c8a8d0f101cbadcd223703` on `integration/complete-development-plan-20261227` (PR #42).
+Reviewed commit: `0ce9b8395df59536161417ca3499adce00db363e` on `integration/complete-development-plan-20261227` (PR #42).
 
-- [AHT RMS backend tests — run 52411239724](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239724): passed. PostgreSQL-backed Django tests, Arabic RTL frontend build, PowerShell validation, Compose validation, Docker image build, offline bundle generation, bundle-content verification, and artifact upload all completed successfully.
-- [RMS validation — run 52411239702](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239702): passed, including Django tests with PostgreSQL and migration consistency.
-- [Backup restore integration — run 52411239695](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239695): passed, including database/media restoration and automatic rollback after an injected restore failure.
-- [Frontend theme validation — run 52411239689](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239689): passed, including the Playwright theme smoke test.
-- Offline artifact `aht-rms-offline-bundle` (artifact ID `18097073736`) was uploaded. The 286 MB ZIP was downloaded and its archive integrity test completed without errors. This verifies the artifact archive, not a physical Windows installation.
+- [AHT RMS backend tests — run 52411920177](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239724): passed. PostgreSQL-backed Django tests, Arabic RTL frontend build, PowerShell validation, Compose validation, Docker image build, offline bundle generation, bundle-content verification, and artifact upload all completed successfully.
+- [RMS validation — run 52411920156](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239702): passed, including Django tests with PostgreSQL and migration consistency.
+- [Backup restore integration — run 52411920187](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239695): passed, including database/media restoration and automatic rollback after an injected restore failure.
+- [Frontend theme validation — run 52411920222](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239689): passed, including the Playwright theme smoke test.
+- Offline artifact `aht-rms-offline-bundle` (artifact ID `18099272681`, approximately 286 MB) was generated, its contents were verified, and it was uploaded. This verifies the CI artifact, not a physical Windows installation.
 
 ## Remaining release blockers
 
