@@ -1233,6 +1233,15 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 **{**payload, "cash_amount": Decimal("21.00")}
             )
 
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(
+                **{**payload, "goods_lines": [{**payload["goods_lines"][0], "quantity": "3.000"}]}
+            )
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(
+                **{**payload, "document_reference": f"COMBO-CHANGED-{self.token}"}
+            )
+
     def test_supplier_barter_multiple_warehouses_rolls_back_invalid_settlement(self):
         supplier = Supplier.objects.create(code=f"MULTI-{self.token}", name="Multi warehouse supplier")
         SupplierBalanceTransaction.objects.create(
