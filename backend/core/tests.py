@@ -87,6 +87,92 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_sales_and_purchase_invoice_posting_is_atomic_and_idempotent(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(
+            code=f"INV-SUP-{self.token}", name="Invoice Supplier",
+        )
+        purchase = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-POST-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 1), status="draft", total_amount="75.00",
+        )
+        PurchaseInvoiceLine.objects.create(
+            invoice=purchase, item=self.item, quantity="10.000", unit_cost="7.50",
+        )
+        posted_purchase = post_invoice(
+            invoice_type="purchase", invoice_id=purchase.pk,
+            idempotency_key=f"purchase-post-{self.token}",
+        )
+        retry_purchase = post_invoice(
+            invoice_type="purchase", invoice_id=purchase.pk,
+            idempotency_key=f"purchase-post-{self.token}",
+        )
+        self.assertEqual(posted_purchase.pk, retry_purchase.pk)
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key=f"invoice:purchase:{purchase.pk}:line:{purchase.lines.get().pk}:stock",
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT debit, credit FROM invoice_party_ledger WHERE idempotency_key = %s",
+                [f"invoice-party:purchase:{purchase.pk}"],
+            )
+            self.assertEqual(cursor.fetchone(), (Decimal("0.00"), Decimal("75.00")))
+
+        sale = SalesInvoice.objects.create(
+            invoice_no=f"SI-POST-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 2), status="draft", total_amount="48.00",
+        )
+        sale_line = SalesInvoiceLine.objects.create(
+            invoice=sale, item=self.item, quantity="4.000", unit_price="12.00",
+        )
+        post_invoice(
+            invoice_type="sales", invoice_id=sale.pk,
+            idempotency_key=f"sales-post-{self.token}",
+        )
+        post_invoice(
+            invoice_type="sales", invoice_id=sale.pk,
+            idempotency_key=f"sales-post-{self.token}",
+        )
+        sale_line.refresh_from_db()
+        self.assertEqual(sale_line.original_unit_cost, Decimal("7.5000"))
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key=f"invoice:sales:{sale.pk}:line:{sale_line.pk}:stock",
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT debit, credit FROM invoice_party_ledger WHERE idempotency_key = %s",
+                [f"invoice-party:sales:{sale.pk}"],
+            )
+            self.assertEqual(cursor.fetchone(), (Decimal("48.00"), Decimal("0.00")))
+
+        insufficient = SalesInvoice.objects.create(
+            invoice_no=f"SI-LOW-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 3), status="draft", total_amount="84.00",
+        )
+        insufficient_line = SalesInvoiceLine.objects.create(
+            invoice=insufficient, item=self.item, quantity="12.000", unit_price="7.00",
+        )
+        with self.assertRaisesMessage(ValidationError, "الرصيد غير كافٍ"):
+            post_invoice(
+                invoice_type="sales", invoice_id=insufficient.pk,
+                idempotency_key=f"sales-low-{self.token}",
+            )
+        insufficient.refresh_from_db()
+        self.assertEqual(insufficient.status, "draft")
+        self.assertFalse(StockMovement.objects.filter(
+            reference_no=insufficient.invoice_no,
+        ).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [insufficient.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
+
     def test_admin_external_reference_correction_targets_only_matching_date(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ReturnDetailAPIView
