@@ -1233,9 +1233,14 @@ class InvoiceManagementApiTests(APITestCase):
             {"idempotency_key": "purchase-correction-paid-base"}, format="json",
         ).status_code, 200)
         line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        funded_account = self.client.post("/api/financial-accounts/", {
+            "name": "خزينة ممولة لتصحيح المشتريات", "account_type": "cash",
+            "currency_code": "EGP", "opening_balance": "100.00",
+        }, format="json")
+        self.assertEqual(funded_account.status_code, 201, funded_account.data)
         payment = self.client.post("/api/party-settlements/", {
             "party_type": "suppliers", "party_id": line.invoice.supplier_id,
-            "financial_account_id": self.cash_account_id, "amount": "18.00",
+            "financial_account_id": funded_account.data["id"], "amount": "18.00",
             "settlement_date": "2026-12-21", "payment_method": "cash",
             "idempotency_key": "purchase-correction-paid-payment",
             "allocations": [{"invoice_id": invoice_id, "amount": "18.00"}],
