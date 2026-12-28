@@ -1008,6 +1008,57 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(Decimal(history[0]["lines"][0]["new_quantity"]), Decimal("2"))
         self.assertEqual(SalesInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("2"))
 
+    def test_sales_correction_rejects_missing_prior_stock_adjustment(self):
+        from django.db import connection
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "missing-movement-stock"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        invoice_id = sales.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{invoice_id}/post/",
+            {"idempotency_key": "missing-movement-sale"}, format="json",
+        ).status_code, 200)
+        line = SalesInvoiceLine.objects.get(invoice_id=invoice_id)
+        # Simulate a legacy/incomplete audit record without its stock movement.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO invoice_corrections
+                   (sales_invoice_id,idempotency_key,payload_fingerprint,reason,old_total,new_total)
+                   VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+                [invoice_id, "missing-movement-synthetic", "0"*64, "تصحيح تاريخي غير مكتمل", "40.00", "20.00"],
+            )
+            version = cursor.fetchone()[0]
+            cursor.execute(
+                """INSERT INTO invoice_correction_lines
+                   (correction_id,sales_line_id,old_quantity,new_quantity,old_unit_price,new_unit_price)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                [version, line.pk, "2", "1", "20", "20"],
+            )
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("customer", self.customer.pk)
+        response = self.client.post(
+            f"/api/invoice-management/sales/{invoice_id}/correction-post/",
+            {"reason": "تصحيح يجب رفضه لعدم تطابق المخزون",
+             "idempotency_key": "missing-movement-rejected", "expected_version": version,
+             "lines": [{"line_id": line.pk, "quantity": "0.5", "unit_price": "20.00"}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(self._stock_quantity(), stock)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM invoice_corrections WHERE idempotency_key=%s", ["missing-movement-rejected"])
+            self.assertEqual(cursor.fetchone()[0], 0)
+
     def test_sales_correction_return_uses_invoice_cost_not_later_receipt_cost(self):
         from .models import StockMovement
         first_purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.00")
