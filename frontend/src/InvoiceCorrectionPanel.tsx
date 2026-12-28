@@ -9,7 +9,7 @@ function csrf(){return document.cookie.split("; ").find(x=>x.startsWith("csrftok
 async function request<T>(url:string,method:string,body:unknown):Promise<T>{
   const response=await fetch(url,{method,credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRFToken":csrf()},body:JSON.stringify(body)});
   const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(JSON.stringify(data));
+  if(!response.ok)throw new Error(data.detail||data.message||data.error||JSON.stringify(data));
   return data as T;
 }
 export default function InvoiceCorrectionPanel({invoice,onClose,onChanged}:{invoice:Invoice;onClose:()=>void;onChanged:()=>void}){
@@ -21,15 +21,15 @@ export default function InvoiceCorrectionPanel({invoice,onClose,onChanged}:{invo
   const [key,setKey]=useState("");
   const base=`/api/invoice-management/${invoice.invoice_type}/${invoice.id}`;
   const payload=()=>({reason,lines:lines.map(l=>({line_id:l.line_id,quantity:l.new_quantity,[invoice.invoice_type==="sales"?"unit_price":"unit_cost"]:l.new_unit_price}))});
-  const load=async()=>{
-    const response=await fetch(base+"/correction-preview/",{credentials:"same-origin"});
+  const load=async(signal:AbortSignal)=>{
+    const response=await fetch(base+"/correction-preview/",{credentials:"same-origin",signal});
     if(!response.ok)throw new Error(await response.text());
     const data=await response.json() as Preview;
     setLines(data.lines);
   };
-  useEffect(()=>{void load().catch(e=>setError(String(e)));},[base]);
+  useEffect(()=>{const controller=new AbortController();setLines([]);setPreview(null);setKey("");setError("");void load(controller.signal).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));});return()=>controller.abort();},[base]);
   const change=(id:number,patch:Partial<Line>)=>{setLines(old=>old.map(l=>l.line_id===id?{...l,...patch}:l));setPreview(null);setKey("");};
-  const inspect=async()=>{setBusy(true);setError("");try{const data=await request<Preview>(base+"/correction-preview/","POST",payload());setPreview(data);setKey(old=>old||newKey());}catch(e){setError(String(e));}finally{setBusy(false);}};
+  const inspect=async()=>{setBusy(true);setError("");try{const data=await request<Preview>(base+"/correction-preview/","POST",payload());setPreview(data);setKey(newKey());}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   const post=async()=>{if(!preview||!key||!window.confirm("اعتماد التصحيح وتحديث المخزون وحساب الطرف؟"))return;setBusy(true);setError("");try{await request(base+"/correction-post/","POST",{...payload(),expected_version:preview.correction_version,idempotency_key:key});onChanged();onClose();}catch(e){setError(String(e));}finally{setBusy(false);}};
   return <section className="panel"><div className="panel-head"><h3>تصحيح فاتورة {invoice.invoice_no}</h3><button className="secondary" disabled={busy} onClick={onClose}>إغلاق</button></div>
   {lines.map(l=><div className="form-grid" key={l.line_id}><strong>{l.item_name}</strong><label>الكمية<input type="number" disabled={busy} min="0.001" step="0.001" value={l.new_quantity} onChange={e=>change(l.line_id,{new_quantity:e.target.value})}/></label><label>{invoice.invoice_type==="sales"?"سعر البيع":"تكلفة الشراء"}<input type="number" disabled={busy} min="0" step="0.01" value={l.new_unit_price} onChange={e=>change(l.line_id,{new_unit_price:e.target.value})}/></label></div>)}
