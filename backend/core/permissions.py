@@ -48,6 +48,8 @@ class RMSRolePermission(BasePermission):
                 segments = path.rstrip("/").split("/")
                 if segments[-1] in ("post", "cancel") and len(segments) >= 5:
                     invoice_type = segments[-3]
+                elif segments[-1] == "correction-preview" and len(segments) >= 6:
+                    invoice_type = segments[-3]
                 elif len(segments) >= 4 and segments[-1].isdigit():
                     invoice_type = segments[-2]
                 else:
@@ -57,7 +59,7 @@ class RMSRolePermission(BasePermission):
             model = {"sales": "salesinvoice", "purchase": "purchaseinvoice"}.get(invoice_type)
             if not model:
                 return False
-            action = "view" if method == "GET" else "add" if path.rstrip("/") == "/api/invoice-management" and method == "POST" else "change"
+            action = "view" if method == "GET" or path.rstrip("/").endswith("/correction-preview") else "add" if path.rstrip("/") == "/api/invoice-management" and method == "POST" else "change"
             required = f"core.{action}_{model}"
         elif path.startswith("/api/consumption-policies/"):
             if method == "GET":
