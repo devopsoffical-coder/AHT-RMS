@@ -12,7 +12,10 @@ if ($SimulateFailureAfterDatabaseRestore -and $env:CI -ne "true") {
   throw "Failure simulation is restricted to CI environments."
 }
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. (Join-Path $PSScriptRoot "backup-restore-lock.ps1")
+$operationLock = Enter-AhtRmsBackupRestoreLock
 
+try {
 if (-not (Test-Path -LiteralPath $DumpFile -PathType Leaf)) { throw "Database dump file was not found: $DumpFile" }
 if (-not (Test-Path -LiteralPath $MediaFolder -PathType Container)) { throw "Media backup folder was not found: $MediaFolder" }
 if (-not (Test-Path ".env" -PathType Leaf)) { throw "Missing .env file." }
@@ -99,7 +102,7 @@ $existingDumps = @{}
 if (Test-Path -LiteralPath $backupRoot -PathType Container) {
   Get-ChildItem -LiteralPath $backupRoot -Filter "aht-rms-*.dump" -File | ForEach-Object { $existingDumps[$_.FullName] = $true }
 }
-& (Join-Path $PSScriptRoot "backup-windows.ps1")
+& (Join-Path $PSScriptRoot "backup-windows.ps1") -LockAlreadyHeld
 if ($LASTEXITCODE -ne 0) { throw "Safety backup failed. Restore was not started." }
 $safetyDump = Get-ChildItem -LiteralPath $backupRoot -Filter "aht-rms-*.dump" -File |
   Where-Object { -not $existingDumps.ContainsKey($_.FullName) } |
@@ -213,3 +216,9 @@ catch {
 docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
 Write-Host "Database and media restore completed and the health check passed."
 Write-Host "Verify login, return history, attachments, customer/supplier balances, and stock balances before returning the system to service."
+}
+finally {
+  if ($null -ne $operationLock) {
+    Exit-AhtRmsBackupRestoreLock -Mutex $operationLock
+  }
+}
