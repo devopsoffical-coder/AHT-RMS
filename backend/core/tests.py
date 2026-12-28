@@ -258,8 +258,26 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
                 invoice_type="sales", invoice_id=insufficient.pk,
                 idempotency_key=f"sales-low-{self.token}",
             )
+        insufficient_line.quantity = Decimal("6.000")
+        insufficient_line.save(update_fields=["quantity"])
+        post_invoice(
+            invoice_type="sales", invoice_id=insufficient.pk,
+            idempotency_key=f"sales-low-{self.token}",
+        )
         insufficient.refresh_from_db()
-        self.assertEqual(insufficient.status, "draft")
+        self.assertEqual(insufficient.status, "posted")
+        self.assertEqual(StockMovement.objects.filter(
+            reference_no=insufficient.invoice_no,
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [insufficient.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 1)
+
+        insufficient.refresh_from_db()
+        self.assertEqual(insufficient.status, "posted")
         self.assertFalse(StockMovement.objects.filter(
             reference_no=insufficient.invoice_no,
         ).exists())
