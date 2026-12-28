@@ -57,7 +57,7 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
     setGoodsLines(current=>current.map((line,index)=>index===0&&!line.warehouse_id?{...line,warehouse_id:String(invoice.warehouse_id)}:line));
   },[invoice.id,invoice.invoice_type,invoice.party_id,invoice.branch_id,invoice.warehouse_id,partyType]);
   useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:"تعذر تحميل بيانات المقايضة."));},[load]);
-  const goodsTotal=useMemo(()=>goodsLines.reduce((sum,line)=>sum+(Number(line.quantity)||0)*(Number(line.unit_value)||0),0),[goodsLines]);
+  const goodsTotal=useMemo(()=>goodsLines.filter(line=>line.item_id).reduce((sum,line)=>sum+(Number(line.quantity)||0)*(Number(line.unit_value)||0),0),[goodsLines]);
   const cash=Number(cashAmount)||0;
   const exchangeTotal=cash+goodsTotal;
   const updateLine=(index:number,patch:Partial<GoodsLine>)=>setGoodsLines(old=>old.map((line,i)=>i===index?{...line,...patch}:line));
