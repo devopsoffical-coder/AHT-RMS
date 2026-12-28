@@ -312,6 +312,21 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.assertEqual(outside_range.status_code, 200)
         self.assertEqual(outside_range.data["rows"], [])
 
+    def test_detailed_settlement_report_marks_fully_settled_return(self):
+        create_return_settlement(
+            return_id=self.header.pk, cash_amount=Decimal("60.00"),
+            financial_account_id=self.account_id, goods_lines=[],
+            idempotency_key=f"report-full-settlement-{self.token}",
+        )
+        response = self._detailed_report({
+            "mode": "settlement", "date_from": "2026-12-01",
+            "date_to": "2026-12-01", "branch_id": str(self.branch.pk),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data["rows"]), 1)
+        self.assertEqual(response.data["rows"][0][8], "0.00")
+        self.assertEqual(response.data["rows"][0][9], "تمت التسوية")
+
     def test_detailed_settlement_report_reconciles_cash_goods_and_remaining_credit(self):
         settlement = create_return_settlement(
             return_id=self.header.pk, cash_amount=Decimal("10.00"),
