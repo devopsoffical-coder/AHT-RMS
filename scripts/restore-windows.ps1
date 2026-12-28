@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$DumpFile,
   [Parameter(Mandatory = $true)]
-  [string]$MediaFolder
+  [string]$MediaFolder,
+  [string]$Confirmation
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,7 +77,8 @@ if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the dump archive. Cu
 Write-Host "Backup preflight passed: database=$db; SHA-256=$actualHash; media files=$actualMediaCount"
 Write-Warning "RESTORE IS DESTRUCTIVE: the current database will be replaced and the media volume will be cleared."
 $requiredConfirmation = if ($legacyMedia) { "RESTORE LEGACY" } else { "RESTORE" }
-$confirmation = Read-Host "Type $requiredConfirmation to continue"
+if (-not $PSBoundParameters.ContainsKey("Confirmation")) { $Confirmation = Read-Host "Type $requiredConfirmation to continue" }
+$confirmation = $Confirmation
 if ($confirmation -cne $requiredConfirmation) {
   docker compose exec -T db sh -c "rm -f /tmp/aht-rms-restore.dump" | Out-Null
   throw "Restore cancelled. Current application data was not changed."
