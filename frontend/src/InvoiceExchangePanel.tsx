@@ -87,11 +87,11 @@ export default function InvoiceExchangePanel({invoice,items,onClose,onChanged}:P
     }catch(e){setError(e instanceof Error?e.message:"تعذر عكس المقايضة.");}
     finally{setBusy(false);}
   };
-  const validLines=goodsLines.filter(line=>line.item_id&&line.warehouse_id&&Number(line.quantity)>0&&Number(line.unit_value)>0);
-  const canSubmit=!busy&&exchangeTotal>0&&exchangeTotal<=Number(outstanding)+0.00001&&
-    (cash===0||!!accountId)&&goodsLines.every(line=>!line.item_id||(
-      !!line.warehouse_id&&Number(line.quantity)>0&&Number(line.unit_value)>0
-    ))&&validLines.length===goodsLines.filter(line=>line.item_id).length;
+  const goodsLinesValid=goodsLines.every(line=>!line.item_id
+    ? !line.unit_value.trim()
+    : !!line.warehouse_id&&Number(line.quantity)>0&&Number(line.unit_value)>0);
+  const canSubmit=!busy&&cash>=0&&exchangeTotal>0&&exchangeTotal<=Number(outstanding)+0.00001&&
+    (cash===0||!!accountId)&&goodsLinesValid;
   return <section className="panel">
     <div className="panel-head"><div><span className="eyebrow">GOODS & CASH EXCHANGE</span><h3>مقايضة الفاتورة {invoice.invoice_no}</h3><p>{invoice.invoice_type==="sales"?"استلام بضاعة من العميل مع تسوية نقدية اختيارية.":"تسليم بضاعة للمورد مع سداد نقدي اختياري."} · {invoice.party_name}</p></div><button className="secondary" onClick={onClose} disabled={busy}>إغلاق</button></div>
     {error&&<div className="alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
