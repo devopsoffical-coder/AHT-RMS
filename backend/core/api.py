@@ -579,19 +579,43 @@ class InvoiceCorrectionPreviewAPIView(APIView):
         column = "sales_invoice_id" if invoice_type == "sales" else "purchase_invoice_id"
         line_column = "sales_line_id" if invoice_type == "sales" else "purchase_line_id"
         price = "unit_price" if invoice_type == "sales" else "unit_cost"
-        rows = list(model.objects.filter(invoice_id=invoice_id).order_by("pk"))
+        rows = list(model.objects.filter(invoice_id=invoice_id).select_related("item").order_by("pk"))
         with connection.cursor() as cursor:
-            cursor.execute(f"SELECT id FROM invoice_corrections WHERE {column}=%s ORDER BY id DESC LIMIT 1", [invoice_id])
-            latest = cursor.fetchone()
+            cursor.execute(
+                f"SELECT id, reason, old_total, new_total, created_at FROM invoice_corrections "
+                f"WHERE {column}=%s ORDER BY id DESC LIMIT 50", [invoice_id],
+            )
+            headers = cursor.fetchall()
+            latest = headers[0] if headers else None
             effective = {}
             if latest:
                 cursor.execute(f"SELECT {line_column},new_quantity,new_unit_price FROM invoice_correction_lines WHERE correction_id=%s", [latest[0]])
                 effective = {r[0]: (r[1],r[2]) for r in cursor.fetchall()}
         lines = [{"line_id": row.pk, "quantity": str(effective.get(row.pk,(row.quantity,getattr(row,price)))[0]), price: str(effective.get(row.pk,(row.quantity,getattr(row,price)))[1])} for row in rows]
         try:
-            return Response(preview_posted_invoice_correction(invoice_type=invoice_type, invoice_id=invoice_id, lines=lines, reason="تحميل بيانات الفاتورة"))
+            result = preview_posted_invoice_correction(invoice_type=invoice_type, invoice_id=invoice_id, lines=lines, reason="تحميل بيانات الفاتورة")
         except (TypeError, ValueError, ValidationError) as exc:
             return _error(getattr(exc,"message",str(exc)))
+        history = {h[0]: {"id": h[0], "reason": h[1], "old_total": str(h[2]),
+                            "new_total": str(h[3]), "created_at": h[4], "lines": []} for h in headers}
+        if history:
+            names = {row.pk: row.item.name for row in rows}
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT correction_id, {line_column}, old_quantity, new_quantity, old_unit_price, new_unit_price "
+                    f"FROM invoice_correction_lines WHERE correction_id=ANY(%s) ORDER BY correction_id DESC, id",
+                    [list(history)],
+                )
+                for correction_id, line_id, old_qty, new_qty, old_price, new_price in cursor.fetchall():
+                    if old_qty != new_qty or old_price != new_price:
+                        history[correction_id]["lines"].append({
+                            "line_id": line_id, "item_name": names.get(line_id, ""),
+                            "old_quantity": str(old_qty), "new_quantity": str(new_qty),
+                            "old_unit_price": str(old_price), "new_unit_price": str(new_price),
+                        })
+        result["history"] = list(history.values())
+        result["history_limit"] = 50
+        return Response(result)
 
     def post(self, request, invoice_type, invoice_id):
         try:
