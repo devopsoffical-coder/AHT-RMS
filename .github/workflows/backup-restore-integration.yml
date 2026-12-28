@@ -32,12 +32,12 @@ jobs:
           docker compose exec -T db psql -U aht_rms -d aht_rms -v ON_ERROR_STOP=1 -c "UPDATE restore_ci_probe SET value='after-backup'; CREATE TABLE restore_ci_extra (id integer);"
           docker compose exec -T backend sh -c "printf 'after-backup' > /app/media/ci/probe.txt; printf 'stale' > /app/media/ci/stale.txt"
       - name: Restore selected snapshot
-        shell: pwsh
+        shell: bash
         run: |
-          $dump = Get-ChildItem $env:AHT_RMS_BACKUP_ROOT -Filter '*.dump' | Select-Object -First 1
-          $media = Get-ChildItem $env:AHT_RMS_BACKUP_ROOT -Directory -Filter 'media-*' | Select-Object -First 1
-          if (-not $dump -or -not $media) { throw 'Backup artifacts missing.' }
-          'RESTORE' | ./scripts/restore-windows.ps1 -DumpFile $dump.FullName -MediaFolder $media.FullName
+          dump=$(find "$AHT_RMS_BACKUP_ROOT" -maxdepth 1 -name '*.dump' -print -quit)
+          media=$(find "$AHT_RMS_BACKUP_ROOT" -maxdepth 1 -type d -name 'media-*' -print -quit)
+          test -n "$dump" && test -n "$media"
+          printf 'RESTORE\n' | pwsh -NoProfile -File ./scripts/restore-windows.ps1 -DumpFile "$dump" -MediaFolder "$media"
       - name: Verify restored database and media
         run: |
           test "$(docker compose exec -T db psql -U aht_rms -d aht_rms -Atc 'SELECT value FROM restore_ci_probe')" = "before-backup"
