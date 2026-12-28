@@ -210,6 +210,18 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         "inventory_checks": inventory,
         "inventory_feasible": not blocked,
         "blocking_reasons": ([f"الرصيد غير كافٍ للأصناف: {', '.join(blocked)}"] if blocked else []),
+        "posting_blocking_reasons": (
+            ([f"الرصيد غير كافٍ للأصناف: {', '.join(blocked)}"] if blocked else [])
+            + (["تصحيح تكلفة المشتريات غير متاح بعد؛ يلزم دعم إعادة تقييم المخزون المباع."]
+               if invoice_type == "purchase" and any(
+                   line["old_unit_price"] != line["new_unit_price"] for line in result_lines
+               ) else [])
+        ),
+        "posting_supported": not blocked and not (
+            invoice_type == "purchase" and any(
+                line["old_unit_price"] != line["new_unit_price"] for line in result_lines
+            )
+        ),
         "lines": result_lines,
         "has_changes": any(
             Decimal(line["quantity_delta"]) != ZERO
