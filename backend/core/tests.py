@@ -1570,6 +1570,37 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
 
 
+    def test_customer_credit_api_use_retry_is_idempotent_and_rejects_changed_payload(self):
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment",
+            amount="50.00", direction=1,
+            reference_no=f"API-CREDIT-OPEN-{self.token}",
+            idempotency_key=f"api-credit-open-{self.token}",
+        )
+        url = f"/api/customers/{self.customer.pk}/credit/"
+        payload = {
+            "operation": "use",
+            "amount": "20.00",
+            "document_reference": f"SALE-USE-{self.token}",
+            "idempotency_key": f"api-credit-use-{self.token}",
+        }
+        first = self.client.post(url, payload, format="json")
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(first.data, retry.data)
+        self.assertEqual(first.data["amount"], "20.00")
+        self.assertEqual(self.client.get(url).data["available_credit"], "30.00")
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(
+            customer=self.customer, transaction_type="purchase_use",
+            idempotency_key=payload["idempotency_key"],
+        ).count(), 1)
+        changed = self.client.post(
+            url, {**payload, "amount": "25.00"}, format="json",
+        )
+        self.assertEqual(changed.status_code, 400, changed.data)
+        self.assertEqual(self.client.get(url).data["available_credit"], "30.00")
+
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
             "return_type": "sales",
