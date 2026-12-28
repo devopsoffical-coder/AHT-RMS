@@ -934,6 +934,21 @@ def receive_supplier_credit_settlement(
     total_goods = ZERO
     seen = set()
     warehouses = {}
+    warehouse_ids = set()
+    for raw in goods_lines:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
+        try:
+            warehouse_ids.add(int(raw.get("warehouse_id")))
+        except (TypeError, ValueError, OverflowError):
+            raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
+    # Different suppliers can settle into the same warehouses. Always acquire
+    # warehouse locks in primary-key order to avoid reverse-order deadlocks.
+    for warehouse_id in sorted(warehouse_ids):
+        try:
+            warehouses[warehouse_id] = Warehouse.objects.select_for_update().get(pk=warehouse_id, is_active=True)
+        except Warehouse.DoesNotExist:
+            raise ValidationError("مخزن استلام البضاعة غير موجود أو غير نشط.")
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
@@ -957,11 +972,6 @@ def receive_supplier_credit_settlement(
             item = Item.objects.get(pk=item_id, is_active=True)
         except Item.DoesNotExist:
             raise ValidationError("الصنف البديل غير موجود أو غير نشط.")
-        if warehouse_id not in warehouses:
-            try:
-                warehouses[warehouse_id] = Warehouse.objects.select_for_update().get(pk=warehouse_id, is_active=True)
-            except Warehouse.DoesNotExist:
-                raise ValidationError("مخزن استلام البضاعة غير موجود أو غير نشط.")
         warehouse = warehouses[warehouse_id]
         line_amount = money(quantity * unit_cost)
         total_goods = money(total_goods + line_amount)
