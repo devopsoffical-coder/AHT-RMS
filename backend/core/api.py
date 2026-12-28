@@ -75,6 +75,18 @@ def _decimal(value, field):
     return result
 
 
+def _positive_identifier(value, field):
+    if isinstance(value, bool) or value is None:
+        raise ValidationError(f"معرف {field} غير صحيح.")
+    try:
+        numeric = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError(f"معرف {field} غير صحيح.")
+    if not numeric.is_finite() or numeric <= 0 or numeric != numeric.to_integral_value():
+        raise ValidationError(f"معرف {field} غير صحيح.")
+    return int(numeric)
+
+
 def _return_data(header):
     lines = []
     for line in header.lines.select_related("item").all().order_by("id"):
@@ -2099,8 +2111,8 @@ class PartySettlementsAPIView(APIView):
         try:
             data = request.data
             party_type = str(data.get("party_type", ""))
-            party_id = int(data.get("party_id"))
-            financial_account_id = int(data.get("financial_account_id"))
+            party_id = _positive_identifier(data.get("party_id"), "العميل أو المورد")
+            financial_account_id = _positive_identifier(data.get("financial_account_id"), "الحساب المالي")
             amount = _decimal(data.get("amount"), "المبلغ").quantize(Decimal("0.01"))
             settlement_date = date.fromisoformat(str(data.get("settlement_date") or date.today().isoformat()))
             payment_method = str(data.get("payment_method", ""))
@@ -2121,7 +2133,7 @@ class PartySettlementsAPIView(APIView):
 
             normalized = {}
             for item in allocations:
-                invoice_id = int(item.get("invoice_id"))
+                invoice_id = _positive_identifier(item.get("invoice_id"), "الفاتورة")
                 allocated = _decimal(item.get("amount"), "قيمة التوزيع").quantize(Decimal("0.01"))
                 if invoice_id <= 0 or allocated <= 0:
                     return _error("كل توزيع يجب أن يحتوي على فاتورة ومبلغ موجب.")
