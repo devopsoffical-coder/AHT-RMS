@@ -3,7 +3,7 @@ on:
   push:
     branches: [feature/full-ui-themes]
   pull_request:
-    paths: ["frontend/**"]
+    paths: ["frontend/**", ".github/workflows/theme-validation.yml"]
   workflow_dispatch:
 jobs:
   build-and-theme-smoke:
