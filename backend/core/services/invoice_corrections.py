@@ -371,6 +371,23 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
     warehouse = Warehouse.objects.select_for_update().get(pk=invoice.warehouse_id)
     if not warehouse.is_active or warehouse.branch_id != invoice.branch_id:
         raise ValidationError("مخزن الفاتورة غير نشط أو لا يتبع الفرع.")
+
+    # Stock may have changed while this transaction waited for the warehouse
+    # lock. Rebuild the preview under the same lock used by invoice posting so
+    # a cost-only revaluation cannot slip through after a concurrent stock issue.
+    locked_preview = preview_posted_invoice_correction(
+        invoice_type=invoice_type, invoice_id=invoice_id, lines=lines, reason=reason,
+    )
+    if locked_preview["correction_version"] != expected_version:
+        raise ValidationError("تغيرت الفاتورة بعد المعاينة؛ أعد المعاينة قبل الاعتماد.")
+    if not locked_preview["has_changes"]:
+        raise ValidationError("لا توجد تغييرات لاعتمادها.")
+    if not locked_preview["inventory_feasible"]:
+        raise ValidationError(locked_preview["blocking_reasons"])
+    if invoice_type == "purchase" and locked_preview["posting_blocking_reasons"]:
+        raise ValidationError(locked_preview["posting_blocking_reasons"])
+    preview = locked_preview
+
     with connection.cursor() as cursor:
         cursor.execute(
             """INSERT INTO invoice_corrections
