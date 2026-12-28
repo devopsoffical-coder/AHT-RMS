@@ -1008,7 +1008,10 @@ def receive_supplier_credit_settlement(
             return prior_audit.details["response"]
     if cash == ZERO and total_goods == ZERO:
         raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
-    total = money(cash + total_goods)
+    try:
+        total = money(cash + total_goods)
+    except InvalidOperation:
+        raise ValidationError("إجمالي البضاعة والنقد خارج النطاق المسموح.")
     already_applied = ZERO
     for suffix in (":goods", ":cash"):
         prior = SupplierBalanceTransaction.objects.filter(
