@@ -2859,3 +2859,47 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         draft.refresh_from_db()
         self.assertEqual(draft.total_amount, Decimal("30.00"))
         self.assertEqual(draft.lines.get().quantity, Decimal("2.000"))
+
+
+    def test_draft_purchase_invoice_can_be_edited_without_stock_or_supplier_ledger_changes(self):
+        supplier = Supplier.objects.create(
+            code=f"SUP-EDIT-{self.token}", name="مورد تعديل مسودة",
+        )
+        draft = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-EDIT-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 3, 1), status="draft", total_amount="20.00",
+        )
+        original_line = PurchaseInvoiceLine.objects.create(
+            invoice=draft, item=self.item, quantity="1.000", unit_cost="20.00",
+        )
+        payload = {
+            "party_id": supplier.pk,
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "invoice_date": "2026-03-06",
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "3.000",
+                "unit_cost": "12.50",
+            }],
+        }
+        response = self.client.put(
+            f"/api/invoice-management/purchase/{draft.pk}/",
+            payload, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        draft.refresh_from_db()
+        self.assertEqual(draft.invoice_date, date(2026, 3, 6))
+        self.assertEqual(draft.total_amount, Decimal("37.50000"))
+        edited_line = draft.lines.get()
+        self.assertNotEqual(edited_line.pk, original_line.pk)
+        self.assertEqual(edited_line.quantity, Decimal("3.000"))
+        self.assertEqual(edited_line.unit_cost, Decimal("12.50"))
+        self.assertFalse(StockMovement.objects.filter(reference_no=draft.invoice_no).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE purchase_invoice_id = %s",
+                [draft.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
