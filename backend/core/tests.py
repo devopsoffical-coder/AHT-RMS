@@ -2793,3 +2793,69 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             ).count(),
             2,
         )
+
+    def test_draft_sales_invoice_can_be_edited_but_posted_invoice_is_locked(self):
+        draft = SalesInvoice.objects.create(
+            invoice_no=f"SI-EDIT-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 3, 1), status="draft", total_amount="20.00",
+        )
+        original_line = SalesInvoiceLine.objects.create(
+            invoice=draft, item=self.item, quantity="1.000", unit_price="20.00",
+        )
+        payload = {
+            "party_id": self.customer.pk,
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "invoice_date": "2026-03-05",
+            "currency_code": "EGP",
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "2.000",
+                "unit_price": "15.00",
+            }],
+        }
+        response = self.client.put(
+            f"/api/invoice-management/sales/{draft.pk}/",
+            payload,
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        draft.refresh_from_db()
+        self.assertEqual(draft.invoice_date, date(2026, 3, 5))
+        self.assertEqual(draft.total_amount, Decimal("30.00"))
+        self.assertEqual(draft.status, "draft")
+        edited_line = draft.lines.get()
+        self.assertNotEqual(edited_line.pk, original_line.pk)
+        self.assertEqual(edited_line.quantity, Decimal("2.000"))
+        self.assertEqual(edited_line.unit_price, Decimal("15.00"))
+        self.assertFalse(StockMovement.objects.filter(reference_no=draft.invoice_no).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [draft.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
+        self.assertTrue(AuditLog.objects.filter(
+            entity_type="sales_invoice", entity_id=draft.pk, action="draft_updated",
+        ).exists())
+
+        draft.status = "posted"
+        draft.save(update_fields=["status"])
+        locked_payload = {
+            **payload,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "3.000",
+                "unit_price": "99.00",
+            }],
+        }
+        locked = self.client.put(
+            f"/api/invoice-management/sales/{draft.pk}/",
+            locked_payload,
+            format="json",
+        )
+        self.assertEqual(locked.status_code, 409, locked.data)
+        draft.refresh_from_db()
+        self.assertEqual(draft.total_amount, Decimal("30.00"))
+        self.assertEqual(draft.lines.get().quantity, Decimal("2.000"))
