@@ -81,19 +81,24 @@ def post_invoice(*, invoice_type: str, invoice_id: int, idempotency_key: str):
         raise ValidationError("مفتاح منع التكرار مستخدم في فاتورة أخرى.")
 
     expected_total = ZERO
+    seen_items = set()
     for line in lines:
+        if line.item_id in seen_items:
+            raise ValidationError("لا يمكن تكرار الصنف مرتين في الفاتورة نفسها.")
+        seen_items.add(line.item_id)
+        quantity = Decimal(line.quantity)
+        if quantity <= ZERO:
+            raise ValidationError("كمية الصنف يجب أن تكون أكبر من صفر.")
         price = Decimal(line.unit_price if invoice_type == "sales" else line.unit_cost)
         if price < ZERO:
             raise ValidationError("سعر وحدة الصنف لا يمكن أن يكون سالبًا.")
-        expected_total += Decimal(line.quantity) * price
+        expected_total += quantity * price
     expected_total = expected_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if Decimal(invoice.total_amount) != expected_total:
         raise ValidationError("إجمالي الفاتورة لا يطابق مجموع أسعار وكميات الأصناف.")
 
     for line in lines:
         quantity = Decimal(line.quantity)
-        if quantity <= ZERO:
-            raise ValidationError("كمية الصنف يجب أن تكون أكبر من صفر.")
         if invoice_type == "purchase":
             unit_cost = Decimal(line.unit_cost).quantize(FOUR_PLACES)
             if unit_cost < ZERO:
