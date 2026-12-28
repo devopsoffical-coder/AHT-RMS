@@ -1532,6 +1532,7 @@ class CustomerCreditAPIView(APIView):
         })
 
     def post(self, request, customer_id):
+        get_object_or_404(Customer, pk=customer_id)
         try:
             operation = request.data.get("operation")
             if operation == "use":
