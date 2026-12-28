@@ -1967,7 +1967,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(settled.status_code, 200, settled.data)
         row = next(row for row in settled.data["rows"] if row[0] == source_header.return_no)
         self.assertEqual([Decimal(value) for value in row[6:9]], [Decimal("10"), Decimal("10"), Decimal("16")])
-        self.assertEqual(row[9], "تمت التسوية")
+        self.assertEqual(row[9], "تسوية جزئية")
 
         # Exercise the public API boundary as well as the service-level idempotency.
         api_header = self.create_return(
