@@ -374,13 +374,15 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
 def reverse_invoice_exchange(*, exchange_id):
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT id,voucher_no,invoice_type,cash_amount,goods_amount,cash_settlement_id,status "
+            "SELECT id,voucher_no,invoice_type,cash_amount,goods_amount,cash_settlement_id,status,"
+            "sales_invoice_id,purchase_invoice_id "
             "FROM invoice_exchange_settlements WHERE id=%s FOR UPDATE", [exchange_id],
         )
         header = cursor.fetchone()
     if not header:
         raise ValidationError("مستند المقايضة غير موجود.")
-    exchange_id, voucher, invoice_type, cash, goods, cash_settlement_id, status = header
+    (exchange_id, voucher, invoice_type, cash, goods, cash_settlement_id, status,
+     sales_invoice_id, purchase_invoice_id) = header
     if status == "reversed":
         return _exchange_data(exchange_id)
     with connection.cursor() as cursor:
@@ -396,6 +398,27 @@ def reverse_invoice_exchange(*, exchange_id):
             "SELECT customer_id,supplier_id FROM invoice_exchange_settlements WHERE id=%s", [exchange_id]
         )
         customer_id, supplier_id = cursor.fetchone()
+
+    # Match invoice-exchange posting lock order: invoice, warehouses by ID,
+    # then items by ID. This serializes reversals with all stock issuances and
+    # prevents two multi-warehouse reversals from deadlocking in opposite order.
+    invoice_model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
+    invoice_id = sales_invoice_id if invoice_type == "sales" else purchase_invoice_id
+    if not invoice_id:
+        raise ValidationError("الفاتورة الأصلية للمقايضة غير موجودة.")
+    invoice_model.objects.select_for_update().get(pk=invoice_id)
+    warehouse_ids = sorted({row[2] for row in lines})
+    item_ids = sorted({row[1] for row in lines})
+    if warehouse_ids:
+        locked_warehouses = list(
+            Warehouse.objects.select_for_update().filter(pk__in=warehouse_ids).order_by("pk")
+        )
+        if len(locked_warehouses) != len(warehouse_ids):
+            raise ValidationError("أحد مخازن المقايضة لم يعد موجودًا.")
+    if item_ids:
+        locked_items = list(Item.objects.select_for_update().filter(pk__in=item_ids).order_by("pk"))
+        if len(locked_items) != len(item_ids):
+            raise ValidationError("أحد أصناف المقايضة لم يعد موجودًا.")
 
     for line_id, item_id, warehouse_id, quantity, unit_cost in lines:
         reversal_cost = unit_cost
