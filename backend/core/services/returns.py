@@ -982,8 +982,11 @@ def receive_supplier_credit_settlement(
         except Item.DoesNotExist:
             raise ValidationError("الصنف البديل غير موجود أو غير نشط.")
         warehouse = warehouses[warehouse_id]
-        line_amount = money(quantity * unit_cost)
-        total_goods = money(total_goods + line_amount)
+        try:
+            line_amount = money(quantity * unit_cost)
+            total_goods = money(total_goods + line_amount)
+        except InvalidOperation:
+            raise ValidationError("إجمالي تكلفة البضاعة البديلة خارج النطاق المسموح.")
         prepared.append((item, warehouse, quantity, unit_cost, line_amount))
 
     fingerprint_data = {
