@@ -144,6 +144,7 @@ function Restore-LocalSnapshot {
   if (-not $rollbackHealthy) { throw "Rollback restored database and media but the health check did not pass." }
 }
 
+$healthUrl = "http://localhost:$port/api/health/"
 $destructiveStarted = $false
 try {
   # Stop all application traffic before replacing the database. Keep the DB service up.
@@ -182,7 +183,7 @@ try {
 }
 catch {
   $restoreError = $_
-  Write-Error "Selected restore failed: $($restoreError.Exception.Message)"
+  Write-Warning "Selected restore failed: $($restoreError.Exception.Message)"
   if ($destructiveStarted) {
     Write-Warning "Starting automatic rollback from the verified safety snapshot..."
     try {
