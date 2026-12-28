@@ -2130,6 +2130,28 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         balance = self.client.get(url)
         self.assertEqual(balance.data["available_credit"], "0.00")
 
+    def test_supplier_credit_api_exact_settlement_retry_does_not_duplicate(self):
+        supplier = Supplier.objects.create(code=f"API-EXACT-{self.token}", name="API Exact Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="25.00",
+            direction=1, reference_no="API-EXACT-OPEN", idempotency_key=f"api-exact-seed-{self.token}",
+        )
+        payload = {
+            "operation": "use", "amount": "25.00",
+            "document_reference": "API-EXACT-SETTLE",
+            "idempotency_key": f"api-exact-use-{self.token}",
+        }
+        url = f"/api/suppliers/{supplier.pk}/credit/"
+        first = self.client.post(url, payload, format="json")
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(
+            supplier=supplier, transaction_type="settlement_use",
+            idempotency_key=payload["idempotency_key"],
+        ).count(), 1)
+        self.assertEqual(self.client.get(url).data["available_credit"], "0.00")
+
     def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
         tiers = [{
             "month_number": month, "value_type": "percent", "value": "10.0000"
