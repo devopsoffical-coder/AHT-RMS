@@ -558,6 +558,27 @@ class InvoiceCorrectionPreviewAPIView(APIView):
     """Read-only validation and impact preview for a posted invoice correction."""
     permission_classes = [RMSRolePermission]
 
+    def get(self, request, invoice_type, invoice_id):
+        if invoice_type not in ("sales", "purchase"):
+            return _error("نوع الفاتورة غير صحيح.")
+        model = SalesInvoiceLine if invoice_type == "sales" else PurchaseInvoiceLine
+        column = "sales_invoice_id" if invoice_type == "sales" else "purchase_invoice_id"
+        line_column = "sales_line_id" if invoice_type == "sales" else "purchase_line_id"
+        price = "unit_price" if invoice_type == "sales" else "unit_cost"
+        rows = list(model.objects.filter(invoice_id=invoice_id).order_by("pk"))
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT id FROM invoice_corrections WHERE {column}=%s ORDER BY id DESC LIMIT 1", [invoice_id])
+            latest = cursor.fetchone()
+            effective = {}
+            if latest:
+                cursor.execute(f"SELECT {line_column},new_quantity,new_unit_price FROM invoice_correction_lines WHERE correction_id=%s", [latest[0]])
+                effective = {r[0]: (r[1],r[2]) for r in cursor.fetchall()}
+        lines = [{"line_id": row.pk, "quantity": str(effective.get(row.pk,(row.quantity,getattr(row,price)))[0]), price: str(effective.get(row.pk,(row.quantity,getattr(row,price)))[1])} for row in rows]
+        try:
+            return Response(preview_posted_invoice_correction(invoice_type=invoice_type, invoice_id=invoice_id, lines=lines, reason="تحميل بيانات الفاتورة"))
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc,"message",str(exc)))
+
     def post(self, request, invoice_type, invoice_id):
         try:
             result = preview_posted_invoice_correction(
