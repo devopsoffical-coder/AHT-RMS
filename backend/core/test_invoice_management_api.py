@@ -1479,6 +1479,40 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).unit_cost, Decimal("4.50"))
 
+    def test_purchase_correction_stale_version_rejects_without_writes(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-stale-version-base"}, format="json",
+        ).status_code, 200)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        first = self.client.post(url, {
+            "reason": "First purchase correction",
+            "idempotency_key": "purchase-stale-version-first",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "4", "unit_cost": "4.50"}],
+        }, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        movements = StockMovement.objects.count()
+        stale = self.client.post(url, {
+            "reason": "Correction based on stale invoice",
+            "idempotency_key": "purchase-stale-version-second",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "3", "unit_cost": "4.50"}],
+        }, format="json")
+        self.assertEqual(stale.status_code, 409, stale.data)
+        self.assertEqual(self._stock_quantity(), stock)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger)
+        self.assertEqual(StockMovement.objects.count(), movements)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM invoice_corrections WHERE purchase_invoice_id = %s", [invoice_id])
+            self.assertEqual(cursor.fetchone()[0], 1)
+
     def test_purchase_cost_revaluation_rechecks_stock_after_preview(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
