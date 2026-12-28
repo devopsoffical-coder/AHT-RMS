@@ -590,3 +590,134 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(settlements_after, settlements_before)
         self.assertEqual(movements_after, movements_before)
 
+    def _stock_quantity(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COALESCE(SUM(quantity * direction),0) FROM stock_movements WHERE item_id=%s AND warehouse_id=%s",
+                [self.item.pk, self.warehouse.pk],
+            )
+            return Decimal(cursor.fetchone()[0])
+
+    def _party_ledger_balance(self, party_type, party_id):
+        column = "customer_id" if party_type == "customer" else "supplier_id"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT COALESCE(SUM(debit-credit),0) FROM invoice_party_ledger WHERE {column}=%s",
+                [party_id],
+            )
+            return Decimal(cursor.fetchone()[0])
+
+    def test_sales_invoice_exchange_receives_goods_and_cash_atomically_and_reverses(self):
+        purchase = self._create_purchase_invoice(quantity="10", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted_purchase = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "exchange-stock-source-001"}, format="json",
+        )
+        self.assertEqual(posted_purchase.status_code, 200, posted_purchase.data)
+
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        posted_sales = self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "exchange-sales-post-001"}, format="json",
+        )
+        self.assertEqual(posted_sales.status_code, 200, posted_sales.data)
+
+        stock_before = self._stock_quantity()
+        payload = {
+            "invoice_type": "sales", "invoice_id": sales.data["id"],
+            "cash_amount": "10.00", "financial_account_id": self.cash_account_id,
+            "payment_method": "cash", "idempotency_key": "sales-exchange-mixed-001",
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "1", "unit_value": "5.00",
+            }],
+        }
+        exchanged = self.client.post("/api/invoice-exchanges/", payload, format="json")
+        self.assertEqual(exchanged.status_code, 201, exchanged.data)
+        self.assertEqual(exchanged.data["cash_amount"], "10.00")
+        self.assertEqual(exchanged.data["goods_amount"], "5.00")
+        self.assertEqual(exchanged.data["total_amount"], "15.00")
+        self.assertEqual(self._stock_quantity(), stock_before + Decimal("1"))
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("25.00"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("10.00"))
+
+        retry = self.client.post("/api/invoice-exchanges/", payload, format="json")
+        self.assertEqual(retry.status_code, 201, retry.data)
+        self.assertEqual(retry.data["id"], exchanged.data["id"])
+        self.assertEqual(self._stock_quantity(), stock_before + Decimal("1"))
+        changed = dict(payload)
+        changed["cash_amount"] = "9.00"
+        self.assertEqual(self.client.post("/api/invoice-exchanges/", changed, format="json").status_code, 400)
+        reversed_result = self.client.post(
+            f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
+        )
+        self.assertEqual(reversed_result.status_code, 200, reversed_result.data)
+        self.assertEqual(reversed_result.data["status"], "reversed")
+        self.assertEqual(self._stock_quantity(), stock_before)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("40.00"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
+            self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
+
+    def test_purchase_invoice_exchange_pays_supplier_with_goods_and_reverses(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "purchase-exchange-post-001"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
+        stock_before = self._stock_quantity()
+        payload = {
+            "invoice_type": "purchase", "invoice_id": purchase.data["id"],
+            "cash_amount": "0", "idempotency_key": "purchase-exchange-goods-001",
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "1", "unit_value": "7.00",
+            }],
+        }
+        exchanged = self.client.post("/api/invoice-exchanges/", payload, format="json")
+        self.assertEqual(exchanged.status_code, 201, exchanged.data)
+        self.assertEqual(exchanged.data["goods_amount"], "7.00")
+        self.assertEqual(self._stock_quantity(), stock_before - Decimal("1"))
+        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("15.50"))
+        reversed_result = self.client.post(
+            f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
+        )
+        self.assertEqual(reversed_result.status_code, 200, reversed_result.data)
+        self.assertEqual(self._stock_quantity(), stock_before)
+        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("22.50"))
+
+    def test_invoice_exchange_rejects_over_settlement_and_fractional_item_ids(self):
+        purchase = self._create_purchase_invoice(quantity="4", unit_cost="5.00")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "exchange-validation-post-001"}, format="json",
+        )
+        self.assertEqual(posted.status_code, 200, posted.data)
+        base = {
+            "invoice_type": "purchase", "invoice_id": purchase.data["id"],
+            "cash_amount": "0", "idempotency_key": "exchange-over-limit-001",
+            "goods_lines": [{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                             "quantity": "1", "unit_value": "25.00"}],
+        }
+        before = self._stock_quantity()
+        self.assertEqual(self.client.post("/api/invoice-exchanges/", base, format="json").status_code, 400)
+        invalid = dict(base)
+        invalid["idempotency_key"] = "exchange-invalid-item-001"
+        invalid["goods_lines"] = [{"item_id": 1.5, "warehouse_id": self.warehouse.pk,
+                                   "quantity": "1", "unit_value": "2.00"}]
+        self.assertEqual(self.client.post("/api/invoice-exchanges/", invalid, format="json").status_code, 400)
+        self.assertEqual(self._stock_quantity(), before)
+
