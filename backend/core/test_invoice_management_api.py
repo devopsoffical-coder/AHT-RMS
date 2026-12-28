@@ -653,6 +653,14 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
         self.assertEqual(open_invoices.data[0]["outstanding"], "24.99")
+        exchange_report = self.client.get(
+            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2026-12-31&branch_id={self.branch.pk}"
+        )
+        self.assertEqual(exchange_report.status_code, 200, exchange_report.data)
+        self.assertEqual(len(exchange_report.data["rows"]), 1)
+        self.assertEqual(exchange_report.data["rows"][0][0], exchanged.data["voucher_no"])
+        self.assertEqual(exchange_report.data["rows"][0][3], SalesInvoice.objects.get(pk=sales.data["id"]).invoice_no)
+        self.assertEqual(exchange_report.data["rows"][0][7:9], ["10.00", "5.01"])
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("10.00"))
@@ -683,6 +691,11 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(reversed_result.status_code, 200, reversed_result.data)
         self.assertEqual(reversed_result.data["status"], "reversed")
+        reversed_report = self.client.get(
+            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2026-12-31&branch_id={self.branch.pk}"
+        )
+        self.assertEqual(reversed_report.status_code, 200, reversed_report.data)
+        self.assertEqual(reversed_report.data["rows"][0][9], "معكوسة")
         self.assertEqual(self._stock_quantity(), stock_before)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("40.00"))
         with connection.cursor() as cursor:
