@@ -7,7 +7,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from rest_framework.test import APITestCase
 
-from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoice, SalesInvoiceLine, PurchaseInvoice, ReturnHeader
+from .models import Branch, Customer, Item, Unit, Warehouse, Supplier, StockMovement, SalesInvoice, SalesInvoiceLine, PurchaseInvoice, PurchaseInvoiceLine, ReturnHeader
 
 
 class InvoiceManagementApiTests(APITestCase):
@@ -881,7 +881,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(missing_line.status_code, 400)
 
 
-    def test_purchase_correction_preview_blocks_stock_shortage_without_writes(self):
+    def test_purchase_correction_preview_checks_stock_without_writes(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
         posted = self.client.post(
@@ -889,7 +889,6 @@ class InvoiceManagementApiTests(APITestCase):
             {"idempotency_key": "correction-preview-purchase-post"}, format="json",
         )
         self.assertEqual(posted.status_code, 200, posted.data)
-        from .models import PurchaseInvoiceLine
         line = PurchaseInvoiceLine.objects.get(invoice_id=purchase.data["id"])
         before_stock = self._stock_quantity()
         before_ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
@@ -905,13 +904,28 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), before_ledger)
         self.assertEqual(PurchaseInvoice.objects.get(pk=purchase.data["id"]).total_amount, Decimal("22.50"))
 
+
+        sale = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "4", "unit_price": "10.00"}],
+        }, format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        sale_posted = self.client.post(
+            f"/api/invoice-management/sales/{sale.data['id']}/post/",
+            {"idempotency_key": "correction-preview-purchase-stock-consumed"}, format="json",
+        )
+        self.assertEqual(sale_posted.status_code, 200, sale_posted.data)
+        remaining = self._stock_quantity()
         blocked = self.client.post(url, {
             "reason": "تصحيح كمية الشراء بما يتجاوز المخزون",
-            "lines": [{"line_id": line.pk, "quantity": "0.001", "unit_cost": "4.50"}],
+            "lines": [{"line_id": line.pk, "quantity": "2", "unit_cost": "4.50"}],
         }, format="json")
         self.assertEqual(blocked.status_code, 200, blocked.data)
-        self.assertTrue(blocked.data["inventory_feasible"])
-        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertFalse(blocked.data["inventory_feasible"])
+        self.assertEqual(self._stock_quantity(), remaining)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), before_ledger)
 
     def test_sales_correction_preview_reports_excess_allocated_settlement(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
