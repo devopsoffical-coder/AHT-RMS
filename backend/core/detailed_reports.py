@@ -37,7 +37,13 @@ class DetailedReturnsReportAPIView(APIView):
                                COALESCE(SUM(rc.customer_due), 0),
                                COALESCE(rs.voucher_no, ''), COALESCE(rs.cash_amount, 0),
                                COALESCE(rs.goods_amount, 0),
-                               COALESCE(rs.remaining_credit, SUM(rc.customer_due), 0)
+                               COALESCE(rs.remaining_credit, SUM(rc.customer_due), 0),
+                               CASE
+                                 WHEN rs.id IS NULL THEN 'لم تتم التسوية'
+                                 WHEN rs.status = 'reversed' THEN 'معكوسة'
+                                 WHEN rs.remaining_credit > 0 THEN 'تسوية جزئية'
+                                 ELSE 'تمت التسوية'
+                               END
                         FROM return_headers h
                         JOIN customers c ON c.id=h.customer_id
                         JOIN branches b ON b.id=h.branch_id
@@ -53,7 +59,7 @@ class DetailedReturnsReportAPIView(APIView):
                     """, [start, start, end, end, branch, branch])
                     data = cursor.fetchall()
                 columns = ["رقم المرتجع", "تاريخ الطلب", "العميل", "الفرع", "الاستحقاق", "سند التسوية", "نقدية", "بضاعة", "المتبقي من الاستحقاق", "حالة التسوية"]
-                rows = [list(row) + ["تمت التسوية" if row[5] else "لم تتم التسوية"] for row in data]
+                rows = [list(row) for row in data]
             elif mode == "invoice-exchange":
                 with connection.cursor() as cursor:
                     cursor.execute("""
