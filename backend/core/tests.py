@@ -1330,6 +1330,19 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
                 self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
 
+    def test_supplier_barter_rejects_overflowing_item_identifier_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"BAD-ID-{self.token}", name="Invalid item supplier")
+        key = f"bad-item-{self.token}"
+        with self.assertRaisesMessage(ValidationError, "بيانات الصنف أو المخزن"):
+            receive_supplier_credit_settlement(
+                supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                financial_account_id=None, document_reference=f"BAD-ID-{self.token}",
+                idempotency_key=key,
+                goods_lines=[{"item_id": float("inf"), "warehouse_id": self.warehouse.pk,
+                              "quantity": "1", "unit_cost": "1"}])
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_sums_credit_beyond_single_transaction_range(self):
         supplier = Supplier.objects.create(code=f"CREDIT-{self.token}", name="Credit range supplier")
         for index in (1, 2):
