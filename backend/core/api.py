@@ -479,6 +479,8 @@ class InvoiceManagementAPIView(APIView):
             lines_data = data.get("lines") or []
             if not isinstance(lines_data, list) or not lines_data:
                 return _error("أضف صنفًا واحدًا على الأقل للفاتورة.")
+            if any(not isinstance(entry, dict) for entry in lines_data):
+                return _error("بيانات أحد أصناف الفاتورة غير صحيحة.")
             if kind == "sales":
                 party = get_object_or_404(Customer, pk=data.get("customer_id"), is_active=True)
                 model, line_model = SalesInvoice, SalesInvoiceLine
