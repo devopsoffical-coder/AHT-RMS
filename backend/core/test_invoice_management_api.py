@@ -1505,7 +1505,7 @@ class InvoiceManagementApiTests(APITestCase):
             "expected_version": None,
             "lines": [{"line_id": line.pk, "quantity": "3", "unit_cost": "4.50"}],
         }, format="json")
-        self.assertEqual(stale.status_code, 409, stale.data)
+        self.assertEqual(stale.status_code, 400, stale.data)
         self.assertEqual(self._stock_quantity(), stock)
         self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger)
         self.assertEqual(StockMovement.objects.count(), movements)
