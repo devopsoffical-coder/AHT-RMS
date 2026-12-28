@@ -54,7 +54,7 @@ jobs:
           $dump = Get-ChildItem -LiteralPath $env:AHT_RMS_BACKUP_ROOT -Filter "aht-rms-*.dump" -File |
             Sort-Object LastWriteTimeUtc | Select-Object -First 1
           if ($null -eq $dump) { throw "Selected test backup could not be located." }
-          $timestamp = [regex]::Match($dump.Name, '\\d{8}-\\d{6}-\\d{3}').Value
+          $timestamp = [regex]::Match($dump.Name, '\d{8}-\d{6}-\d{3}').Value
           if (-not $timestamp) { throw "Selected test backup filename is invalid." }
           $media = Join-Path $env:AHT_RMS_BACKUP_ROOT "media-$timestamp"
           if (-not (Test-Path -LiteralPath $media -PathType Container)) { throw "Selected test media backup could not be located." }
