@@ -162,8 +162,7 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
                 raise ValidationError("اختر حساب خزينة أو بنك نشطًا بالجنيه المصري.")
             if invoice_type == "purchase":
                 cursor.execute(
-                    "SELECT opening_balance + COALESCE((SELECT SUM(t.direction*t.amount) FROM financial_account_transactions t WHERE t.account_id=a.id),0) "
-                    "FROM financial_accounts a WHERE a.id=%s",
+                    "SELECT balance FROM v_financial_account_balances WHERE account_id=%s",
                     [account_id],
                 )
                 balance = cursor.fetchone()
@@ -415,8 +414,8 @@ def reverse_invoice_exchange(*, exchange_id):
                 )
                 if ptype == "customer":
                     cursor.execute(
-                        "SELECT opening_balance + COALESCE((SELECT SUM(t.direction*t.amount) FROM financial_account_transactions t WHERE t.account_id=a.id),0) "
-                        "FROM financial_accounts a WHERE a.id=%s", [account_id],
+                        "SELECT balance FROM v_financial_account_balances WHERE account_id=%s",
+                        [account_id],
                     )
                     balance = cursor.fetchone()
                     if not balance or Decimal(balance[0]) < Decimal(amount):
