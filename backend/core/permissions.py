@@ -24,7 +24,13 @@ class RMSRolePermission(BasePermission):
                 required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
         elif path.startswith("/api/invoices/") or path.startswith("/api/invoice-management/"):
             if path.startswith("/api/invoice-management/") and path.rstrip("/") != "/api/invoice-management":
-                invoice_type = path.rstrip("/").split("/")[-3] if path.rstrip("/").endswith(("/post", "/cancel")) else ""
+                segments = path.rstrip("/").split("/")
+                if segments[-1] in ("post", "cancel"):
+                    invoice_type = segments[-2]
+                elif len(segments) >= 4 and segments[-1].isdigit():
+                    invoice_type = segments[-2]
+                else:
+                    invoice_type = ""
             else:
                 invoice_type = request.query_params.get("type", "sales") if method == "GET" else request.data.get("invoice_type", "")
             model = {"sales": "salesinvoice", "purchase": "purchaseinvoice"}.get(invoice_type)
