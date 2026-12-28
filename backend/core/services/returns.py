@@ -987,6 +987,8 @@ def receive_supplier_credit_settlement(
             total_goods = money(total_goods + line_amount)
         except InvalidOperation:
             raise ValidationError("إجمالي تكلفة البضاعة البديلة خارج النطاق المسموح.")
+        if line_amount <= ZERO:
+            raise ValidationError("قيمة بند البضاعة البديلة أقل من دقة العملة المسموح بها.")
         prepared.append((item, warehouse, quantity, unit_cost, line_amount))
 
     fingerprint_data = {
