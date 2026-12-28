@@ -2,7 +2,11 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
-$backupRoot = Join-Path (Get-Location) "backups"
+$backupRoot = if ($env:AHT_RMS_BACKUP_ROOT -and $env:AHT_RMS_BACKUP_ROOT.Trim()) {
+  [Environment]::ExpandEnvironmentVariables($env:AHT_RMS_BACKUP_ROOT.Trim())
+} else {
+  "E:\المرتجعات\AHT-RMS-BACKUP"
+}
 New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
 
 if (-not (Test-Path ".env" -PathType Leaf)) { throw "Missing .env file. Configure the application before taking a backup." }
@@ -36,6 +40,10 @@ try {
 
   docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
   if ($LASTEXITCODE -ne 0) { throw "PostgreSQL custom-format backup failed." }
+
+  # Validate that PostgreSQL can read the archive before copying or accepting it.
+  docker compose exec -T db pg_restore --list "/tmp/$dumpName" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the generated backup archive." }
 
   docker compose cp "db:/tmp/$dumpName" $dumpPath
   if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump from PostgreSQL container." }
