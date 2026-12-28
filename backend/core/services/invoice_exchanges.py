@@ -144,12 +144,9 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
             raise ValidationError("لا يمكن تكرار الصنف أكثر من مرة في مستند المقايضة.")
         seen.add(item_id)
         quantity = _decimal(raw.get("quantity"), "الكمية")
-        unit_value = _decimal(raw.get("unit_value"), "قيمة وحدة البضاعة")
+        unit_value = _decimal(raw.get("unit_value"), "قيمة وحدة البضاعة").quantize(CENT, rounding=ROUND_HALF_UP)
         if quantity <= 0 or quantity != quantity.quantize(Decimal("0.001")) or unit_value <= 0:
-            raise ValidationError("الكمية يجب أن تكون موجبة حتى 3 منازل، وقيمة الوحدة أكبر من صفر.")
-        if unit_value != unit_value.quantize(CENT):
-            raise ValidationError("قيمة الوحدة يجب ألا تتجاوز منزلتين عشريتين.")
-        unit_value = unit_value.quantize(CENT)
+            raise ValidationError("الكمية يجب أن تكون موجبة حتى 3 منازل، وقيمة الوحدة أكبر من صفر بعد التقريب لأقرب قرش.")
         line_total = (quantity * unit_value).quantize(CENT, rounding=ROUND_HALF_UP)
         goods_total += line_total
         normalized.append({
