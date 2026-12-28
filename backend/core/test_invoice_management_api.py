@@ -1268,12 +1268,12 @@ class InvoiceManagementApiTests(APITestCase):
             f"/api/invoice-management/purchase/{invoice_id}/correction-preview/"
         )
         self.assertEqual(second_preview.status_code, 200, second_preview.data)
-        self.assertEqual(second_preview.data["correction_version"], 1)
+        self.assertEqual(second_preview.data["correction_version"], first.data["correction_id"])
         self.assertEqual(second_preview.data["lines"][0]["new_unit_price"], "6.00")
         second = self.client.post(url, {
             "reason": "Second verified cost correction",
             "idempotency_key": "purchase-sequential-revalue-two",
-            "expected_version": 1,
+            "expected_version": first.data["correction_id"],
             "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "7.00"}],
         }, format="json")
         self.assertEqual(second.status_code, 200, second.data)
