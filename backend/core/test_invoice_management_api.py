@@ -943,6 +943,32 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(self._stock_quantity(), before_stock)
         self.assertEqual(self._party_ledger_balance("supplier", supplier.pk), before_ledger)
 
+    def test_correction_document_schema_preserves_immutable_audit(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=purchase.data["id"])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO invoice_corrections
+                (purchase_invoice_id, idempotency_key, payload_fingerprint, reason, old_total, new_total)
+                VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+            """, [purchase.data["id"], "schema-audit-test", "a" * 64,
+                    "اختبار سجل التصحيح", Decimal("22.50"), Decimal("18.00")])
+            correction_id = cursor.fetchone()[0]
+            cursor.execute("""
+                INSERT INTO invoice_correction_lines
+                (correction_id, purchase_line_id, old_quantity, new_quantity, old_unit_price, new_unit_price)
+                VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+            """, [correction_id, line.pk, 5, 4, Decimal("4.50"), Decimal("4.50")])
+            correction_line_id = cursor.fetchone()[0]
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("UPDATE invoice_corrections SET reason = 'changed' WHERE id = %s", [correction_id])
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("DELETE FROM invoice_correction_lines WHERE id = %s", [correction_line_id])
+        self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("5"))
+
     def test_purchase_correction_preview_checks_stock_without_writes(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
