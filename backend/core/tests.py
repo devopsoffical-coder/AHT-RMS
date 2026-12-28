@@ -87,6 +87,29 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_negative_purchase_cost_cannot_post_stock_or_party_ledger(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"NEG-{self.token}", name="Supplier")
+        invoice = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-NEG-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 1), status="draft", total_amount="0.00",
+        )
+        PurchaseInvoiceLine.objects.create(
+            invoice=invoice, item=self.item, quantity="1.000", unit_cost="-7.50",
+        )
+        with self.assertRaisesMessage(ValidationError, "لا يمكن أن تكون سالبة"):
+            post_invoice(invoice_type="purchase", invoice_id=invoice.pk,
+                         idempotency_key=f"negative-cost-{self.token}")
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, "draft")
+        self.assertFalse(StockMovement.objects.filter(reference_no=invoice.invoice_no).exists())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE purchase_invoice_id = %s",
+                           [invoice.pk])
+            self.assertEqual(cursor.fetchone()[0], 0)
+
     def test_sales_and_purchase_invoice_posting_is_atomic_and_idempotent(self):
         from .services.invoices import post_invoice
 
