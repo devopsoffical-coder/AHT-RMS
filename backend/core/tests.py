@@ -1294,7 +1294,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
                        financial_account_id=None, document_reference=f"TOTAL-{self.token}",
                        idempotency_key=f"total-{self.token}")
-        for quantity, unit_cost in (("1e20", "1e20"), ("1e15", "1e10")):
+        for quantity, unit_cost in (("1e20", "1e20"), ("1e20", "1e6")):
             with self.subTest(quantity=quantity, unit_cost=unit_cost):
                 goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
                          "quantity": quantity, "unit_cost": unit_cost}
