@@ -436,6 +436,13 @@ def reverse_invoice_exchange(*, exchange_id):
         locked_items = list(Item.objects.select_for_update().filter(pk__in=item_ids).order_by("pk"))
         if len(locked_items) != len(item_ids):
             raise ValidationError("أحد أصناف المقايضة لم يعد موجودًا.")
+    stock_lock_keys = sorted(
+        f"exchange-stock:{warehouse_id}:{item_id}"
+        for _, item_id, warehouse_id, _, _ in lines
+    )
+    with connection.cursor() as cursor:
+        for lock_key in stock_lock_keys:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [lock_key])
 
     for line_id, item_id, warehouse_id, quantity, unit_cost in lines:
         reversal_cost = unit_cost
