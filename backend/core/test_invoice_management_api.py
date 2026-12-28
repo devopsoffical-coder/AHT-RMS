@@ -879,6 +879,14 @@ class InvoiceManagementApiTests(APITestCase):
             "reason": payload["reason"], "lines": [],
         }, format="json")
         self.assertEqual(missing_line.status_code, 400)
+        for quantity, price in (("1.0001", "20.00"), ("1", "20.001"), ("100000000000", "1.00")):
+            with self.subTest(quantity=quantity, price=price):
+                invalid = self.client.post(url, {
+                    "reason": payload["reason"],
+                    "lines": [{"line_id": line_id, "quantity": quantity, "unit_price": price}],
+                }, format="json")
+                self.assertEqual(invalid.status_code, 400, invalid.data)
+
 
 
     def test_purchase_correction_preview_checks_stock_without_writes(self):
