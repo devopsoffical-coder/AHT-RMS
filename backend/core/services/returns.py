@@ -907,7 +907,13 @@ def receive_supplier_credit_settlement(
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
     if not document_reference.strip() or len(document_reference.strip()) > 45:
         raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
-    cash = money(Decimal(cash_amount))
+    try:
+        raw_cash = Decimal(str(cash_amount))
+        if not raw_cash.is_finite():
+            raise InvalidOperation
+        cash = money(raw_cash)
+    except (TypeError, ValueError, InvalidOperation):
+        raise ValidationError("المبلغ النقدي غير صحيح.")
     if cash < ZERO:
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
     if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
