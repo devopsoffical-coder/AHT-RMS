@@ -702,6 +702,59 @@ class InvoiceManagementApiTests(APITestCase):
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("0.00"))
 
+    def test_sales_invoice_exchange_reversal_is_blocked_after_received_goods_are_sold(self):
+        purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        posted_purchase = self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "exchange-reversal-stock-source-001"}, format="json",
+        )
+        self.assertEqual(posted_purchase.status_code, 200, posted_purchase.data)
+
+        def post_sale(key):
+            sale = self.client.post("/api/invoice-management/", {
+                "invoice_type": "sales", "invoice_date": "2026-12-21",
+                "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+                "customer_id": self.customer.pk,
+                "lines": [{"item_id": self.item.pk, "quantity": "1", "unit_price": "20.00"}],
+            }, format="json")
+            self.assertEqual(sale.status_code, 201, sale.data)
+            posted = self.client.post(
+                f"/api/invoice-management/sales/{sale.data['id']}/post/",
+                {"idempotency_key": key}, format="json",
+            )
+            self.assertEqual(posted.status_code, 200, posted.data)
+            return sale
+
+        original_sale = post_sale("exchange-reversal-original-sale-001")
+        exchanged = self.client.post("/api/invoice-exchanges/", {
+            "invoice_type": "sales", "invoice_id": original_sale.data["id"],
+            "cash_amount": "0", "idempotency_key": "exchange-reversal-stock-only-001",
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "1", "unit_value": "5.00",
+            }],
+        }, format="json")
+        self.assertEqual(exchanged.status_code, 201, exchanged.data)
+        self.assertEqual(self._stock_quantity(), Decimal("1"))
+
+        post_sale("exchange-reversal-consume-received-stock-001")
+        stock_before_reverse = self._stock_quantity()
+        self.assertEqual(stock_before_reverse, Decimal("0"))
+        movement_count_before = StockMovement.objects.count()
+
+        reversal = self.client.post(
+            f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
+        )
+        self.assertEqual(reversal.status_code, 400, reversal.data)
+        self.assertIn("رصيد البضاعة المستلمة", str(reversal.data))
+        self.assertEqual(self._stock_quantity(), stock_before_reverse)
+        self.assertEqual(StockMovement.objects.count(), movement_count_before)
+        self.assertEqual(
+            self.client.get(f"/api/invoice-exchanges/?invoice_type=sales&invoice_id={original_sale.data['id']}").data[0]["status"],
+            "posted",
+        )
+
     def test_purchase_invoice_exchange_pays_supplier_with_goods_and_cash_and_reverses(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
