@@ -275,7 +275,6 @@ def _purchase_cost_revaluation_block_reason(*, invoice_id, line_id, warehouse_id
                      JOIN invoice_corrections c ON c.id = l.correction_id
                      WHERE c.purchase_invoice_id = %s AND l.purchase_line_id = %s
                        AND m.idempotency_key IN (
-                         'invoice-correction:' || c.id::text || ':line:' || l.purchase_line_id::text,
                          'invoice-correction:' || c.id::text || ':line:' || l.purchase_line_id::text || ':revalue-in',
                          'invoice-correction:' || c.id::text || ':line:' || l.purchase_line_id::text || ':revalue-out'
                        )
