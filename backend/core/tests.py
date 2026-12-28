@@ -2347,7 +2347,7 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"mixed-price-post-{self.token}")
         correct_posted_return(return_id=header.pk, changes={
-            str(line.pk): {"original_unit_price": "30.00"},
+            line.pk: {"original_unit_price": "30.00"},
         }, reason="تصحيح سعر المرتجع", actor_id=123,
             request_key=f"mixed-price-{self.token}")
         pieces[0].refresh_from_db()
