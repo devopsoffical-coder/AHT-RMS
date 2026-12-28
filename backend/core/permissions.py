@@ -15,7 +15,11 @@ class RMSRolePermission(BasePermission):
         method = request.method.upper()
         required = None
 
-        if path.startswith("/api/dashboard/") or path.startswith("/api/reports/"):
+        if path == "/api/reports/returns/detailed/" and request.query_params.get("mode") == "invoice-exchange":
+            # This report contains both sales and purchase financial documents.
+            # A returns-only role must not gain access through the shared reports URL.
+            return user.has_perm("core.view_salesinvoice") and user.has_perm("core.view_purchaseinvoice")
+        elif path.startswith("/api/dashboard/") or path.startswith("/api/reports/"):
             required = "core.view_returnheader"
         elif path.startswith("/api/returns/"):
             if path.rstrip("/") == "/api/returns" and method == "POST":
