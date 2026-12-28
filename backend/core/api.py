@@ -32,6 +32,7 @@ from .services.returns import (
 from .services.return_settlements import create_return_settlement, get_return_settlement
 from .services.return_corrections import correct_posted_return, correct_posted_return_piece_set
 from .services.invoice_exchanges import create_invoice_exchange, reverse_invoice_exchange, list_invoice_exchanges
+from .services.invoice_corrections import preview_posted_invoice_correction
 
 
 def _error(message, status=400):
@@ -551,6 +552,23 @@ class InvoiceManagementAPIView(APIView):
             }, status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", "راجع بيانات الفاتورة والأصناف والأسعار."))
+
+
+class InvoiceCorrectionPreviewAPIView(APIView):
+    """Read-only validation and impact preview for a posted invoice correction."""
+    permission_classes = [RMSRolePermission]
+
+    def post(self, request, invoice_type, invoice_id):
+        try:
+            result = preview_posted_invoice_correction(
+                invoice_type=invoice_type,
+                invoice_id=invoice_id,
+                lines=request.data.get("lines"),
+                reason=request.data.get("reason", ""),
+            )
+            return Response(result)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
 
 
 class InvoiceDraftActionAPIView(APIView):
