@@ -857,6 +857,37 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertFalse(unchanged.data["has_changes"])
         self.assertEqual(unchanged.data["total_delta"], "0.00")
 
+        # Simulate an existing immutable correction document and verify the
+        # next preview uses its snapshot, not the original posted invoice.
+        line = SalesInvoiceLine.objects.get(invoice=invoice)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO invoice_corrections
+                (sales_invoice_id, idempotency_key, payload_fingerprint, reason, old_total, new_total)
+                VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+            """, [invoice.pk, "preview-snapshot-test", "b" * 64,
+                  "تصحيح أول للمراجعة", Decimal("40.00"), Decimal("15.00")])
+            correction_id = cursor.fetchone()[0]
+            cursor.execute("""
+                INSERT INTO invoice_correction_lines
+                (correction_id, sales_line_id, old_quantity, new_quantity, old_unit_price, new_unit_price)
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """, [correction_id, line.pk, 2, 1, 20, 15])
+        subsequent = self.client.post(
+            f"/api/invoice-management/sales/{invoice.pk}/correction-preview/",
+            {"reason": "تصحيح ثان بعد مراجعة المستند",
+             "lines": [{"line_id": line.pk, "quantity": "1", "unit_price": "12.00"}]},
+            format="json",
+        )
+        self.assertEqual(subsequent.status_code, 200, subsequent.data)
+        self.assertEqual(subsequent.data["correction_version"], correction_id)
+        self.assertEqual(subsequent.data["old_total"], "15.00")
+        self.assertEqual(subsequent.data["new_total"], "12.00")
+        self.assertEqual(subsequent.data["total_delta"], "-3.00")
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
+
+
 
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
