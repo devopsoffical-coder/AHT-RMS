@@ -278,6 +278,10 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice_type="sales", invoice_id=insufficient.pk,
             idempotency_key=f"sales-low-{self.token}",
         )
+        post_invoice(
+            invoice_type="sales", invoice_id=insufficient.pk,
+            idempotency_key=f"sales-low-{self.token}",
+        )
         insufficient.refresh_from_db()
         self.assertEqual(insufficient.status, "posted")
         self.assertEqual(StockMovement.objects.filter(reference_no=insufficient.invoice_no).count(), 1)
