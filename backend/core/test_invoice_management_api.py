@@ -1008,6 +1008,47 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(Decimal(history[0]["lines"][0]["new_quantity"]), Decimal("2"))
         self.assertEqual(SalesInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("2"))
 
+    def test_sales_correction_return_uses_invoice_cost_not_later_receipt_cost(self):
+        from .models import StockMovement
+        first_purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.00")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{first_purchase.data['id']}/post/",
+            {"idempotency_key": "return-cost-first-receipt"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(sales.status_code, 201, sales.data)
+        invoice_id = sales.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{invoice_id}/post/",
+            {"idempotency_key": "return-cost-base-sale"}, format="json",
+        ).status_code, 200)
+        line = SalesInvoiceLine.objects.get(invoice_id=invoice_id)
+        original_cost = line.original_unit_cost
+        self.assertEqual(original_cost, Decimal("4.00"))
+        later_purchase = self._create_purchase_invoice(quantity="2", unit_cost="10.00")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{later_purchase.data['id']}/post/",
+            {"idempotency_key": "return-cost-later-receipt"}, format="json",
+        ).status_code, 200)
+        result = self.client.post(
+            f"/api/invoice-management/sales/{invoice_id}/correction-post/",
+            {"reason": "إرجاع كمية بعد توريد بتكلفة مختلفة",
+             "idempotency_key": "return-cost-correction", "expected_version": None,
+             "lines": [{"line_id": line.pk, "quantity": "1", "unit_price": "20.00"}]},
+            format="json",
+        )
+        self.assertEqual(result.status_code, 200, result.data)
+        movement = StockMovement.objects.get(
+            idempotency_key=f"invoice-correction:{result.data['correction_id']}:line:{line.pk}"
+        )
+        self.assertEqual(movement.direction, 1)
+        self.assertEqual(movement.unit_cost, original_cost)
+
     def test_sales_correction_restores_cost_when_stock_was_exhausted(self):
         from .models import StockMovement
         purchase = self._create_purchase_invoice(quantity="2", unit_cost="4.50")
