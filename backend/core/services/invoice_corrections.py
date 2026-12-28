@@ -106,7 +106,11 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         # Reject silent rounding so preview and any future posting use identical values.
         if quantity >= Decimal("100000000000") or price >= Decimal("1000000000000"):
             raise ValidationError("الكمية أو السعر يتجاوز الحد المسموح به.")
-        if quantity != quantity.quantize(Decimal("0.001")) or price != price.quantize(MONEY):
+        try:
+            valid_precision = quantity == quantity.quantize(Decimal("0.001")) and price == price.quantize(MONEY)
+        except InvalidOperation:
+            valid_precision = False
+        if not valid_precision:
             raise ValidationError("الكمية تقبل 3 منازل عشرية والسعر منزلتين عشريتين فقط.")
         prepared[line_id] = (quantity, price)
 
