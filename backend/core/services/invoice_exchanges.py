@@ -221,7 +221,16 @@ def create_invoice_exchange(*, invoice_type, invoice_id, cash_amount="0",
             [invoice.pk],
         )
         goods_already = Decimal(cursor.fetchone()[0])
-    outstanding = Decimal(invoice.total_amount) - cash_already - goods_already
+        # The invoice is already locked; read the latest effective total before
+        # authorizing another exchange against its remaining balance.
+        cursor.execute(
+            f"SELECT new_total FROM invoice_corrections WHERE {allocation_column}=%s "
+            "ORDER BY id DESC LIMIT 1",
+            [invoice.pk],
+        )
+        correction = cursor.fetchone()
+    effective_total = Decimal(correction[0]) if correction else Decimal(invoice.total_amount)
+    outstanding = effective_total - cash_already - goods_already
     if total > outstanding:
         raise ValidationError(f"إجمالي المقايضة يتجاوز المتبقي على الفاتورة ({outstanding.quantize(CENT)} جنيه).")
 
