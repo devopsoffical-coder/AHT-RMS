@@ -915,6 +915,11 @@ class InvoiceManagementApiTests(APITestCase):
                                    "quantity": "1", "unit_value": "2.00"}]
         self.assertEqual(self.client.post("/api/invoice-exchanges/", invalid, format="json").status_code, 400)
         self.assertEqual(self._stock_quantity(), before)
+        supplier_id = PurchaseInvoice.objects.get(pk=purchase.data["id"]).supplier_id
+        self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("20.00"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM invoice_exchange_settlements WHERE purchase_invoice_id=%s", [purchase.data["id"]])
+            self.assertEqual(cursor.fetchone()[0], 0)
         wrong_account_type = dict(base)
         wrong_account_type.update({
             "idempotency_key": "exchange-wrong-account-method-001",
