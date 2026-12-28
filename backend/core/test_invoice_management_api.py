@@ -1645,3 +1645,15 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(preview.data["excess_settlement_credit"], "20.00")
         self.assertEqual(self._stock_quantity(), before_stock)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger)
+        payload = {"reason": "تخفيض قيمة الفاتورة بعد التسوية", "idempotency_key": "correction-after-partial-payment", "expected_version": None,
+                   "lines": [{"line_id": line.pk, "quantity": "1", "unit_price": "10.00"}]}
+        url = f"/api/invoice-management/sales/{sales.data['id']}/correction-post/"
+        posted = self.client.post(url, payload, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+        self.assertEqual(self._stock_quantity(), before_stock + 1)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger - 30)
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertTrue(retry.data["idempotent"])
+        self.assertEqual(self._stock_quantity(), before_stock + 1)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), before_ledger - 30)
