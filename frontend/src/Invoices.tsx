@@ -20,7 +20,11 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const money = (v: string) => new Intl.NumberFormat("ar-EG", { style:"currency", currency:"EGP" }).format(Number(v || 0));
 const defaultInvoicePrice = (item: Option | undefined, kind: "sales" | "purchase") => {
   const value = kind === "sales" ? item?.default_sale_price : item?.default_cost_price;
-  return value == null ? "" : Number(value).toFixed(2);
+  if (value == null) return "";
+  const numeric = Number(value);
+  return Number.isFinite(numeric)
+    ? (Math.round((numeric + Number.EPSILON) * 100) / 100).toFixed(2)
+    : "";
 };
 
 export default function Invoices() {
