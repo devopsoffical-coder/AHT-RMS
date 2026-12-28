@@ -120,7 +120,7 @@ BEFORE INSERT ON invoice_exchange_goods_lines
 FOR EACH ROW EXECUTE FUNCTION aht_validate_invoice_exchange_goods_line();
 
 CREATE OR REPLACE FUNCTION aht_validate_invoice_exchange_totals()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   current_row invoice_exchange_settlements%ROWTYPE;
   goods_total NUMERIC(14,2);
@@ -143,7 +143,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$fn$;
 CREATE CONSTRAINT TRIGGER trg_invoice_exchange_totals
 AFTER INSERT OR UPDATE ON invoice_exchange_settlements
 DEFERRABLE INITIALLY DEFERRED
