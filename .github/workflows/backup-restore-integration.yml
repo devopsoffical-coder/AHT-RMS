@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           docker compose exec -T db psql -U aht_rms -d aht_rms -v ON_ERROR_STOP=1 -c "UPDATE restore_ci_probe SET value='rollback-preserved';"
-          docker compose exec -T backend sh -c "printf 'rollback-preserved' > /app/media/ci/probe.txt"
+          docker compose exec -T -u root backend sh -c "printf 'rollback-preserved' > /app/media/ci/probe.txt"
           if ($LASTEXITCODE -ne 0) { throw "Could not prepare media rollback probe." }
           $restoredMedia = (docker compose exec -T backend cat /app/media/ci/probe.txt).Trim()
           if ($LASTEXITCODE -ne 0 -or $restoredMedia -ne "rollback-preserved") { throw "Could not prepare media rollback probe." }
