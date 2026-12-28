@@ -930,6 +930,10 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(changed.status_code, 400)
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
         self.assertEqual(SalesInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("2"))
+        stale = self.client.post(url, {**payload, "idempotency_key": "correction-post-stale"}, format="json")
+        self.assertEqual(stale.status_code, 400, stale.data)
+        self.assertEqual(self._stock_quantity(), stock + 1)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
 
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
