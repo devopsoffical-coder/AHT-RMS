@@ -915,6 +915,28 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(SalesInvoice.objects.filter(customer_id=self.customer.pk, invoice_date="2026-12-21").exists())
 
+    def test_purchase_invoice_creation_rejects_duplicate_items_without_writes(self):
+        supplier = Supplier.objects.create(
+            code=f"S-{uuid4().hex[:8]}", name="مورد منع التكرار",
+            phone="", address="", is_active=True,
+        )
+        before_stock = self._stock_quantity()
+        before_ledger = self._party_ledger_balance("supplier", supplier.pk)
+        response = self.client.post("/api/invoice-management/", {
+            "invoice_type": "purchase", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "supplier_id": supplier.pk,
+            "lines": [
+                {"item_id": self.item.pk, "quantity": "2", "unit_cost": "4.50"},
+                {"item_id": self.item.pk, "quantity": "3", "unit_cost": "5.00"},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("تكرار الصنف", response.data["error"])
+        self.assertFalse(PurchaseInvoice.objects.filter(supplier_id=supplier.pk).exists())
+        self.assertEqual(self._stock_quantity(), before_stock)
+        self.assertEqual(self._party_ledger_balance("supplier", supplier.pk), before_ledger)
+
     def test_purchase_correction_preview_checks_stock_without_writes(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
