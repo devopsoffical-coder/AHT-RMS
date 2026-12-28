@@ -212,3 +212,61 @@ class ReturnSettlementServiceTests(TransactionTestCase):
                 idempotency_key=f"branch-{self.token}",
             )
         self.assertIsNone(get_return_settlement(return_id=self.header.pk))
+
+
+    def _detailed_report(self, query):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .detailed_reports import DetailedReturnsReportAPIView
+
+        user = get_user_model().objects.create_superuser(
+            username=f"report-{self.token}", email=f"report-{self.token}@example.test",
+            password="test-password",
+        )
+        request = APIRequestFactory().get("/api/reports/returns/detailed/", query)
+        force_authenticate(request, user=user)
+        return DetailedReturnsReportAPIView.as_view()(request)
+
+    def test_detailed_consumption_report_returns_calculation_snapshots_and_filters_dates(self):
+        response = self._detailed_report({
+            "mode": "consumption", "date_from": "2026-12-01",
+            "date_to": "2026-12-01", "branch_id": str(self.branch.pk),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data["rows"]), 1)
+        row = response.data["rows"][0]
+        self.assertEqual(row[0], self.header.return_no)
+        self.assertEqual(row[2], self.customer.name)
+        self.assertEqual(row[5], self.item.name)
+        self.assertEqual(row[6], "3.000")
+        self.assertEqual(row[10], "60.00")
+        self.assertEqual(row[11], "0.00")
+        self.assertEqual(row[12], "60.00")
+
+        outside_range = self._detailed_report({
+            "mode": "consumption", "date_from": "2026-12-02",
+            "date_to": "2026-12-03", "branch_id": str(self.branch.pk),
+        })
+        self.assertEqual(outside_range.status_code, 200)
+        self.assertEqual(outside_range.data["rows"], [])
+
+    def test_detailed_settlement_report_reconciles_cash_goods_and_remaining_credit(self):
+        settlement = create_return_settlement(
+            return_id=self.header.pk, cash_amount=Decimal("10.00"),
+            financial_account_id=self.account_id, goods_lines=[],
+            idempotency_key=f"report-settlement-{self.token}",
+        )
+        response = self._detailed_report({
+            "mode": "settlement", "date_from": "2026-12-01",
+            "date_to": "2026-12-01", "branch_id": str(self.branch.pk),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data["rows"]), 1)
+        row = response.data["rows"][0]
+        self.assertEqual(row[0], self.header.return_no)
+        self.assertEqual(row[4], "60.00")
+        self.assertEqual(row[5], settlement["voucher_no"])
+        self.assertEqual(row[6], "10.00")
+        self.assertEqual(row[7], "0.00")
+        self.assertEqual(row[8], "50.00")
+        self.assertEqual(row[9], "تمت التسوية")
