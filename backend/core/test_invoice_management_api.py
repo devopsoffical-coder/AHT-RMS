@@ -997,6 +997,15 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(effective.data["correction_version"], second.data["correction_id"])
         self.assertEqual(Decimal(effective.data["new_total"]), Decimal("40.00"))
         self.assertFalse(effective.data["has_changes"])
+        history = effective.data["history"]
+        self.assertEqual([entry["id"] for entry in history],
+                         [second.data["correction_id"], first.data["correction_id"]])
+        self.assertEqual(history[0]["reason"], "تصحيح متتابع للفحص")
+        self.assertEqual(Decimal(history[0]["old_total"]), Decimal("15.00"))
+        self.assertEqual(Decimal(history[0]["new_total"]), Decimal("40.00"))
+        self.assertEqual(len(history[0]["lines"]), 1)
+        self.assertEqual(Decimal(history[0]["lines"][0]["old_quantity"]), Decimal("1"))
+        self.assertEqual(Decimal(history[0]["lines"][0]["new_quantity"]), Decimal("2"))
         self.assertEqual(SalesInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("2"))
 
     def test_sales_correction_restores_cost_when_stock_was_exhausted(self):
