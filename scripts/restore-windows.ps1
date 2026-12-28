@@ -3,10 +3,14 @@ param(
   [string]$DumpFile,
   [Parameter(Mandatory = $true)]
   [string]$MediaFolder,
-  [string]$Confirmation
+  [string]$Confirmation,
+  [switch]$SimulateFailureAfterDatabaseRestore
 )
 
 $ErrorActionPreference = "Stop"
+if ($SimulateFailureAfterDatabaseRestore -and $env:CI -ne "true") {
+  throw "Failure simulation is restricted to CI environments."
+}
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 if (-not (Test-Path -LiteralPath $DumpFile -PathType Leaf)) { throw "Database dump file was not found: $DumpFile" }
@@ -159,6 +163,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Could not recreate the application database." }
   docker compose exec -T db pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -U $user -d $db /tmp/aht-rms-restore.dump
   if ($LASTEXITCODE -ne 0) { throw "Database restore failed." }
+  if ($SimulateFailureAfterDatabaseRestore) { throw "CI-injected failure after database restore, before media replacement." }
 
   # Start backend so its named media volume can be updated through docker compose cp.
   docker compose start backend
