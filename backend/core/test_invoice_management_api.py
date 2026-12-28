@@ -947,7 +947,7 @@ class InvoiceManagementApiTests(APITestCase):
         from core.models import PurchaseInvoiceLine
         line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
         stock = self._stock_quantity()
-        ledger = self._party_ledger_balance("supplier", self.supplier.pk)
+        ledger = self._party_ledger_balance("supplier", line.invoice.supplier_id)
         payload = {
             "reason": "تصحيح كمية فاتورة المشتريات",
             "idempotency_key": "purchase-correction-once",
@@ -962,7 +962,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(retry.status_code, 200, retry.data)
         self.assertTrue(retry.data["idempotent"])
         self.assertEqual(self._stock_quantity(), stock + 2)
-        self.assertEqual(self._party_ledger_balance("supplier", self.supplier.pk), ledger + 9)
+        self.assertEqual(self._party_ledger_balance("supplier", line.invoice.supplier_id), ledger + 9)
         self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("5"))
 
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
