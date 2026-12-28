@@ -390,6 +390,74 @@ class InvoiceManagementAPIView(APIView):
         return Response(result)
 
     @transaction.atomic
+    def put(self, request, invoice_type, invoice_id):
+        if invoice_type not in ("sales", "purchase"):
+            return _error("نوع الفاتورة غير صحيح.")
+        model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
+        line_model = SalesInvoiceLine if invoice_type == "sales" else PurchaseInvoiceLine
+        party_field = "customer" if invoice_type == "sales" else "supplier"
+        party_model = Customer if invoice_type == "sales" else Supplier
+        price_key = "unit_price" if invoice_type == "sales" else "unit_cost"
+        try:
+            with transaction.atomic():
+                invoice = get_object_or_404(model.objects.select_for_update(), pk=invoice_id)
+                if invoice.status != "draft":
+                    return _error("لا يمكن تعديل فاتورة إلا إذا كانت مسودة.", 409)
+                data = request.data
+                invoice_date = date.fromisoformat(str(data.get("invoice_date") or ""))
+                branch = get_object_or_404(Branch, pk=data.get("branch_id"), is_active=True)
+                party = get_object_or_404(party_model, pk=data.get("party_id"), is_active=True)
+                warehouse = get_object_or_404(
+                    Warehouse, pk=data.get("warehouse_id"), branch=branch, is_active=True
+                )
+                lines_data = data.get("lines")
+                if not isinstance(lines_data, list) or not lines_data:
+                    return _error("أضف صنفًا واحدًا على الأقل للفاتورة.")
+                prepared = []
+                seen = set()
+                total = Decimal("0")
+                for entry in lines_data:
+                    item_id = int(entry.get("item_id"))
+                    if item_id in seen:
+                        return _error("لا يمكن تكرار الصنف مرتين في الفاتورة نفسها.")
+                    seen.add(item_id)
+                    item = get_object_or_404(Item, pk=item_id, is_active=True)
+                    quantity = _decimal(entry.get("quantity"), "الكمية")
+                    price = _decimal(entry.get(price_key), "سعر الوحدة")
+                    if quantity <= 0 or price < 0:
+                        return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+                    total += quantity * price
+                    prepared.append((item, quantity, price))
+                setattr(invoice, party_field, party)
+                invoice.branch = branch
+                invoice.warehouse = warehouse
+                invoice.invoice_date = invoice_date
+                invoice.total_amount = total
+                if invoice_type == "sales":
+                    currency_code = str(data.get("currency_code") or invoice.currency_code or "EGP").upper()
+                    if len(currency_code) != 3:
+                        return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+                    invoice.currency_code = currency_code
+                invoice.save()
+                line_model.objects.filter(invoice=invoice).delete()
+                for item, quantity, price in prepared:
+                    values = {"invoice": invoice, "item": item, "quantity": quantity, price_key: price}
+                    line_model.objects.create(**values)
+                AuditLog.objects.create(
+                    entity_type=f"{invoice_type}_invoice", entity_id=invoice.pk,
+                    action="draft_updated",
+                    details={"invoice_no": invoice.invoice_no, "line_count": len(prepared), "total": str(total)},
+                )
+                return Response({
+                    "id": invoice.pk, "invoice_no": invoice.invoice_no,
+                    "invoice_type": invoice_type, "status": invoice.status,
+                    "invoice_date": invoice.invoice_date.isoformat(),
+                    "total_amount": str(invoice.total_amount), "line_count": len(prepared),
+                })
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", "راجع بيانات الفاتورة والأصناف والأسعار."))
+
+    @transaction.atomic
     def post(self, request):
         data = request.data
         kind = str(data.get("invoice_type", ""))
