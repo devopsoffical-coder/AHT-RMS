@@ -2177,20 +2177,36 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def test_piece_consumption_basis_must_be_uniform_within_invoice(self):
         from .models import ReturnPieceDetail
         from .services.returns import inspect_return_pieces
+        second_item = Item.objects.create(
+            code=f"I2-{self.token}", name="Second Test Item", unit=self.item.unit,
+        )
         rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
-        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10")
-        ItemConsumptionTier.objects.create(rule=rule, month_number=2, value_type="percent", value="20")
+        second_rule = ItemConsumptionRule.objects.create(item=second_item, effective_from=date(2026, 1, 1), is_active=True)
+        for policy in (rule, second_rule):
+            ItemConsumptionTier.objects.create(rule=policy, month_number=1, value_type="percent", value="10")
+            ItemConsumptionTier.objects.create(rule=policy, month_number=2, value_type="percent", value="20")
+        second_invoice_line = SalesInvoiceLine.objects.create(
+            invoice=self.invoice, item=second_item, quantity="2.000", unit_price="20.00",
+        )
         response = self.client.post("/api/returns/", {
             "return_type":"sales", "invoice_id":self.invoice.pk, "return_no":f"MIX-{self.token}",
             "request_date":"2026-02-10", "warehouse_id":self.warehouse.pk,
-            "lines":[{"source_line_id":self.invoice_line.pk, "requested_quantity":"2",
-                      "pieces":[{"production_date":"2025-12-10"},{"production_date":"2025-12-10"}]}],
+            "lines":[
+                {"source_line_id":self.invoice_line.pk, "requested_quantity":"2",
+                 "pieces":[{"production_date":"2025-12-10"},{"production_date":"2025-12-10"}]},
+                {"source_line_id":second_invoice_line.pk, "requested_quantity":"2",
+                 "pieces":[{"production_date":"2025-12-10"},{"production_date":"2025-12-10"}]},
+            ],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
-        line = response.data["lines"][0]
-        pieces = line["pieces"]
-        inspect_return_pieces(return_id=response.data["id"], line_id=line["id"], pieces=[
-            {"id":p["id"], "inspection_status":"accepted", "rejection_reason":""} for p in pieces])
+        lines = response.data["lines"]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            inspect_return_pieces(return_id=response.data["id"], line_id=line["id"], pieces=[
+                {"id":p["id"], "inspection_status":"accepted", "rejection_reason":""}
+                for p in line["pieces"]
+            ])
+        pieces = [piece for line in lines for piece in line["pieces"]]
         from django.core.exceptions import ValidationError
         mixed_inputs = {f"piece:{pieces[0]['id']}":{"date_basis":"invoice"},
                         f"piece:{pieces[1]['id']}":{"date_basis":"production"}}
@@ -2198,10 +2214,12 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=mixed_inputs)
 
         unified_inputs = {f"piece:{piece['id']}":{"date_basis":"production"} for piece in pieces}
-        result = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=unified_inputs)[0]
-        self.assertEqual(result.consumption_amount, Decimal("8.00"))
-        snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("consumption_date_basis","consumption_amount"))
-        self.assertEqual(snapshots, [("production", Decimal("4.00")), ("production", Decimal("4.00"))])
+        results = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=unified_inputs)
+        self.assertEqual(len(results), 2)
+        self.assertEqual([result.consumption_amount for result in results], [Decimal("8.00"), Decimal("8.00")])
+        for line in lines:
+            snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("consumption_date_basis","consumption_amount"))
+            self.assertEqual(snapshots, [("production", Decimal("4.00")), ("production", Decimal("4.00"))])
 
     def test_supplier_return_rejects_unlinked_stock(self):
         supplier = Supplier.objects.create(code=f"UNLINK-{self.token}", name="Supplier")
