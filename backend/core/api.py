@@ -2101,15 +2101,15 @@ class PartyOpenInvoicesAPIView(APIView):
         if party_type == "customers":
             get_object_or_404(Customer, pk=party_id)
             sql = """
-                SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
-                       i.total_amount - COALESCE(SUM(a.amount), 0)
+                SELECT i.id, i.invoice_no, i.invoice_date, COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.sales_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount),
+                       COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.sales_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
                          - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
                                      WHERE e.sales_invoice_id = i.id AND e.status = 'posted'), 0) AS outstanding
                 FROM sales_invoices i
                 LEFT JOIN party_settlement_allocations a ON a.sales_invoice_id = i.id AND a.settlement_id IN (SELECT id FROM party_settlements WHERE status = 'posted')
                 WHERE i.customer_id = %s AND i.status = 'posted'
                 GROUP BY i.id
-                HAVING i.total_amount - COALESCE(SUM(a.amount), 0)
+                HAVING COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.sales_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
                          - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
                                      WHERE e.sales_invoice_id = i.id AND e.status = 'posted'), 0) > 0
                 ORDER BY i.invoice_date, i.id
@@ -2117,15 +2117,15 @@ class PartyOpenInvoicesAPIView(APIView):
         elif party_type == "suppliers":
             get_object_or_404(Supplier, pk=party_id)
             sql = """
-                SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
-                       i.total_amount - COALESCE(SUM(a.amount), 0)
+                SELECT i.id, i.invoice_no, i.invoice_date, COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.purchase_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount),
+                       COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.purchase_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
                          - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
                                      WHERE e.purchase_invoice_id = i.id AND e.status = 'posted'), 0) AS outstanding
                 FROM purchase_invoices i
                 LEFT JOIN party_settlement_allocations a ON a.purchase_invoice_id = i.id AND a.settlement_id IN (SELECT id FROM party_settlements WHERE status = 'posted')
                 WHERE i.supplier_id = %s AND i.status = 'posted'
                 GROUP BY i.id
-                HAVING i.total_amount - COALESCE(SUM(a.amount), 0)
+                HAVING COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.purchase_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
                          - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
                                      WHERE e.purchase_invoice_id = i.id AND e.status = 'posted'), 0) > 0
                 ORDER BY i.invoice_date, i.id
