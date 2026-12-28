@@ -648,6 +648,11 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(exchanged.data["total_amount"], "15.00")
         self.assertEqual(self._stock_quantity(), stock_before + Decimal("1"))
         self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), Decimal("25.00"))
+        open_invoices = self.client.get(
+            f"/api/party-open-invoices/?type=customers&party_id={self.customer.pk}"
+        )
+        self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
+        self.assertEqual(open_invoices.data[0]["outstanding"], "25.00")
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
             self.assertEqual(Decimal(cursor.fetchone()[0]), Decimal("10.00"))
@@ -693,6 +698,11 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(exchanged.data["goods_amount"], "7.00")
         self.assertEqual(self._stock_quantity(), stock_before - Decimal("1"))
         self.assertEqual(self._party_ledger_balance("supplier", supplier_id), Decimal("15.50"))
+        open_invoices = self.client.get(
+            f"/api/party-open-invoices/?type=suppliers&party_id={supplier_id}"
+        )
+        self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
+        self.assertEqual(open_invoices.data[0]["outstanding"], "15.50")
         reversed_result = self.client.post(
             f"/api/invoice-exchanges/{exchanged.data['id']}/reverse/", {}, format="json",
         )
