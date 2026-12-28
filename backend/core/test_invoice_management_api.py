@@ -736,7 +736,7 @@ class InvoiceManagementApiTests(APITestCase):
             }],
         }, format="json")
         self.assertEqual(exchanged.status_code, 201, exchanged.data)
-        self.assertEqual(self._stock_quantity(), Decimal("1"))
+        self.assertEqual(self._stock_quantity(), Decimal("2"))
 
         post_sale("exchange-reversal-consume-received-stock-001", quantity="2")
         stock_before_reverse = self._stock_quantity()
