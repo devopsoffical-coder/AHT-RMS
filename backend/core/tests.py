@@ -1600,6 +1600,8 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         self.assertEqual(changed.status_code, 400, changed.data)
         self.assertEqual(self.client.get(url).data["available_credit"], "30.00")
+        missing = self.client.post(f"/api/customers/999999999/credit/", payload, format="json")
+        self.assertEqual(missing.status_code, 404, missing.data)
 
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
