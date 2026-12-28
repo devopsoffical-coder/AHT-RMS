@@ -118,7 +118,7 @@ class DetailedReturnsReportAPIView(APIView):
                              line.calculation.consumption_amount, line.calculation.customer_due,
                              line.calculation.manual_reason or ""] for line in data]
                 if mode == "supplier-origin":
-                    columns += ["العميل المصدر", "تاريخ مرتجع العميل", "الكمية المقبولة من العميل"]
+                    columns += ["العميل المصدر", "تاريخ مرتجع العميل", "إجمالي الكمية المقبولة في سطر مرتجع العميل"]
                     rows = [row + [line.source_customer_return_line.return_header.customer.name,
                                    line.source_customer_return_line.return_header.request_date,
                                    line.source_customer_return_line.accepted_quantity]
