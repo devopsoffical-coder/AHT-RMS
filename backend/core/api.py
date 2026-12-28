@@ -2305,7 +2305,17 @@ class PartySettlementsAPIView(APIView):
                             [invoice_id],
                         )
                         already_allocated = Decimal(cursor.fetchone()[0])
-                        outstanding = Decimal(invoice_row[0]) - already_allocated
+                        # The invoice row is locked, so correction posting and settlement
+                        # allocation cannot race while the effective balance is calculated.
+                        cursor.execute(
+                            f"SELECT COALESCE((SELECT new_total FROM invoice_corrections "
+                            f"WHERE {allocation_column} = %s ORDER BY id DESC LIMIT 1), %s), "
+                            f"COALESCE((SELECT SUM(goods_amount) FROM invoice_exchange_settlements "
+                            f"WHERE {allocation_column} = %s AND status = 'posted'), 0)",
+                            [invoice_id, invoice_row[0], invoice_id],
+                        )
+                        effective_total, exchanged_goods = cursor.fetchone()
+                        outstanding = Decimal(effective_total) - already_allocated - Decimal(exchanged_goods)
                         if allocated > outstanding:
                             raise ValidationError(
                                 f"التوزيع على الفاتورة رقم {invoice_id} يتجاوز المتبقي ({outstanding})."
