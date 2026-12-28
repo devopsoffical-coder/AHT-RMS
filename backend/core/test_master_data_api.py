@@ -90,6 +90,14 @@ class MasterDataApiTests(APITestCase):
         self.assertEqual(updated.status_code, 200, updated.data)
         self.assertEqual(updated.data["model"], "MODEL-TWO")
 
+        cleared = self.client.patch(
+            f"/api/master-data/items/{item_id}/",
+            {"model": None},
+            format="json",
+        )
+        self.assertEqual(cleared.status_code, 200, cleared.data)
+        self.assertEqual(cleared.data["model"], "")
+
     def test_warehouse_must_belong_to_an_active_branch(self):
         branch = Branch.objects.create(code=f"B-{uuid4().hex[:8]}", name="فرع اختبار")
         response = self.client.post("/api/master-data/warehouses/", {
