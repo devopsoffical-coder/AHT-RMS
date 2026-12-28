@@ -659,7 +659,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(exchange_report.status_code, 200, exchange_report.data)
         self.assertEqual(len(exchange_report.data["rows"]), 1)
         self.assertEqual(exchange_report.data["rows"][0][0], exchanged.data["voucher_no"])
-        self.assertEqual(exchange_report.data["rows"][0][3], SalesInvoice.objects.get(pk=sales.data["id"]).invoice_no)
+        self.assertEqual(exchange_report.data["rows"][0][3], sales.data["invoice_no"])
         self.assertEqual(exchange_report.data["rows"][0][7:9], ["10.00", "5.01"])
         with connection.cursor() as cursor:
             cursor.execute("SELECT balance FROM v_financial_account_balances WHERE account_id=%s", [self.cash_account_id])
