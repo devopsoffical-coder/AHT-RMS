@@ -943,11 +943,20 @@ def receive_supplier_credit_settlement(
     seen = set()
     warehouses = {}
     warehouse_ids = set()
+
+    def settlement_identifier(value):
+        if isinstance(value, bool):
+            raise ValueError
+        identifier = int(value)
+        if identifier <= 0 or Decimal(str(value)) != identifier:
+            raise ValueError
+        return identifier
+
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
         try:
-            warehouse_ids.add(int(raw.get("warehouse_id")))
+            warehouse_ids.add(settlement_identifier(raw.get("warehouse_id")))
         except (TypeError, ValueError, OverflowError):
             raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
     # Different suppliers can settle into the same warehouses. Always acquire
@@ -961,8 +970,8 @@ def receive_supplier_credit_settlement(
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
         try:
-            item_id = int(raw.get("item_id"))
-            warehouse_id = int(raw.get("warehouse_id"))
+            item_id = settlement_identifier(raw.get("item_id"))
+            warehouse_id = settlement_identifier(raw.get("warehouse_id"))
             quantity = Decimal(str(raw.get("quantity")))
             unit_cost = Decimal(str(raw.get("unit_cost")))
         except (TypeError, ValueError, OverflowError, InvalidOperation):
