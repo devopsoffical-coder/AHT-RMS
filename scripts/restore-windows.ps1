@@ -131,7 +131,7 @@ function Restore-LocalSnapshot {
   if ($LASTEXITCODE -ne 0) { throw "Rollback database restore failed." }
   docker compose start backend
   if ($LASTEXITCODE -ne 0) { throw "Rollback could not start backend to restore media." }
-  docker compose exec -T backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
+  docker compose exec -T -u root backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
   if ($LASTEXITCODE -ne 0) { throw "Rollback could not clear partially restored media." }
   docker compose cp "$SnapshotMedia/." "backend:/app/media/"
   if ($LASTEXITCODE -ne 0) { throw "Rollback could not restore the original media files." }
@@ -168,7 +168,7 @@ try {
   # Start backend so its named media volume can be updated through docker compose cp.
   docker compose start backend
   if ($LASTEXITCODE -ne 0) { throw "Backend did not start after database restore." }
-  docker compose exec -T backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
+  docker compose exec -T -u root backend sh -c "mkdir -p /app/media && find /app/media -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
   if ($LASTEXITCODE -ne 0) { throw "Could not clear the media volume." }
   docker compose cp "$mediaPath/." "backend:/app/media/"
   if ($LASTEXITCODE -ne 0) { throw "Media restore failed." }
