@@ -2903,3 +2903,32 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
                 [draft.pk],
             )
             self.assertEqual(cursor.fetchone()[0], 0)
+
+
+    def test_draft_invoice_edit_rejects_malformed_line_without_partial_changes(self):
+        draft = SalesInvoice.objects.create(
+            invoice_no=f"SI-BAD-EDIT-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 3, 1), status="draft", total_amount="20.00",
+        )
+        line = SalesInvoiceLine.objects.create(
+            invoice=draft, item=self.item, quantity="1.000", unit_price="20.00",
+        )
+        response = self.client.put(
+            f"/api/invoice-management/sales/{draft.pk}/",
+            {
+                "party_id": self.customer.pk,
+                "branch_id": self.branch.pk,
+                "warehouse_id": self.warehouse.pk,
+                "invoice_date": "2026-03-08",
+                "lines": [None],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        draft.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual(draft.invoice_date, date(2026, 3, 1))
+        self.assertEqual(draft.total_amount, Decimal("20.00"))
+        self.assertEqual(line.quantity, Decimal("1.000"))
+        self.assertEqual(line.unit_price, Decimal("20.00"))
