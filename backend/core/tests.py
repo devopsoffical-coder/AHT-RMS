@@ -1273,6 +1273,23 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertFalse(SupplierBalanceTransaction.objects.filter(
             idempotency_key__startswith=f"{payload['idempotency_key']}:").exists())
 
+    def test_supplier_barter_rejects_out_of_range_goods_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"RANGE-{self.token}", name="Range supplier")
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"),
+                       payment_method="", financial_account_id=None,
+                       document_reference=f"RANGE-{self.token}",
+                       idempotency_key=f"range-{self.token}")
+        for field in ("quantity", "unit_cost"):
+            goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                     "quantity": "1", "unit_cost": "10"}
+            goods[field] = "1e100"
+            with self.subTest(field=field):
+                with self.assertRaisesMessage(ValidationError, "خارج النطاق المسموح"):
+                    receive_supplier_credit_settlement(**payload, goods_lines=[goods])
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_supports_cash_only_and_goods_only_with_exact_retry(self):
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
