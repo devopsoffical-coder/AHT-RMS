@@ -889,6 +889,43 @@ class InvoiceManagementApiTests(APITestCase):
 
 
 
+    def test_sales_correction_post_adjusts_stock_and_ledger_once(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{purchase.data['id']}/post/",
+            {"idempotency_key": "correction-post-stock"}, format="json",
+        ).status_code, 200)
+        sales = self.client.post("/api/invoice-management/", {
+            "invoice_type": "sales", "invoice_date": "2026-12-21",
+            "branch_id": self.branch.pk, "warehouse_id": self.warehouse.pk,
+            "customer_id": self.customer.pk,
+            "lines": [{"item_id": self.item.pk, "quantity": "2", "unit_price": "20.00"}],
+        }, format="json")
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/sales/{sales.data['id']}/post/",
+            {"idempotency_key": "correction-post-sales"}, format="json",
+        ).status_code, 200)
+        line = SalesInvoiceLine.objects.get(invoice_id=sales.data["id"])
+        url = f"/api/invoice-management/sales/{sales.data['id']}/correction-post/"
+        payload = {"reason": "تصحيح كمية وسعر الفاتورة",
+                   "idempotency_key": "correction-post-test", "expected_version": None,
+                   "lines": [{"line_id": line.pk, "quantity": "1", "unit_price": "15.00"}]}
+        stock = self._stock_quantity()
+        ledger = self._party_ledger_balance("customer", self.customer.pk)
+        posted = self.client.post(url, payload, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+        self.assertFalse(posted.data["idempotent"])
+        self.assertEqual(self._stock_quantity(), stock + 1)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertTrue(retry.data["idempotent"])
+        self.assertEqual(self._stock_quantity(), stock + 1)
+        changed = self.client.post(url, {**payload, "reason": "سبب مختلف للتصحيح"}, format="json")
+        self.assertEqual(changed.status_code, 400)
+        self.assertEqual(self._party_ledger_balance("customer", self.customer.pk), ledger - 25)
+        self.assertEqual(SalesInvoiceLine.objects.get(pk=line.pk).quantity, Decimal("2"))
+
     def test_posted_invoice_correction_preview_blocks_insufficient_stock_and_invalid_line_set(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
