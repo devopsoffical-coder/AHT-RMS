@@ -214,6 +214,50 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         self.assertIsNone(get_return_settlement(return_id=self.header.pk))
 
 
+    def test_replacement_goods_rejects_non_integer_identifiers_without_side_effects(self):
+        invalid_lines = [
+            {"item_id": True, "warehouse_id": self.warehouse.pk,
+             "quantity": "1", "unit_sale_price": "1"},
+            {"item_id": 1.5, "warehouse_id": self.warehouse.pk,
+             "quantity": "1", "unit_sale_price": "1"},
+            {"item_id": self.item.pk, "warehouse_id": 1.5,
+             "quantity": "1", "unit_sale_price": "1"},
+        ]
+        for index, goods_line in enumerate(invalid_lines):
+            with self.subTest(goods_line=goods_line):
+                with self.assertRaises(ValidationError):
+                    create_return_settlement(
+                        return_id=self.header.pk, cash_amount=Decimal("0"),
+                        financial_account_id=None, goods_lines=[goods_line],
+                        idempotency_key=f"invalid-id-{index}-{self.token}",
+                    )
+                self.assertIsNone(get_return_settlement(return_id=self.header.pk))
+
+    def test_goods_only_settlement_is_idempotent_and_rejects_changed_quantity(self):
+        payload = {
+            "return_id": self.header.pk,
+            "cash_amount": Decimal("0"),
+            "financial_account_id": None,
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "1.000", "unit_sale_price": "10.00",
+            }],
+            "idempotency_key": f"goods-only-{self.token}",
+        }
+        first = create_return_settlement(**payload)
+        repeated = create_return_settlement(**payload)
+        self.assertEqual(first["id"], repeated["id"])
+        self.assertEqual(first["cash_amount"], "0.00")
+        self.assertEqual(first["goods_amount"], "10.00")
+        self.assertEqual(first["remaining_credit"], "50.00")
+        self.assertEqual(repeated["cash_movements"], [])
+        self.assertEqual(len(repeated["goods_lines"]), 1)
+
+        payload["goods_lines"][0]["quantity"] = "2.000"
+        with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
+            create_return_settlement(**payload)
+        self.assertEqual(get_return_settlement(return_id=self.header.pk)["id"], first["id"])
+
     def _detailed_report(self, query):
         from django.contrib.auth import get_user_model
         from rest_framework.test import APIRequestFactory, force_authenticate
