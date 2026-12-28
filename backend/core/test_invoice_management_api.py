@@ -1246,6 +1246,49 @@ class InvoiceManagementApiTests(APITestCase):
             idempotency_key__startswith=f"invoice-correction:{result.data['correction_id']}:line:{line.pk}:revalue-"
         ).count(), 2)
 
+    def test_purchase_cost_revaluation_uses_latest_snapshot_on_sequential_corrections(self):
+        purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
+        self.assertEqual(purchase.status_code, 201, purchase.data)
+        invoice_id = purchase.data["id"]
+        self.assertEqual(self.client.post(
+            f"/api/invoice-management/purchase/{invoice_id}/post/",
+            {"idempotency_key": "purchase-sequential-revalue-base"}, format="json",
+        ).status_code, 200)
+        line = PurchaseInvoiceLine.objects.get(invoice_id=invoice_id)
+        initial_supplier = self._party_ledger_balance("supplier", line.invoice.supplier_id)
+        url = f"/api/invoice-management/purchase/{invoice_id}/correction-post/"
+        first = self.client.post(url, {
+            "reason": "First verified cost correction",
+            "idempotency_key": "purchase-sequential-revalue-one",
+            "expected_version": None,
+            "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "6.00"}],
+        }, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        second_preview = self.client.get(
+            f"/api/invoice-management/purchase/{invoice_id}/correction-preview/"
+        )
+        self.assertEqual(second_preview.status_code, 200, second_preview.data)
+        self.assertEqual(second_preview.data["correction_version"], 1)
+        self.assertEqual(second_preview.data["lines"][0]["new_unit_price"], "6.00")
+        second = self.client.post(url, {
+            "reason": "Second verified cost correction",
+            "idempotency_key": "purchase-sequential-revalue-two",
+            "expected_version": 1,
+            "lines": [{"line_id": line.pk, "quantity": "5", "unit_cost": "7.00"}],
+        }, format="json")
+        self.assertEqual(second.status_code, 200, second.data)
+        from core.services.invoices import _average_stock_cost
+        on_hand, average = _average_stock_cost(
+            warehouse_id=self.warehouse.pk, item_id=self.item.pk,
+        )
+        self.assertEqual(on_hand, Decimal("5"))
+        self.assertEqual(average, Decimal("7.0000"))
+        self.assertEqual(
+            self._party_ledger_balance("supplier", line.invoice.supplier_id),
+            initial_supplier + Decimal("12.50"),
+        )
+        self.assertEqual(PurchaseInvoiceLine.objects.get(pk=line.pk).unit_cost, Decimal("4.50"))
+
     def test_purchase_cost_only_post_is_atomic_and_rejected(self):
         purchase = self._create_purchase_invoice(quantity="5", unit_cost="4.50")
         self.assertEqual(purchase.status_code, 201, purchase.data)
