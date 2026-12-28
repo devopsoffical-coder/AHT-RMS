@@ -2334,15 +2334,15 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         )
         pieces = [ReturnPieceDetail.objects.create(
             return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
-            production_date=date(2026, 1, 10),
-        ) for _ in range(2)]
+            production_date=date(2026, 1, 10) if i == 0 else date(2024, 12, 10),
+        ) for i in range(2)]
         inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=[
             {"id": piece.pk, "inspection_status": "accepted"} for piece in pieces
         ])
         calculate_return(return_id=header.pk, manual_inputs={
             f"piece:{pieces[0].pk}": {"date_basis": "production"},
-            f"piece:{pieces[1].pk}": {"date_basis": "manual", "manual_consumption_amount": "5.00",
-                                    "manual_reason": "تقدير يدوي"},
+            f"piece:{pieces[1].pk}": {"date_basis": "production", "amount": "5.00",
+                                    "reason": "تقدير يدوي"},
         }, calculation_date=date(2026, 2, 10))
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"mixed-price-post-{self.token}")
