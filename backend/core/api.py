@@ -2116,7 +2116,7 @@ class PartySettlementsAPIView(APIView):
                 return _error("طريقة الدفع غير صحيحة.")
             if not idempotency_key or len(idempotency_key) > 100:
                 return _error("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
-            if not isinstance(allocations, list):
+            if not isinstance(allocations, list) or any(not isinstance(item, dict) for item in allocations):
                 return _error("توزيعات السند غير صحيحة.")
 
             normalized = {}
