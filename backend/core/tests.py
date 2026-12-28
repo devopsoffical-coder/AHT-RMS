@@ -1237,6 +1237,15 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").exists())
         self.assertFalse(SupplierBalanceTransaction.objects.filter(
             idempotency_key=f"{payload['idempotency_key']}:goods").exists())
+        with self.assertRaisesMessage(ValidationError, "أكبر من رصيد المورد"):
+            receive_supplier_credit_settlement(**payload, goods_lines=goods + [
+                {"item_id": self.item.pk, "warehouse_id": self.other_warehouse.pk,
+                 "quantity": "7", "unit_cost": "10"},
+            ])
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(
+            idempotency_key=f"{payload['idempotency_key']}:goods").exists())
         result = receive_supplier_credit_settlement(**payload, goods_lines=goods)
         self.assertEqual(result, receive_supplier_credit_settlement(**payload, goods_lines=goods))
         self.assertEqual(Decimal(result["goods_amount"]), Decimal("40.00"))
