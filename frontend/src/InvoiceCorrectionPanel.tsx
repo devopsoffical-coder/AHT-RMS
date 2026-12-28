@@ -21,7 +21,9 @@ export default function InvoiceCorrectionPanel({invoice,onClose,onChanged}:{invo
   const base=`/api/invoice-management/${invoice.invoice_type}/${invoice.id}`;
   const payload=()=>({reason,lines:lines.map(l=>({line_id:l.line_id,quantity:l.new_quantity,[invoice.invoice_type==="sales"?"unit_price":"unit_cost"]:l.new_unit_price}))});
   const load=async()=>{
-    const data=await request<Preview>(base+"/correction-preview/","POST",{reason:"تحميل بيانات الفاتورة",lines:[]});
+    const response=await fetch(base+"/correction-preview/",{credentials:"same-origin"});
+    if(!response.ok)throw new Error(await response.text());
+    const data=await response.json() as Preview;
     setLines(data.lines);
   };
   useEffect(()=>{void load().catch(e=>setError(String(e)));},[base]);
