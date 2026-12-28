@@ -1252,6 +1252,27 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(StockMovement.objects.filter(
             idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").count(), 2)
 
+    def test_supplier_barter_rejects_invalid_cash_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"BAD-CASH-{self.token}", name="Invalid cash supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no=f"BAD-CASH-OPEN-{self.token}",
+            idempotency_key=f"bad-cash-open-{self.token}",
+        )
+        payload = dict(supplier_id=supplier.pk, payment_method="cash",
+                       financial_account_id=None, document_reference=f"BAD-CASH-{self.token}",
+                       idempotency_key=f"bad-cash-{self.token}",
+                       goods_lines=[{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                                     "quantity": "1", "unit_cost": "10"}])
+        for invalid in ("NaN", "Infinity", "-Infinity", "invalid", None):
+            with self.subTest(cash=invalid):
+                with self.assertRaisesMessage(ValidationError, "المبلغ النقدي غير صحيح"):
+                    receive_supplier_credit_settlement(**payload, cash_amount=invalid)
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:").exists())
+
     def test_supplier_barter_supports_cash_only_and_goods_only_with_exact_retry(self):
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
