@@ -143,6 +143,24 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         with self.assertRaisesMessage(ValidationError, "بيانات تسوية مختلفة"):
             create_return_settlement(**payload)
 
+    def test_full_cash_refund_retry_does_not_require_cashbox_balance(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE financial_accounts SET opening_balance = 60 WHERE id = %s", [self.account_id])
+        payload = {
+            "return_id": self.header.pk, "cash_amount": Decimal("60.00"),
+            "financial_account_id": self.account_id, "goods_lines": [],
+            "idempotency_key": f"full-cash-{self.token}",
+        }
+        first = create_return_settlement(**payload)
+        retry = create_return_settlement(**payload)
+        self.assertEqual(first["id"], retry["id"])
+        self.assertEqual(first["remaining_credit"], "0.00")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT balance FROM v_financial_account_balances WHERE id = %s", [self.account_id])
+            self.assertEqual(cursor.fetchone()[0], Decimal("0.00"))
+            cursor.execute("SELECT COUNT(*) FROM return_settlement_cash_movements WHERE settlement_id = %s", [first["id"]])
+            self.assertEqual(cursor.fetchone()[0], 1)
+
     def test_opening_receivable_cannot_fund_a_return_settlement(self):
         self.customer.opening_balance = Decimal("100.00")
         self.customer.save(update_fields=["opening_balance"])
