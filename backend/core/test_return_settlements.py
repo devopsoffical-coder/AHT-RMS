@@ -219,9 +219,9 @@ class ReturnSettlementServiceTests(TransactionTestCase):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .detailed_reports import DetailedReturnsReportAPIView
 
-        user = get_user_model().objects.create_superuser(
-            username=f"report-{self.token}", email=f"report-{self.token}@example.test",
-            password="test-password",
+        user, _ = get_user_model().objects.get_or_create(
+            username=f"report-{self.token}",
+            defaults={"email": f"report-{self.token}@example.test", "is_staff": True, "is_superuser": True},
         )
         request = APIRequestFactory().get("/api/reports/returns/detailed/", query)
         force_authenticate(request, user=user)
