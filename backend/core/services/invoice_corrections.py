@@ -83,6 +83,23 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
     original = list(line_model.objects.filter(invoice=invoice).select_related("item").order_by("pk"))
     if not original:
         raise ValidationError("الفاتورة لا تحتوي على أصناف.")
+    # Use the latest immutable correction snapshot as the effective baseline.
+    # Original posted invoice rows remain unchanged.
+    invoice_column = "sales_invoice_id" if invoice_type == "sales" else "purchase_invoice_id"
+    line_column = "sales_line_id" if invoice_type == "sales" else "purchase_line_id"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT id FROM invoice_corrections WHERE {invoice_column} = %s ORDER BY id DESC LIMIT 1",
+            [invoice.pk],
+        )
+        latest = cursor.fetchone()
+        effective = {}
+        if latest:
+            cursor.execute(
+                f"SELECT {line_column}, new_quantity, new_unit_price FROM invoice_correction_lines WHERE correction_id = %s",
+                [latest[0]],
+            )
+            effective = {row[0]: (Decimal(row[1]), Decimal(row[2])) for row in cursor.fetchall()}
     by_id = {line.pk: line for line in original}
     prepared = {}
     for entry in lines:
@@ -123,8 +140,7 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
     inventory_checks = {}
     for line in original:
         new_quantity, new_price = prepared[line.pk]
-        old_quantity = Decimal(line.quantity)
-        old_price = Decimal(getattr(line, price_field))
+        old_quantity, old_price = effective.get(line.pk, (Decimal(line.quantity), Decimal(getattr(line, price_field))))
         old_line_total = (old_quantity * old_price).quantize(MONEY, rounding=ROUND_HALF_UP)
         new_line_total = (new_quantity * new_price).quantize(MONEY, rounding=ROUND_HALF_UP)
         quantity_delta = new_quantity - old_quantity
@@ -178,6 +194,7 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
     return {
         "invoice_type": invoice_type,
         "invoice_id": invoice.pk,
+        "correction_version": latest[0] if latest else None,
         "invoice_no": invoice.invoice_no,
         "status": invoice.status,
         "reason": reason,
