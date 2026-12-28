@@ -212,14 +212,34 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         "blocking_reasons": ([f"الرصيد غير كافٍ للأصناف: {', '.join(blocked)}"] if blocked else []),
         "posting_blocking_reasons": (
             ([f"الرصيد غير كافٍ للأصناف: {', '.join(blocked)}"] if blocked else [])
-            + (["تصحيح تكلفة المشتريات غير متاح بعد؛ يلزم دعم إعادة تقييم المخزون المباع."]
-               if invoice_type == "purchase" and any(
-                   line["old_unit_price"] != line["new_unit_price"] for line in result_lines
-               ) else [])
+            + ([
+                reason
+                for line in result_lines
+                if invoice_type == "purchase"
+                and line["old_unit_price"] != line["new_unit_price"]
+                for reason in [_purchase_cost_revaluation_block_reason(
+                    invoice_id=invoice.pk, line_id=line["line_id"],
+                    warehouse_id=invoice.warehouse_id, item_id=line["item_id"],
+                    quantity=line["old_quantity"],
+                ) or (
+                    "يجب فصل تعديل تكلفة الشراء عن تعديل الكمية في نفس عملية التصحيح."
+                    if Decimal(line["quantity_delta"]) != ZERO else None
+                )]
+                if reason
+            ])
         ),
         "posting_supported": not blocked and not (
             invoice_type == "purchase" and any(
-                line["old_unit_price"] != line["new_unit_price"] for line in result_lines
+                line["old_unit_price"] != line["new_unit_price"]
+                and (
+                    _purchase_cost_revaluation_block_reason(
+                        invoice_id=invoice.pk, line_id=line["line_id"],
+                        warehouse_id=invoice.warehouse_id, item_id=line["item_id"],
+                        quantity=line["old_quantity"],
+                    ) is not None
+                    or Decimal(line["quantity_delta"]) != ZERO
+                )
+                for line in result_lines
             )
         ),
         "lines": result_lines,
@@ -230,6 +250,37 @@ def preview_posted_invoice_correction(*, invoice_type, invoice_id, lines, reason
         ),
         "preview_only": True,
     }
+
+
+
+def _purchase_cost_revaluation_block_reason(*, invoice_id, line_id, warehouse_id, item_id, quantity):
+    """Allow cost-only revaluation only while the corrected receipt remains untouched."""
+    original_key = f"invoice:purchase:{invoice_id}:line:{line_id}:stock"
+    allowed_correction_pattern = f"invoice-correction:%:line:{line_id}"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT id FROM stock_movements
+               WHERE idempotency_key = %s AND warehouse_id = %s AND item_id = %s""",
+            [original_key, warehouse_id, item_id],
+        )
+        receipt = cursor.fetchone()
+        if not receipt:
+            return "لا توجد حركة استلام أصلية موثوقة لسطر فاتورة الشراء."
+        cursor.execute(
+            """SELECT EXISTS(
+                 SELECT 1 FROM stock_movements
+                 WHERE warehouse_id = %s AND item_id = %s AND id > %s
+                   AND idempotency_key NOT LIKE %s
+               )""",
+            [warehouse_id, item_id, receipt[0], allowed_correction_pattern],
+        )
+        has_later_movement = cursor.fetchone()[0]
+    if has_later_movement:
+        return "لا يمكن إعادة تقييم تكلفة الشراء بعد وجود حركات لاحقة للصنف؛ يلزم إعادة احتساب تسلسل المخزون وتكلفة المبيعات."
+    on_hand = _stock_balance(warehouse_id, item_id)
+    if on_hand < Decimal(quantity):
+        return "الرصيد الحالي لا يكفي لإثبات بقاء كامل كمية فاتورة الشراء دون استهلاك."
+    return None
 
 
 def _sales_correction_return_cost(*, invoice_id, line_id, expected_quantity):
@@ -307,12 +358,8 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
         raise ValidationError("لا توجد تغييرات لاعتمادها.")
     if not preview["inventory_feasible"]:
         raise ValidationError(preview["blocking_reasons"])
-    if invoice_type == "purchase" and any(
-        row["old_unit_price"] != row["new_unit_price"] for row in preview["lines"]
-    ):
-        raise ValidationError(
-            "تصحيح تكلفة المشتريات غير متاح بعد؛ يلزم دعم إعادة تقييم المخزون المباع."
-        )
+    if invoice_type == "purchase" and preview["posting_blocking_reasons"]:
+        raise ValidationError(preview["posting_blocking_reasons"])
     warehouse = Warehouse.objects.select_for_update().get(pk=invoice.warehouse_id)
     if not warehouse.is_active or warehouse.branch_id != invoice.branch_id:
         raise ValidationError("مخزن الفاتورة غير نشط أو لا يتبع الفرع.")
@@ -330,6 +377,26 @@ def post_invoice_correction(*, invoice_type, invoice_id, lines, reason,
     line_column = "sales_line_id" if invoice_type == "sales" else "purchase_line_id"
     for row in sorted(preview["lines"], key=lambda entry: entry["item_id"]):
         delta = Decimal(row["quantity_delta"])
+        if invoice_type == "purchase" and row["old_unit_price"] != row["new_unit_price"]:
+            if delta != ZERO:
+                raise ValidationError("يجب فصل تعديل تكلفة الشراء عن تعديل الكمية.")
+            old_cost = Decimal(row["old_unit_price"])
+            new_cost = Decimal(row["new_unit_price"])
+            quantity = Decimal(row["old_quantity"])
+            # A zero-net-quantity pair changes inventory value without rewriting
+            # the immutable receipt or changing the physical stock balance.
+            StockMovement.objects.create(
+                warehouse=warehouse, item_id=row["item_id"], movement_type="adjustment",
+                quantity=quantity, direction=1, unit_cost=new_cost,
+                reference_no=invoice.invoice_no,
+                idempotency_key=f"invoice-correction:{correction_id}:line:{row['line_id']}:revalue-in",
+            )
+            StockMovement.objects.create(
+                warehouse=warehouse, item_id=row["item_id"], movement_type="adjustment",
+                quantity=quantity, direction=-1, unit_cost=old_cost,
+                reference_no=invoice.invoice_no,
+                idempotency_key=f"invoice-correction:{correction_id}:line:{row['line_id']}:revalue-out",
+            )
         if delta:
             # Lock the item as well as warehouse before checking weighted average.
             item = Item.objects.select_for_update().get(pk=row["item_id"])
