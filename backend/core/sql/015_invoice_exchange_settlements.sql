@@ -123,8 +123,11 @@ CREATE OR REPLACE FUNCTION aht_validate_invoice_exchange_totals()
 RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   current_row invoice_exchange_settlements%ROWTYPE;
+  cash_row party_settlements%ROWTYPE;
   goods_total NUMERIC(14,2);
   cash_row_amount NUMERIC(14,2);
+  allocated_total NUMERIC(14,2);
+  invoice_allocated NUMERIC(14,2);
 BEGIN
   SELECT * INTO current_row FROM invoice_exchange_settlements WHERE id=NEW.id;
   IF NOT FOUND OR current_row.status='reversed' THEN
@@ -135,8 +138,36 @@ BEGIN
   IF current_row.cash_settlement_id IS NULL THEN
     cash_row_amount := 0;
   ELSE
-    SELECT amount INTO cash_row_amount FROM party_settlements
+    SELECT * INTO cash_row FROM party_settlements
       WHERE id=current_row.cash_settlement_id AND status='posted';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Cash component must reference a posted cash settlement.';
+    END IF;
+    cash_row_amount := cash_row.amount;
+    IF cash_row.amount <> current_row.cash_amount
+       OR cash_row.financial_account_id IS DISTINCT FROM current_row.financial_account_id
+       OR cash_row.settlement_type <> CASE WHEN current_row.invoice_type='sales' THEN 'receipt' ELSE 'payment' END
+       OR cash_row.party_type <> CASE WHEN current_row.invoice_type='sales' THEN 'customer' ELSE 'supplier' END
+       OR cash_row.customer_id IS DISTINCT FROM current_row.customer_id
+       OR cash_row.supplier_id IS DISTINCT FROM current_row.supplier_id THEN
+      RAISE EXCEPTION 'Cash settlement owner, amount, and account must match the invoice exchange.';
+    END IF;
+    SELECT COALESCE(SUM(amount),0)::NUMERIC(14,2) INTO allocated_total
+      FROM party_settlement_allocations WHERE settlement_id=current_row.cash_settlement_id;
+    IF current_row.invoice_type='sales' THEN
+      SELECT COALESCE(SUM(amount),0)::NUMERIC(14,2) INTO invoice_allocated
+        FROM party_settlement_allocations
+        WHERE settlement_id=current_row.cash_settlement_id
+          AND sales_invoice_id=current_row.sales_invoice_id AND purchase_invoice_id IS NULL;
+    ELSE
+      SELECT COALESCE(SUM(amount),0)::NUMERIC(14,2) INTO invoice_allocated
+        FROM party_settlement_allocations
+        WHERE settlement_id=current_row.cash_settlement_id
+          AND purchase_invoice_id=current_row.purchase_invoice_id AND sales_invoice_id IS NULL;
+    END IF;
+    IF allocated_total <> current_row.cash_amount OR invoice_allocated <> current_row.cash_amount THEN
+      RAISE EXCEPTION 'Cash component must be allocated only to its source invoice.';
+    END IF;
   END IF;
   IF goods_total <> current_row.goods_amount OR COALESCE(cash_row_amount,0) <> current_row.cash_amount THEN
     RAISE EXCEPTION 'Invoice exchange components do not reconcile to settlement header.';
@@ -148,5 +179,38 @@ CREATE CONSTRAINT TRIGGER trg_invoice_exchange_totals
 AFTER INSERT OR UPDATE ON invoice_exchange_settlements
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION aht_validate_invoice_exchange_totals();
+
+
+CREATE OR REPLACE FUNCTION aht_protect_invoice_exchange_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF TG_OP='DELETE' THEN
+    RAISE EXCEPTION 'Invoice exchange history is immutable; reverse the exchange instead.';
+  END IF;
+  IF OLD.status='posted' AND NEW.status='posted'
+     AND OLD.cash_settlement_id IS NULL AND NEW.cash_settlement_id IS NOT NULL
+     AND (to_jsonb(NEW) - 'cash_settlement_id') = (to_jsonb(OLD) - 'cash_settlement_id') THEN
+    RETURN NEW;
+  END IF;
+  IF OLD.status='posted' AND NEW.status='reversed' AND NEW.reversed_at IS NOT NULL
+     AND (to_jsonb(NEW) - 'status' - 'reversed_at') = (to_jsonb(OLD) - 'status' - 'reversed_at') THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'Invoice exchange records are immutable; only cash-linking and audited reversal are allowed.';
+END;
+$fn$;
+CREATE TRIGGER trg_invoice_exchange_immutable
+BEFORE UPDATE OR DELETE ON invoice_exchange_settlements
+FOR EACH ROW EXECUTE FUNCTION aht_protect_invoice_exchange_mutation();
+
+CREATE OR REPLACE FUNCTION aht_reject_invoice_exchange_goods_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  RAISE EXCEPTION 'Invoice exchange goods lines are immutable; reverse the exchange instead.';
+END;
+$fn$;
+CREATE TRIGGER trg_invoice_exchange_goods_immutable
+BEFORE UPDATE OR DELETE ON invoice_exchange_goods_lines
+FOR EACH ROW EXECUTE FUNCTION aht_reject_invoice_exchange_goods_mutation();
 
 COMMIT;
