@@ -286,8 +286,11 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         self.assertEqual(insufficient.status, "posted")
         self.assertEqual(StockMovement.objects.filter(reference_no=insufficient.invoice_no).count(), 1)
         with connection.cursor() as cursor:
-            cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE sales_invoice_id = %s", [insufficient.pk])
-            self.assertEqual(cursor.fetchone()[0], 1)
+            cursor.execute(
+                "SELECT debit, credit FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [insufficient.pk],
+            )
+            self.assertEqual(cursor.fetchall(), [(Decimal("42.00"), Decimal("0.00"))])
 
     def test_admin_external_reference_correction_targets_only_matching_date(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
