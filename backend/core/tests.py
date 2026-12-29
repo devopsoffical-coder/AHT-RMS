@@ -3441,6 +3441,26 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(line.original_unit_price, Decimal("22.00"))
         calculation = ReturnCalculation.objects.get(return_line=line)
         self.assertEqual(calculation.customer_due, Decimal("39.60"))
+        # A separate request lowers the price; replay must not duplicate its ledger entry.
+        lower_payload = {
+            "changes": {str(line.pk): {"original_unit_price": "18.00"}},
+            "reason": "تخفيض سعر موثق",
+            "request_key": f"price-down-{self.token}",
+        }
+        for _ in range(2):
+            request = factory.post("/", lower_payload, format="json")
+            force_authenticate(request, user=admin)
+            response = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+            self.assertEqual(response.status_code, 200, response.data)
+        line.refresh_from_db()
+        self.assertEqual(line.original_unit_price, Decimal("18.00"))
+        calculation.refresh_from_db()
+        self.assertEqual(calculation.customer_due, Decimal("32.40"))
+        adjustments = CustomerBalanceTransaction.objects.filter(
+            return_header=header, transaction_type="adjustment",
+        )
+        self.assertEqual(adjustments.count(), 2)
+
 
 
     def test_non_superuser_cannot_correct_posted_return_through_api(self):
