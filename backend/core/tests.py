@@ -1903,7 +1903,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         dependent = ReturnHeader.objects.create(
             return_no=f"DEP-PR-{self.token}", return_type="purchase",
             supplier=supplier, branch=self.branch, warehouse=self.warehouse,
-            request_date=date(2026, 2, 10), status="draft",
+            request_date=date(2026, 2, 10), status="received",
             original_invoice_date=date(2026, 2, 1),
             no_invoice_reason="مرتجع مورد تابع",
         )
@@ -1952,6 +1952,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"rollback-post-{self.token}")
 
+        line.refresh_from_db()
         before_line = (line.accepted_quantity, line.rejected_quantity, line.rejection_reason)
         before_calculation = ReturnCalculation.objects.get(return_line=line)
         before_due = before_calculation.customer_due
@@ -1962,7 +1963,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             with self.assertRaisesRegex(RuntimeError, "injected stock write failure"):
                 correct_posted_return(
                     return_id=header.pk,
-                    changes={line.pk: {"accepted_quantity": "2.000", "rejected_quantity": "0.000"}},
+                    changes={line.pk: {"accepted_quantity": "2.000", "rejected_quantity": "0.000", "rejection_reason": ""}},
                     reason="اختبار التراجع الذري", actor_id=123, request_key=request_key,
                 )
 
