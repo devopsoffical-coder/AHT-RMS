@@ -15,7 +15,7 @@
 3. Run `./scripts/export-images-windows.ps1`.
 4. Copy the entire generated `offline-bundle` folder to removable storage. It includes the three Docker images, application source/build contexts, Compose file, scripts, and documentation. It deliberately excludes `.env`, live database data, and uploaded business files.
 
-The first image build downloads base images and Python/JavaScript dependencies. Run the export step while internet access is available. The latest CI-generated bundle for the reviewed integration branch is published as the `aht-rms-offline-bundle` Artifact in [GitHub Actions run 954](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52410326972). Confirm that the artifact belongs to the intended commit before using it. Extract the artifact ZIP; its root must contain `.env.example`, `docker-compose.yml`, `aht-rms-images.tar`, and the `scripts` folder.
+The first image build downloads base images and Python/JavaScript dependencies. Run the export step while internet access is available. The post-merge CI bundle was generated from `main` commit `c540feb6cda10ac76902b766ee73d247ac3c8561` in [GitHub Actions run 52413475483](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52413475483). Its artifact is named `aht-rms-offline-bundle` (artifact ID `18099931735`) and expires on 2027-01-12. The verified ZIP SHA-256 is `65bf8918c44c10680b102e95e97de8c3e0cc654d61f643d12e07483be5807389`. Verify the downloaded archive against this digest before extracting it. Extract the artifact ZIP; its root must contain `.env.example`, `docker-compose.yml`, `aht-rms-images.tar`, and the `scripts` folder. This CI artifact is a time-limited build output, not a permanent release download.
 
 ## Install on the offline Windows server
 
