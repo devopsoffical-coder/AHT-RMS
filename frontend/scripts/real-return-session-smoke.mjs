@@ -18,6 +18,7 @@ try {
   const me = await page.request.get(base + "/api/auth/me/");
   assert.equal(me.status(), 200);
   assert.equal((await me.json()).user?.username, username);
+
   await page.getByRole("button", { name: /إدارة المرتجعات/ }).click();
   await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
   const response = await page.request.get(base + "/api/returns/");
@@ -26,17 +27,53 @@ try {
   await page.getByRole("heading", { name: "سجل طلبات المرتجعات" }).waitFor();
   await page.getByRole("button", { name: /استلام طلب مرتجع/ }).click();
   await page.getByRole("heading", { name: "طلب مرتجع جديد" }).waitFor();
+
   const returnType = page.getByLabel("نوع المرتجع");
   const source = page.getByLabel("مصدر المرتجع");
-  await assert.doesNotReject(() => page.getByLabel("المخزن").waitFor());
   await returnType.selectOption("purchase");
   assert.equal(await returnType.inputValue(), "purchase");
   await returnType.selectOption("sales");
   await source.selectOption("external");
   assert.equal(await source.inputValue(), "external");
   await source.selectOption("invoice");
+
+  // The CI database is seeded with one disposable posted invoice. Create the
+  // return through the actual Arabic UI, then verify it through the read API.
+  const warehouse = page.getByLabel("المخزن");
+  await warehouse.selectOption({ label: "CI Return Warehouse · CI-RET-WH" });
+  const invoiceSelect = page.locator("label").filter({
+    hasText: "اختيار فاتورة سابقة من النظام",
+  }).locator("select");
+  const invoiceOption = invoiceSelect.locator("option").filter({ hasText: "CI-RET-SI" }).first();
+  await invoiceOption.waitFor();
+  await invoiceSelect.selectOption(await invoiceOption.getAttribute("value"));
+  const itemRow = page.getByRole("row").filter({ hasText: "CI Return Item" });
+  await itemRow.getByRole("spinbutton").fill("1");
+  const createResponsePromise = page.waitForResponse(response =>
+    response.url().endsWith("/api/returns/") &&
+    response.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "حفظ واستلام الطلب", exact: true }).click();
+  const createResponse = await createResponsePromise;
+  assert.equal(createResponse.status(), 201, await createResponse.text());
+  const created = await createResponse.json();
+  assert.ok(created.id);
+  assert.equal(created.status, "received");
+  assert.equal(created.lines?.length, 1);
+  assert.equal(created.lines[0].requested_quantity, "1.000");
+  assert.equal(created.lines[0].pieces?.length, 1);
+
+  const detailResponse = await page.request.get(base + `/api/returns/${created.id}/`);
+  assert.equal(detailResponse.status(), 200);
+  const detail = await detailResponse.json();
+  assert.equal(detail.id, created.id);
+  assert.equal(detail.status, "received");
+  assert.equal(detail.lines?.[0]?.requested_quantity, "1.000");
+  assert.equal(detail.lines?.[0]?.pieces?.length, 1);
+  const listAfterCreate = await (await page.request.get(base + "/api/returns/")).json();
+  assert.ok(listAfterCreate.some(row => row.id === created.id && row.status === "received"));
   assert.deepEqual(errors, []);
-  console.log("Real browser session and returns API smoke passed.");
+  console.log(`Real browser return creation and persistence passed (return id ${created.id}).`);
 } finally {
   await browser.close();
 }
