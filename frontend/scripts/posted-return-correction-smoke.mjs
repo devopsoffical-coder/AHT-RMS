@@ -66,7 +66,7 @@ try {
   assert.equal(await page.getByLabel("السعر الجديد صنف اختبار الواجهة").inputValue(), "125.50");
   assert.equal(await page.getByLabel("سبب تصحيح السعر").inputValue(), "اختبار واجهة تصحيح السعر");
   await page.getByRole("button", { name: "حفظ تصحيح الأسعار" }).click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="السعر الجديد صنف اختبار الواجهة"]')?.value === "");
+  try { await page.getByLabel("السعر الجديد صنف اختبار الواجهة").waitFor(); await page.waitForFunction(() => document.querySelector('[aria-label="السعر الجديد صنف اختبار الواجهة"]')?.value === ""); } catch (e) { console.error("Correction requests:", JSON.stringify(correctionRequests), "reason:", await page.getByLabel("سبب تصحيح السعر").inputValue(), "alerts:", await page.getByRole("alert").allTextContents(), "body:", await page.locator("body").innerText()); throw e; }
   assert.equal(await page.getByLabel("السعر الجديد صنف اختبار الواجهة").inputValue(), "");
   assert.deepEqual(correctionRequests[0].changes["801"].original_unit_price, "125.50");
   assert.deepEqual(correctionRequests[1].changes["801"].original_unit_price, "125.50");
