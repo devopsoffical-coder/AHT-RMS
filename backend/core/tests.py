@@ -3153,6 +3153,49 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(calculation.customer_due, Decimal("39.60"))
 
 
+    def test_non_superuser_cannot_correct_posted_return_through_api(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnActionAPIView
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="2.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"permission-post-{self.token}")
+        before_audit = AuditLog.objects.filter(entity_type="return", entity_id=header.pk).count()
+        before_balance = CustomerBalanceTransaction.objects.filter(return_header=header).count()
+        before_stock = StockMovement.objects.filter(return_header=header).count()
+        user = MagicMock(is_authenticated=True, is_superuser=False, pk=456)
+        request = APIRequestFactory().post("/", {
+            "changes": {str(line.pk): {"original_unit_price": "22.00"}},
+            "reason": "محاولة تصحيح بدون صلاحية",
+            "request_key": f"permission-fix-{self.token}",
+        }, format="json")
+        force_authenticate(request, user=user)
+        response = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(response.status_code, 403, response.data)
+        line.refresh_from_db()
+        self.assertEqual(line.original_unit_price, Decimal("20.00"))
+        self.assertEqual(AuditLog.objects.filter(entity_type="return", entity_id=header.pk).count(), before_audit)
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(return_header=header).count(), before_balance)
+        self.assertEqual(StockMovement.objects.filter(return_header=header).count(), before_stock)
+
+
     def test_mixed_consumption_price_correction_preserves_piece_amounts(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
