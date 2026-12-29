@@ -17,7 +17,7 @@ try {
   await page.getByRole("button", { name: /إدارة المرتجعات/ }).waitFor();
   const me = await page.request.get(base + "/api/auth/me/");
   assert.equal(me.status(), 200);
-  assert.equal((await me.json()).authenticated, true);
+  assert.equal((await me.json()).user?.username, username);
   await page.getByRole("button", { name: /إدارة المرتجعات/ }).click();
   const responsePromise = page.waitForResponse(r => new URL(r.url()).pathname === "/api/returns/" && r.request().method() === "GET");
   await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
