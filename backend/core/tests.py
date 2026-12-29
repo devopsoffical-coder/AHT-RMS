@@ -1710,7 +1710,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         post_return(return_id=header.pk, idempotency_key=f"rb-post-{self.token}")
         before = (
             line.requested_quantity, line.accepted_quantity, line.rejected_quantity,
-            ReturnCalculation.objects.get(return_line=line).supplier_due,
+            ReturnCalculation.objects.get(return_line=line).customer_due,
             supplier_available_credit(supplier_id=supplier.pk),
             StockMovement.objects.filter(return_header=header).count(),
             SupplierBalanceTransaction.objects.filter(return_header=header).count(),
@@ -1730,7 +1730,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         line.refresh_from_db()
         after = (
             line.requested_quantity, line.accepted_quantity, line.rejected_quantity,
-            ReturnCalculation.objects.get(return_line=line).supplier_due,
+            ReturnCalculation.objects.get(return_line=line).customer_due,
             supplier_available_credit(supplier_id=supplier.pk),
             StockMovement.objects.filter(return_header=header).count(),
             SupplierBalanceTransaction.objects.filter(return_header=header).count(),
