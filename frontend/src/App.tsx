@@ -518,10 +518,11 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       };
     }
     if (!Object.keys(changes).length) return;
-    await action("correct", {
+    const saved = await action("correct", {
       changes, reason: postedCorrectionReason.trim(),
       request_key: `ui-${crypto.randomUUID()}`,
     });
+    if (!saved) return;
     setPostedPieceDrafts({});
     setPostedCorrectionReason("");
   };
