@@ -24,6 +24,17 @@ try {
   assert.equal(response.status(), 200);
   assert.ok(Array.isArray(await response.json()));
   await page.getByRole("heading", { name: "سجل طلبات المرتجعات" }).waitFor();
+  await page.getByRole("button", { name: /استلام طلب مرتجع/ }).click();
+  await page.getByRole("heading", { name: "طلب مرتجع جديد" }).waitFor();
+  const returnType = page.getByLabel("نوع المرتجع");
+  const source = page.getByLabel("مصدر المرتجع");
+  await assert.doesNotReject(() => page.getByLabel("المخزن").waitFor());
+  await returnType.selectOption("purchase");
+  assert.equal(await returnType.inputValue(), "purchase");
+  await returnType.selectOption("sales");
+  await source.selectOption("external");
+  assert.equal(await source.inputValue(), "external");
+  await source.selectOption("invoice");
   assert.deepEqual(errors, []);
   console.log("Real browser session and returns API smoke passed.");
 } finally {
