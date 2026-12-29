@@ -7,7 +7,7 @@ This document separates evidence verified on the merged source and generated bun
 ## Merged source
 
 - Pull request [#42](https://github.com/devopsoffical-coder/AHT-RMS/pull/42) (application changes) and [#43](https://github.com/devopsoffical-coder/AHT-RMS/pull/43) (readiness documentation) are merged into `main`.
-- Current `main` commit: `d2af5d786a2cdcfccda1739bc7a8e5282b8c96ad`.
+- Current `main` commit: `f414c7c075ee62da68606c81e46dfbfc06e5a9bb`.
 - The latest offline bundle reviewed here was generated from that exact `main` commit.
 
 ## Implemented and covered by automated tests
@@ -24,7 +24,7 @@ This document separates evidence verified on the merged source and generated bun
 ## CI evidence on the merged commit
 
 - Workflow: [AHT RMS backend tests — run 52416735349](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52416735349).
-- Commit: `d2af5d786a2cdcfccda1739bc7a8e5282b8c96ad`.
+- Commit: `f414c7c075ee62da68606c81e46dfbfc06e5a9bb`.
 - Result: **completed / success**.
 - The PostgreSQL-backed Django test step, Arabic RTL frontend build, Windows PowerShell script validation, Compose validation, offline Docker image build, bundle generation, bundle-content verification, and artifact upload all completed successfully.
 - Artifact: `aht-rms-offline-bundle`, ID `18100751714`, approximately 273 MiB.
