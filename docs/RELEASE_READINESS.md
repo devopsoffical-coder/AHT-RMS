@@ -7,7 +7,7 @@ This document separates evidence verified on the merged source and generated bun
 ## Merged source
 
 - Pull request [#42](https://github.com/devopsoffical-coder/AHT-RMS/pull/42) (application changes) and [#43](https://github.com/devopsoffical-coder/AHT-RMS/pull/43) (readiness documentation) are merged into `main`.
-- Current `main` commit: `a6ddc2ac0c5a5a479b10652d21b72711a191f242`.
+- Current `main` commit: `d2af5d786a2cdcfccda1739bc7a8e5282b8c96ad`.
 - The latest offline bundle reviewed here was generated from that exact `main` commit.
 
 ## Implemented and covered by automated tests
@@ -23,12 +23,12 @@ This document separates evidence verified on the merged source and generated bun
 
 ## CI evidence on the merged commit
 
-- Workflow: [AHT RMS backend tests — run 52414665138](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52414665138).
+- Workflow: [AHT RMS backend tests — run 52415490961](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52415490961).
 - Commit: `a6ddc2ac0c5a5a479b10652d21b72711a191f242`.
 - Result: **completed / success**.
 - The PostgreSQL-backed Django test step, Arabic RTL frontend build, Windows PowerShell script validation, Compose validation, offline Docker image build, bundle generation, bundle-content verification, and artifact upload all completed successfully.
-- Artifact: `aht-rms-offline-bundle`, ID `18100452226`, approximately 273 MiB.
-- SHA-256: `976005a23336ff22ff5f9ed6b17060b0ca710043c4d151087f00defc6341cc16`.
+- Artifact: `aht-rms-offline-bundle`, ID `18100057081`, approximately 273 MiB.
+- SHA-256: `d1a2e3131624993aa3a7912130af0e1a2fb957c97d54166fb2f3f581a5326d72`.
 - GitHub reports the artifact SHA-256 digest shown above; the workflow's bundle-content verification and artifact upload steps both passed.
 
 These checks establish source/CI and archive integrity. They do not establish that the bundle has been installed or operated successfully on a physical Windows server.
@@ -49,7 +49,7 @@ These checks establish source/CI and archive integrity. They do not establish th
 - [x] Arabic RTL frontend build passed on the merge commit.
 - [x] PowerShell script validation passed on the merge commit.
 - [x] Docker Compose validation and offline image build passed on the merge commit.
-- [x] Offline bundle generation, content verification, upload, ZIP integrity, and SHA-256 verification passed.
+- [x] Offline bundle generation, content verification, upload, bundle-content verification and SHA-256 digest recorded.
 - [ ] Clean Windows installation and first-run checks passed.
 - [ ] Second-workstation LAN access passed.
 - [ ] Offline restart passed.
