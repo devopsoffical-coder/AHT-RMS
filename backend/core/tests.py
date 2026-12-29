@@ -1557,6 +1557,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
 
     def test_posted_supplier_reason_only_correction_preserves_credit(self):
         from .api import _next_piece_code
+        from .models import ReturnPieceDetail
         from .services.returns import inspect_return_pieces
         from .services.return_corrections import correct_posted_return
 
