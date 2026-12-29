@@ -357,13 +357,15 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         # a policy that may have changed since the return was posted.
         if ((price, new_quantity, new_rejected) == (line.original_unit_price, old_quantity, old_rejected)
                 and not piece_changes and line_id not in force_line_ids):
-            historical_due = ReturnCalculation.objects.select_for_update().filter(
-                return_line=line).values_list("customer_due", flat=True).first()
-            if header.return_type == "sales" and historical_due is None:
-                raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
-            if header.return_type == "purchase":
+            historical_calculation = ReturnCalculation.objects.select_for_update().filter(
+                return_line=line).first()
+            if header.return_type == "sales":
+                if historical_calculation is None:
+                    raise ValidationError("نتيجة الحساب الأصلية غير موجودة.")
+                historical_due = historical_calculation.customer_due
+            else:
                 historical_due = supplier_corrected_amounts(
-                    quantity=old_quantity, price=price, calculation=historical_due)[2]
+                    quantity=old_quantity, price=price, calculation=historical_calculation)[2]
             line.rejection_reason = new_reason
             line.save(update_fields=["rejection_reason"])
             snapshots.append({
