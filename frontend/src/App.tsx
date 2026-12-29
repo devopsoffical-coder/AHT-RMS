@@ -181,6 +181,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [adminReferences, setAdminReferences] = useState<Record<string, {oldNo: string; date: string; value: string; reason: string}>>({});
   const [postedPieceDrafts, setPostedPieceDrafts] = useState<Record<number, {inspection_status: string; rejection_reason: string; piece_code: string; production_date: string; manual_consumption_amount: string; manual_reason: string}>>({});
   const [postedCorrectionReason, setPostedCorrectionReason] = useState("");
+  const [postedPriceDrafts, setPostedPriceDrafts] = useState<Record<number, string>>({});
+  const [postedPriceReason, setPostedPriceReason] = useState("");
+  const [postedPriceRequestKey, setPostedPriceRequestKey] = useState(() => `price-${crypto.randomUUID()}`);
   const [postedPieceAdds, setPostedPieceAdds] = useState<Record<number, PostedPieceAddDraft[]>>({});
   const [postedPieceDeletes, setPostedPieceDeletes] = useState<Record<number, number[]>>({});
   const [postedPieceSetReason, setPostedPieceSetReason] = useState("");
@@ -445,7 +448,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         await openReturn(selected.id);
       }
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); return false; }
     finally { setBusy(false); }
   };
 
@@ -463,6 +467,23 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const isReturnLineEditable = (line: ReturnLine) =>
     !Number(line.accepted_quantity) && !Number(line.rejected_quantity) &&
     !line.pieces?.some(piece => piece.inspection_status !== "pending");
+
+  const savePostedPriceCorrections = async () => {
+    if (!selected || busy || !postedPriceReason.trim()) return;
+    const changes: Record<string, {original_unit_price: string}> = {};
+    for (const line of selected.lines) {
+      const price = postedPriceDrafts[line.id];
+      if (price === undefined || !price.trim()) continue;
+      if (!Number.isFinite(Number(price)) || Number(price) < 0) { setError("أدخل سعرًا صالحًا غير سالب."); return; }
+      if (Number(price) !== Number(line.original_unit_price)) changes[String(line.id)] = {original_unit_price: price};
+    }
+    if (!Object.keys(changes).length) return;
+    const saved = await action("correct", {changes, reason: postedPriceReason.trim(), request_key: postedPriceRequestKey});
+    if (!saved) return;
+    setPostedPriceDrafts({});
+    setPostedPriceReason("");
+    setPostedPriceRequestKey(`price-${crypto.randomUUID()}`);
+  };
 
   const savePostedPieceCorrections = async () => {
     if (!selected || !postedCorrectionReason.trim()) return;
@@ -908,6 +929,19 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             {selected.status === "inspecting" && hasPermission("change_returnheader") && <div className="form-grid"><label>تاريخ حساب الاستهلاك<input type="date" required value={consumptionCalculationDate} onChange={e=>{setPiecePreviews({});setPieceManualInputs(p=>Object.fromEntries(Object.entries(p).map(([id,value])=>[id,{...value,amount:"",reason:""}])));setConsumptionCalculationDate(e.target.value);}}/></label></div>}{selected.status === "inspecting" && hasPermission("change_returnheader") && <button className="primary" disabled={busy || !consumptionCalculationDate} onClick={() => { const manual: Record<string, { amount: string; reason: string; date_basis?: string }> = {}; Object.entries(manualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim()) manual[id] = value; }); Object.entries(pieceManualInputs).forEach(([id, value]) => { if (value.amount.trim() || value.reason.trim() || value.date_basis) manual["piece:"+id] = value; }); void action("calculate", { manual_inputs: manual, calculation_date: consumptionCalculationDate }); }}>احتساب الاستهلاك والمستحقات</button>}
             {selected.status === "calculated" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("approve")}>اعتماد المرتجع</button>}
             {selected.status === "approved" && hasPermission("change_returnheader") && <button className="primary" disabled={busy} onClick={() => void action("post", { idempotency_key: `ui-post-${selected.id}` })}>ترحيل المرتجع</button>}
+            {selected.status === "posted" && isSuperuser && <section className="create-box">
+              <h3>تصحيح أسعار المرتجع المرحّل</h3>
+              <p>يُعاد احتساب المستحقات بحركات مقابلة دون حذف الحركات الأصلية.</p>
+              {selected.lines.map(line => <div className="form-grid" key={line.id}>
+                <strong>{line.item_name}</strong>
+                <span>السعر الحالي: {money(line.original_unit_price)}</span>
+                <label>السعر الجديد<input aria-label={`السعر الجديد ${line.item_name}`} type="number" min="0" step="0.01" value={postedPriceDrafts[line.id] ?? ""} placeholder={String(line.original_unit_price)} onChange={e=>setPostedPriceDrafts(p=>({...p,[line.id]:e.target.value}))}/></label>
+              </div>)}
+              <div className="form-grid">
+                <label>سبب تصحيح السعر<input maxLength={500} value={postedPriceReason} onChange={e=>setPostedPriceReason(e.target.value)}/></label>
+                <button className="primary" disabled={busy || !postedPriceReason.trim() || !selected.lines.some(line=>postedPriceDrafts[line.id]?.trim() && Number.isFinite(Number(postedPriceDrafts[line.id])) && Number(postedPriceDrafts[line.id]) >= 0 && Number(postedPriceDrafts[line.id]) !== Number(line.original_unit_price))} onClick={()=>void savePostedPriceCorrections()}>حفظ تصحيح الأسعار</button>
+              </div>
+            </section>}
             {selected.status === "posted" && isSuperuser && <section className="create-box">
               <h3>تصحيح قطع المرتجع المرحّل</h3>
               <p>عدّل حالة القطعة أو كودها أو تاريخ إنتاجها. كل تغيير يُسجل بسبب تصحيح مستقل ويُعاد احتساب الأرصدة وفق الحركات المقابلة.</p>
