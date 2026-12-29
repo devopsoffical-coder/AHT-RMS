@@ -2,7 +2,13 @@
 
 Last reviewed: 2026-12-29
 
-This document separates repository/CI evidence from checks that still require a real Windows server, LAN clients, and representative business data.
+This document separates evidence verified on the merged source and generated bundle from checks that still require a real Windows server, LAN clients, and representative business data.
+
+## Merged source
+
+- Pull request [#42](https://github.com/devopsoffical-coder/AHT-RMS/pull/42) is merged into `main`.
+- Merge commit: `c540feb6cda10ac76902b766ee73d247ac3c8561`.
+- The release candidate reviewed here is the offline bundle generated from that exact merge commit.
 
 ## Implemented and covered by automated tests
 
@@ -15,15 +21,17 @@ This document separates repository/CI evidence from checks that still require a 
 - Backup/restore locking, timestamp-matched manifests, database SHA-256 verification, media integrity verification, automatic pre-restore safety backup, and rollback after a failed restore.
 - Offline bundle contains the application build contexts, Docker images, Compose configuration, scripts, and documentation; it excludes local .env secrets, database volumes, and uploaded business files.
 
-## Latest CI evidence
+## CI evidence on the merged commit
 
-Reviewed commit: `0ce9b8395df59536161417ca3499adce00db363e` on `integration/complete-development-plan-20261227` (PR #42).
+- Workflow: [AHT RMS backend tests — run 52413475483](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52413475483).
+- Commit: `c540feb6cda10ac76902b766ee73d247ac3c8561`.
+- Result: **completed / success**.
+- The PostgreSQL-backed Django test step, Arabic RTL frontend build, Windows PowerShell script validation, Compose validation, offline Docker image build, bundle generation, bundle-content verification, and artifact upload all completed successfully.
+- Artifact: `aht-rms-offline-bundle`, ID `18099931735`, approximately 273 MiB.
+- SHA-256: `65bf8918c44c10680b102e95e97de8c3e0cc654d61f643d12e07483be5807389`.
+- The archive passed ZIP integrity verification and its SHA-256 matched the GitHub artifact digest.
 
-- [AHT RMS backend tests — run 52411920177](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239724): passed. PostgreSQL-backed Django tests, Arabic RTL frontend build, PowerShell validation, Compose validation, Docker image build, offline bundle generation, bundle-content verification, and artifact upload all completed successfully.
-- [RMS validation — run 52411920156](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239702): passed, including Django tests with PostgreSQL and migration consistency.
-- [Backup restore integration — run 52411920187](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239695): passed, including database/media restoration and automatic rollback after an injected restore failure.
-- [Frontend theme validation — run 52411920222](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52411239689): passed, including the Playwright theme smoke test.
-- Offline artifact `aht-rms-offline-bundle` (artifact ID `18099272681`, approximately 286 MB) was generated, its contents were verified, and it was uploaded. This verifies the CI artifact, not a physical Windows installation.
+These checks establish source/CI and archive integrity. They do not establish that the bundle has been installed or operated successfully on a physical Windows server.
 
 ## Remaining release blockers
 
@@ -36,14 +44,12 @@ Reviewed commit: `0ce9b8395df59536161417ca3499adce00db363e` on `integration/comp
 
 ## Acceptance checklist
 
-- [x] PostgreSQL-backed Django test suite passed in the latest CI run.
-- [x] Migration consistency check passed.
-- [x] Arabic RTL frontend build passed.
-- [x] Playwright theme smoke test passed.
-- [x] PowerShell syntax validation passed.
-- [x] Docker Compose validation and offline image build passed.
-- [x] Offline bundle generation, content verification, and artifact upload passed.
-- [x] Backup, database/media restore, and automatic rollback integration test passed.
+- [x] PR #42 merged into main.
+- [x] PostgreSQL-backed Django tests passed on the merge commit.
+- [x] Arabic RTL frontend build passed on the merge commit.
+- [x] PowerShell script validation passed on the merge commit.
+- [x] Docker Compose validation and offline image build passed on the merge commit.
+- [x] Offline bundle generation, content verification, upload, ZIP integrity, and SHA-256 verification passed.
 - [ ] Clean Windows installation and first-run checks passed.
 - [ ] Second-workstation LAN access passed.
 - [ ] Offline restart passed.
@@ -52,4 +58,4 @@ Reviewed commit: `0ce9b8395df59536161417ca3499adce00db363e` on `integration/comp
 
 ## Release decision
 
-PR #42 is a Draft and has not been merged. All four CI workflows passed on the reviewed commit and the offline bundle archive is valid. This is not yet a production release: physical Windows/LAN verification and representative-data acceptance checks remain outstanding. Do not import live company data into an unverified installation.
+The source changes are merged and the post-merge CI build and offline archive are verified. **The application is not yet approved for production installation** because physical Windows/LAN checks, a target-environment backup/restore rehearsal, and representative-data reconciliation remain outstanding. Do not import live company data into an unverified installation.
