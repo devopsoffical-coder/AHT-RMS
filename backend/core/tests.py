@@ -1862,6 +1862,123 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(audit.details["pieces"][0]["piece_id"], pieces[0].pk)
 
 
+    def test_posted_return_correction_rejects_existing_settlement_without_changes(self):
+        from .services.return_corrections import correct_posted_return
+        from .services.return_settlements import create_return_settlement
+
+        supplier = Supplier.objects.create(code=f"GUARD-SET-{self.token}", name="Guard Supplier")
+        source, _ = self._posted_customer_source(supplier, 2)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance, is_active) "
+                "VALUES (%s, %s, 'cash', 'EGP', 100, true) RETURNING id",
+                [f"GUARD-CASH-{self.token}", "Correction guard cash"],
+            )
+            account_id = cursor.fetchone()[0]
+        create_return_settlement(
+            return_id=source.return_header_id, cash_amount=Decimal("1.00"),
+            financial_account_id=account_id, goods_lines=[],
+            idempotency_key=f"guard-settle-{self.token}",
+        )
+        original_price = source.original_unit_price
+        with self.assertRaisesMessage(ValidationError, "لا يمكن تصحيح السعر أو الكمية لمرتجع له سند تسوية"):
+            correct_posted_return(
+                return_id=source.return_header_id,
+                changes={source.pk: {"original_unit_price": "21.00"}},
+                reason="اختبار منع التصحيح بعد التسوية", actor_id=123,
+                request_key=f"guard-settle-correction-{self.token}",
+            )
+        source.refresh_from_db()
+        self.assertEqual(source.original_unit_price, original_price)
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=source.return_header_id,
+            action="price_corrected", details__request_key=f"guard-settle-correction-{self.token}",
+        ).exists())
+
+    def test_posted_customer_return_correction_rejects_dependent_supplier_return(self):
+        from .services.return_corrections import correct_posted_return
+
+        supplier = Supplier.objects.create(code=f"GUARD-DEP-{self.token}", name="Dependent Supplier")
+        source, _ = self._posted_customer_source(supplier, 2)
+        dependent = ReturnHeader.objects.create(
+            return_no=f"DEP-PR-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), status="draft",
+            original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="مرتجع مورد تابع",
+        )
+        ReturnLine.objects.create(
+            return_header=dependent, item=self.item,
+            source_customer_return_line=source, requested_quantity="1.000",
+            original_unit_price="20.00",
+        )
+        with self.assertRaisesMessage(ValidationError, "راجع مرتجعات المورد التابعة أو المحجوزة"):
+            correct_posted_return(
+                return_id=source.return_header_id,
+                changes={source.pk: {"original_unit_price": "21.00"}},
+                reason="اختبار منع التصحيح مع مرتجع مورد تابع", actor_id=123,
+                request_key=f"guard-dependent-correction-{self.token}",
+            )
+        source.refresh_from_db()
+        self.assertEqual(source.original_unit_price, Decimal("20.00"))
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=source.return_header_id,
+            action="price_corrected", details__request_key=f"guard-dependent-correction-{self.token}",
+        ).exists())
+
+    def test_posted_return_correction_rolls_back_all_changes_after_stock_write_failure(self):
+        from unittest.mock import patch
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="1.000", rejected_quantity="1.000",
+            rejection_reason="فحص غير مطابق",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"rollback-post-{self.token}")
+
+        before_line = (line.accepted_quantity, line.rejected_quantity, line.rejection_reason)
+        before_calculation = ReturnCalculation.objects.get(return_line=line)
+        before_due = before_calculation.customer_due
+        before_stock_count = StockMovement.objects.filter(return_header=header).count()
+        before_ledger_count = CustomerBalanceTransaction.objects.filter(return_header=header).count()
+        request_key = f"rollback-correction-{self.token}"
+        with patch.object(StockMovement.objects, "create", side_effect=RuntimeError("injected stock write failure")):
+            with self.assertRaisesRegex(RuntimeError, "injected stock write failure"):
+                correct_posted_return(
+                    return_id=header.pk,
+                    changes={line.pk: {"accepted_quantity": "2.000", "rejected_quantity": "0.000"}},
+                    reason="اختبار التراجع الذري", actor_id=123, request_key=request_key,
+                )
+
+        line.refresh_from_db()
+        after_calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual((line.accepted_quantity, line.rejected_quantity, line.rejection_reason), before_line)
+        self.assertEqual(after_calculation.customer_due, before_due)
+        self.assertEqual(StockMovement.objects.filter(return_header=header).count(), before_stock_count)
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(return_header=header).count(), before_ledger_count)
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=header.pk,
+            action__in=["correction_started", "price_corrected"],
+            details__request_key=request_key,
+        ).exists())
+
+
 class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def setUp(self):
         super().setUp()
