@@ -18,7 +18,7 @@ const returnDetail = {
     }]
   }]
 };
-let failNextCorrection = true;
+let failCorrectionRequests = 2;
 const correctionRequests = [];
 let browser;
 try {
@@ -42,8 +42,8 @@ try {
     if (path === "/api/returns/701/" && request.method() === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(returnDetail) });
     if (path === "/api/returns/701/correct/" && request.method() === "POST") {
       correctionRequests.push(request.postDataJSON());
-      if (failNextCorrection) {
-        failNextCorrection = false;
+      if (failCorrectionRequests > 0) {
+        failCorrectionRequests -= 1;
         return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "رفض تجريبي للتأكد من بقاء المسودة." }) });
       }
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
