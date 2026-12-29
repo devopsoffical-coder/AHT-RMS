@@ -96,6 +96,12 @@ jobs:
           cp .env.example .env
           sed -i 's/^APP_PORT=.*/APP_PORT=8080/;s/^DJANGO_ALLOWED_HOSTS=.*/DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,backend/;s|^DJANGO_CSRF_TRUSTED_ORIGINS=.*|DJANGO_CSRF_TRUSTED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080|' .env
           set -Eeuo pipefail
+          secret=$(openssl rand -hex 48)
+          if grep -q '^DJANGO_SECRET_KEY=' .env; then
+            sed -i "s/^DJANGO_SECRET_KEY=.*/DJANGO_SECRET_KEY=$secret/" .env
+          else
+            echo "DJANGO_SECRET_KEY=$secret" >> .env
+          fi
           diagnose() {
             status=$?
             echo "CI exit status: $status"
