@@ -54,7 +54,7 @@ try {
   });
   await page.goto(base);
   await page.getByRole("button", { name: /إدارة المرتجعات/ }).click();
-  await page.getByRole("button", { name: "طلبات المرتجعات" }).click();
+  await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
   await page.getByRole("button", { name: "فتح", exact: true }).click();
 
   // Price correction: a rejected request must preserve both the edited price and reason.
