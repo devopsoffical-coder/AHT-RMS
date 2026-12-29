@@ -46,6 +46,7 @@ try {
         failCorrectionRequests -= 1;
         return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "رفض تجريبي للتأكد من بقاء المسودة." }) });
       }
+      if (correctionRequests.length === 2) returnDetail.lines[0].original_unit_price = correctionRequests[1].changes["801"].original_unit_price;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
     }
     if (path.endsWith("/api/dashboard/")) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received_returns: 0, inspecting_returns: 0, pending_customer_due: "0", customer_credit_total: "0", supplier_credit_total: "0" }) });
@@ -65,7 +66,7 @@ try {
   assert.equal(await page.getByLabel("السعر الجديد صنف اختبار الواجهة").inputValue(), "125.50");
   assert.equal(await page.getByLabel("سبب تصحيح السعر").inputValue(), "اختبار واجهة تصحيح السعر");
   await page.getByRole("button", { name: "حفظ تصحيح الأسعار" }).click();
-  await page.getByRole("heading", { name: "تصحيح أسعار المرتجع المرحّل" }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="السعر الجديد صنف اختبار الواجهة"]')?.value === "");
   assert.equal(await page.getByLabel("السعر الجديد صنف اختبار الواجهة").inputValue(), "");
   assert.deepEqual(correctionRequests[0].changes["801"].original_unit_price, "125.50");
   assert.deepEqual(correctionRequests[1].changes["801"].original_unit_price, "125.50");
