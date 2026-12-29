@@ -45,7 +45,8 @@ try {
     hasText: "اختيار فاتورة سابقة من النظام",
   }).locator("select");
   const invoiceOption = invoiceSelect.locator("option").filter({ hasText: "CI-RET-SI" }).first();
-  await invoiceOption.waitFor();
+  // <option> elements are intentionally hidden; wait for DOM attachment, not visibility.
+  await invoiceOption.waitFor({ state: "attached" });
   await invoiceSelect.selectOption(await invoiceOption.getAttribute("value"));
   const itemRow = page.getByRole("row").filter({ hasText: "CI Return Item" });
   await itemRow.getByRole("spinbutton").fill("1");
