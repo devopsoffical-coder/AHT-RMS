@@ -1587,13 +1587,19 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         post_return(return_id=header.pk, idempotency_key=f"reason-post-{self.token}")
         before_credit = supplier_available_credit(supplier_id=supplier.pk)
         before_stock = StockMovement.objects.filter(return_header=header).count()
+        before_ledger = SupplierBalanceTransaction.objects.filter(return_header=header).count()
         key = f"reason-only-{self.token}"
         for _ in range(2):
             correct_posted_return(return_id=header.pk, changes={
                 line.pk: {"rejection_reason": "سبب مصحح"},
             }, reason="تصحيح سبب الرفض", actor_id=123, request_key=key)
         line.refresh_from_db()
+        with self.assertRaisesMessage(ValidationError, "مفتاح التصحيح مستخدم بالفعل لبيانات مختلفة"):
+            correct_posted_return(return_id=header.pk, changes={
+                line.pk: {"rejection_reason": "سبب مختلف"},
+            }, reason="تصحيح سبب الرفض", actor_id=123, request_key=key)
         self.assertEqual(line.rejection_reason, "سبب مصحح")
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(return_header=header).count(), before_ledger)
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), before_credit)
         self.assertEqual(StockMovement.objects.filter(return_header=header).count(), before_stock)
         self.assertEqual(AuditLog.objects.filter(entity_type="return", entity_id=header.pk,
