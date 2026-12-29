@@ -3356,6 +3356,86 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(line.unit_price, Decimal("20.00"))
 
 
+    def test_posted_sales_return_quantity_increase_and_decrease_reconcile_stock_and_credit(self):
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+
+        cases = (
+            # Initial accepted, rejected, corrected accepted, corrected rejected, stock delta.
+            ("increase", "1.000", "1.000", "2.000", "0.000", Decimal("1.000")),
+            ("decrease", "2.000", "0.000", "1.000", "1.000", Decimal("-1.000")),
+        )
+        for label, accepted, rejected, new_accepted, new_rejected, expected_stock_delta in cases:
+            with self.subTest(direction=label):
+                header = self.create_return(
+                    return_no=f"CORR-{label}-{self.token}",
+                    warehouse=self.warehouse,
+                )
+                line = ReturnLine.objects.create(
+                    return_header=header, item=self.item,
+                    original_invoice_line_id=self.invoice_line.pk,
+                    requested_quantity="2.000", original_unit_price="20.00",
+                    original_unit_cost="7.5000",
+                )
+                inspect_return_line(
+                    return_id=header.pk, line_id=line.pk,
+                    accepted_quantity=accepted, rejected_quantity=rejected,
+                    rejection_reason="فحص غير مطابق" if Decimal(rejected) else "",
+                )
+                calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+                approve_return(return_id=header.pk)
+                post_return(return_id=header.pk, idempotency_key=f"quantity-post-{label}-{self.token}")
+
+                before_stock = sum(
+                    (row.quantity * row.direction for row in StockMovement.objects.filter(
+                        warehouse=self.warehouse, item=self.item
+                    )), Decimal("0"),
+                )
+                before_credit = sum(
+                    (row.amount * row.direction for row in CustomerBalanceTransaction.objects.filter(
+                        return_header=header
+                    )), Decimal("0"),
+                )
+                correct_posted_return(
+                    return_id=header.pk,
+                    changes={line.pk: {
+                        "accepted_quantity": new_accepted,
+                        "rejected_quantity": new_rejected,
+                        **({"rejection_reason": "فحص غير مطابق"} if Decimal(new_rejected) else {}),
+                    }},
+                    reason=f"اختبار تصحيح الكمية {label}",
+                    actor_id=123,
+                    request_key=f"quantity-correction-{label}-{self.token}",
+                )
+
+                line.refresh_from_db()
+                self.assertEqual(line.accepted_quantity, Decimal(new_accepted))
+                self.assertEqual(line.rejected_quantity, Decimal(new_rejected))
+                after_stock = sum(
+                    (row.quantity * row.direction for row in StockMovement.objects.filter(
+                        warehouse=self.warehouse, item=self.item
+                    )), Decimal("0"),
+                )
+                self.assertEqual(after_stock - before_stock, expected_stock_delta)
+                after_credit = sum(
+                    (row.amount * row.direction for row in CustomerBalanceTransaction.objects.filter(
+                        return_header=header
+                    )), Decimal("0"),
+                )
+                self.assertEqual(after_credit - before_credit,
+                                 (Decimal(new_accepted) - Decimal(accepted)) * Decimal("18.00"))
+                self.assertEqual(AuditLog.objects.filter(
+                    entity_type="return", entity_id=header.pk, action="price_corrected",
+                    details__request_key=f"quantity-correction-{label}-{self.token}",
+                ).count(), 1)
+
+
 class PostedReturnCorrectionArithmeticTests(SimpleTestCase):
     """Guard the stock arithmetic used by posted-return compensating entries."""
 
