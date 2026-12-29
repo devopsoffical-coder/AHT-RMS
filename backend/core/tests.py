@@ -1679,6 +1679,132 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
         self.assertFalse(StockMovement.objects.filter(idempotency_key=f"correction:{header.pk}:pcs-rej-del-{self.token}:stock:{line.pk}").exists())
 
+    def test_supplier_piece_correction_rolls_back_after_stock_write_failure(self):
+        from unittest.mock import patch
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        supplier = Supplier.objects.create(code=f"RB-{self.token}", name="Rollback Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 2)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-RB-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, source_customer_return_line=source,
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)),
+            source_customer_piece=source_pieces[0],
+        )
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}])
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"rb-post-{self.token}")
+        line.refresh_from_db()
+        before = (
+            line.requested_quantity, line.accepted_quantity, line.rejected_quantity,
+            ReturnCalculation.objects.get(return_line=line).customer_due,
+            supplier_available_credit(supplier_id=supplier.pk),
+            StockMovement.objects.filter(return_header=header).count(),
+            SupplierBalanceTransaction.objects.filter(return_header=header).count(),
+        )
+        key = f"rb-correction-{self.token}"
+        with patch.object(StockMovement.objects, "create",
+                          side_effect=RuntimeError("injected supplier stock failure")):
+            with self.assertRaisesRegex(RuntimeError, "injected supplier stock failure"):
+                correct_posted_return_piece_set(
+                    return_id=header.pk,
+                    changes={str(line.pk): {"add_pieces": [{
+                        "status": "accepted",
+                        "source_customer_piece_id": source_pieces[1].pk,
+                    }]}},
+                    reason="اختبار التراجع الذري للمورد", actor_id=123, request_key=key,
+                )
+        line.refresh_from_db()
+        after = (
+            line.requested_quantity, line.accepted_quantity, line.rejected_quantity,
+            ReturnCalculation.objects.get(return_line=line).customer_due,
+            supplier_available_credit(supplier_id=supplier.pk),
+            StockMovement.objects.filter(return_header=header).count(),
+            SupplierBalanceTransaction.objects.filter(return_header=header).count(),
+        )
+        self.assertEqual(after, before)
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
+        self.assertFalse(ReturnPieceDetail.objects.filter(
+            return_line=line, source_customer_piece=source_pieces[1],
+        ).exists())
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=header.pk,
+            details__request_key=key,
+        ).exists())
+
+    def test_supplier_piece_correction_rejects_negative_database_stock(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        supplier = Supplier.objects.create(code=f"NEG-{self.token}", name="Negative Stock Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 3)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-NEG-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, source_customer_return_line=source,
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)),
+            source_customer_piece=source_pieces[0],
+        )
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}])
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"neg-post-{self.token}")
+        rows = StockMovement.objects.filter(warehouse=self.warehouse, item=self.item)
+        balance = sum((m.quantity * m.direction for m in rows.all()), Decimal("0"))
+        if balance > 0:
+            StockMovement.objects.create(
+                warehouse=self.warehouse, item=self.item, movement_type="sales_issue",
+                quantity=balance, direction=-1, unit_cost="7.5000",
+                reference_no=f"NEG-SETUP-{self.token}",
+            )
+        self.assertEqual(sum((m.quantity * m.direction for m in rows.all()), Decimal("0")), 0)
+        before_count = rows.count()
+        before_credit = supplier_available_credit(supplier_id=supplier.pk)
+        key = f"neg-correction-{self.token}"
+        with self.assertRaises(ValidationError):
+            correct_posted_return_piece_set(
+                return_id=header.pk,
+                changes={str(line.pk): {"add_pieces": [{
+                    "status": "accepted", "source_customer_piece_id": source_pieces[1].pk,
+                }]}},
+                reason="منع المخزون السالب", actor_id=123, request_key=key,
+            )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("1"))
+        self.assertEqual(rows.count(), before_count)
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), before_credit)
+        self.assertFalse(ReturnPieceDetail.objects.filter(
+            return_line=line, source_customer_piece=source_pieces[1],
+        ).exists())
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=header.pk, details__request_key=key,
+        ).exists())
+
     def test_purchase_return_locks_supplier_before_warehouse(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
