@@ -98,8 +98,11 @@ jobs:
           set -Eeuo pipefail
           postgres_password=$(openssl rand -hex 24)
           sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$postgres_password|" .env
-          # Compose interpolation prefers exported shell variables over .env values.
-          # Keep the db container and backend env_file on the same isolated password.
+          # Job-level PostgreSQL test variables target aht_rms_test; the Compose
+          # smoke stack must use the database name from .env.example instead.
+          export POSTGRES_DB=aht_rms
+          export POSTGRES_USER=aht_rms
+          # Keep Compose interpolation and the backend env aligned explicitly.
           export POSTGRES_PASSWORD="$postgres_password"
           secret=$(openssl rand -hex 48)
           if grep -q '^DJANGO_SECRET_KEY=' .env; then
@@ -119,7 +122,7 @@ jobs:
           trap diagnose EXIT
           free -h
           # CI smoke test does not need the production default of three Gunicorn workers.
-          printf 'services:\n  backend:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1"\n' > /tmp/rms-ci-compose.yml
+          printf 'services:\n  backend:\n    environment:\n      POSTGRES_DB: ${POSTGRES_DB}\n      POSTGRES_USER: ${POSTGRES_USER}\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1"\n' > /tmp/rms-ci-compose.yml
           docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml up -d --build --wait
           echo "Compose stack healthy; checking migration state"
           docker compose exec -T backend python manage.py migrate --check
