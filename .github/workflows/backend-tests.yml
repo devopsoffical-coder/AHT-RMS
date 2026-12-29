@@ -122,7 +122,7 @@ jobs:
           trap diagnose EXIT
           free -h
           # CI smoke test does not need the production default of three Gunicorn workers.
-          printf 'services:\n  backend:\n    environment:\n      POSTGRES_DB: ${POSTGRES_DB}\n      POSTGRES_USER: ${POSTGRES_USER}\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1"\n' > /tmp/rms-ci-compose.yml
+          printf 'services:\n  backend:\n    environment:\n      POSTGRES_DB: ${POSTGRES_DB}\n      POSTGRES_USER: ${POSTGRES_USER}\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1"\n    healthcheck:\n      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(\\\"http://127.0.0.1:8000/api/health/\\\", timeout=2)"]\n      interval: 5s\n      timeout: 3s\n      retries: 30\n      start_period: 30s\n' > /tmp/rms-ci-compose.yml
           docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml up -d --build --wait
           echo "Compose stack healthy; checking migration state"
           docker compose exec -T backend python manage.py migrate --check
