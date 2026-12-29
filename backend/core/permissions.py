@@ -15,22 +15,55 @@ class RMSRolePermission(BasePermission):
         method = request.method.upper()
         required = None
 
-        if path.startswith("/api/dashboard/") or path.startswith("/api/reports/"):
+        if path == "/api/reports/returns/detailed/" and request.query_params.get("mode") == "invoice-exchange":
+            # This report contains both sales and purchase financial documents.
+            # A returns-only role must not gain access through the shared reports URL.
+            return user.has_perm("core.view_salesinvoice") and user.has_perm("core.view_purchaseinvoice")
+        elif path.startswith("/api/dashboard/") or path.startswith("/api/reports/"):
             required = "core.view_returnheader"
         elif path.startswith("/api/returns/"):
             if path.rstrip("/") == "/api/returns" and method == "POST":
                 required = "core.add_returnheader"
             else:
                 required = "core.view_returnheader" if method == "GET" else "core.change_returnheader"
+        elif path.startswith("/api/invoice-exchanges/"):
+            if path.rstrip("/").endswith("/reverse"):
+                try:
+                    exchange_id = int(path.rstrip("/").split("/")[-2])
+                    from django.db import connection
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT invoice_type FROM invoice_exchange_settlements WHERE id=%s",
+                            [exchange_id],
+                        )
+                        row = cursor.fetchone()
+                    invoice_type = row[0] if row else ""
+                except (TypeError, ValueError, IndexError):
+                    return False
+            else:
+                invoice_type = request.query_params.get("invoice_type", "") if method == "GET" else request.data.get("invoice_type", "")
+            model = {"sales": "salesinvoice", "purchase": "purchaseinvoice"}.get(invoice_type)
+            if not model:
+                return False
+            action = "view" if method == "GET" else "change"
+            required = f"core.{action}_{model}"
         elif path.startswith("/api/invoices/") or path.startswith("/api/invoice-management/"):
             if path.startswith("/api/invoice-management/") and path.rstrip("/") != "/api/invoice-management":
-                invoice_type = path.rstrip("/").split("/")[-3] if path.rstrip("/").endswith(("/post", "/cancel")) else ""
+                segments = path.rstrip("/").split("/")
+                if segments[-1] in ("post", "cancel", "correction-post") and len(segments) >= 5:
+                    invoice_type = segments[-3]
+                elif segments[-1] == "correction-preview" and len(segments) >= 6:
+                    invoice_type = segments[-3]
+                elif len(segments) >= 4 and segments[-1].isdigit():
+                    invoice_type = segments[-2]
+                else:
+                    invoice_type = ""
             else:
                 invoice_type = request.query_params.get("type", "sales") if method == "GET" else request.data.get("invoice_type", "")
             model = {"sales": "salesinvoice", "purchase": "purchaseinvoice"}.get(invoice_type)
             if not model:
                 return False
-            action = "view" if method == "GET" else "add" if path.rstrip("/") == "/api/invoice-management" and method == "POST" else "change"
+            action = "view" if method == "GET" or path.rstrip("/").endswith("/correction-preview") else "add" if path.rstrip("/") == "/api/invoice-management" and method == "POST" else "change"
             required = f"core.{action}_{model}"
         elif path.startswith("/api/consumption-policies/"):
             if method == "GET":
@@ -98,4 +131,8 @@ class RMSRolePermission(BasePermission):
             action = "view" if method == "GET" else "add" if method == "POST" else "change"
             required = f"core.{action}_financialaccount"
 
-        return False if required is None else user.has_perm(required)
+        if required is None:
+            return False
+        if user.has_perm(required):
+            return True
+        return False

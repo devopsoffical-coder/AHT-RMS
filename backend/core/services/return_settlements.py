@@ -42,6 +42,20 @@ def _positive_decimal(value, label: str, places: Decimal) -> Decimal:
     return result.quantize(places, rounding=ROUND_HALF_UP)
 
 
+def _positive_identifier(value, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValidationError(f"معرف {label} غير صحيح.")
+    if isinstance(value, int):
+        result = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        result = int(value.strip())
+    else:
+        raise ValidationError(f"معرف {label} غير صحيح.")
+    if result <= 0:
+        raise ValidationError(f"معرف {label} غير صحيح.")
+    return result
+
+
 def _stock_cost_and_quantity(*, warehouse_id: int, item_id: int):
     # Use the same canonical balance view as return posting and inventory screens.
     # Calculate the weighted cost from the immutable movement ledger, but never
@@ -156,10 +170,8 @@ def create_return_settlement(
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
-        try:
-            item_id, warehouse_id = int(raw.get("item_id")), int(raw.get("warehouse_id"))
-        except (TypeError, ValueError):
-            raise ValidationError("حدد الصنف والمخزن لكل بند بضاعة بديلة.")
+        item_id = _positive_identifier(raw.get("item_id"), "الصنف")
+        warehouse_id = _positive_identifier(raw.get("warehouse_id"), "المخزن")
         canonical_goods.append({"item_id": item_id, "warehouse_id": warehouse_id,
             "quantity": str(_positive_decimal(raw.get("quantity"), "الكمية", QUANTITY)),
             "unit_sale_price": str(_positive_decimal(raw.get("unit_sale_price"), "سعر البيع المعتمد", MONEY))})
@@ -216,11 +228,8 @@ def create_return_settlement(
     seen = set()
     goods_total = ZERO
     for raw in goods_lines or []:
-        try:
-            item_id = int(raw.get("item_id"))
-            warehouse_id = int(raw.get("warehouse_id"))
-        except (TypeError, ValueError):
-            raise ValidationError("حدد الصنف والمخزن لكل بند بضاعة بديلة.")
+        item_id = _positive_identifier(raw.get("item_id"), "الصنف")
+        warehouse_id = _positive_identifier(raw.get("warehouse_id"), "المخزن")
         if (item_id, warehouse_id) in seen:
             raise ValidationError("لا تكرر الصنف والمخزن في بنود البضاعة البديلة.")
         seen.add((item_id, warehouse_id))

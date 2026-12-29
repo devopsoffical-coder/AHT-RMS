@@ -1,8 +1,20 @@
+param([switch]$LockAlreadyHeld)
+
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. (Join-Path $PSScriptRoot "backup-restore-lock.ps1")
+$operationLock = $null
+if (-not $LockAlreadyHeld) {
+  $operationLock = Enter-AhtRmsBackupRestoreLock
+}
 
+try {
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
-$backupRoot = Join-Path (Get-Location) "backups"
+$backupRoot = if ($env:AHT_RMS_BACKUP_ROOT -and $env:AHT_RMS_BACKUP_ROOT.Trim()) {
+  [Environment]::ExpandEnvironmentVariables($env:AHT_RMS_BACKUP_ROOT.Trim())
+} else {
+  "E:\المرتجعات\AHT-RMS-BACKUP"
+}
 New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
 
 if (-not (Test-Path ".env" -PathType Leaf)) { throw "Missing .env file. Configure the application before taking a backup." }
@@ -13,10 +25,30 @@ Get-Content ".env" | ForEach-Object {
 $db = if ($values.POSTGRES_DB) { $values.POSTGRES_DB } else { "aht_rms" }
 $user = if ($values.POSTGRES_USER) { $values.POSTGRES_USER } else { "aht_rms" }
 
-$running = @(docker compose ps --services --status running)
-if ($LASTEXITCODE -ne 0) { throw "Could not inspect Docker Compose service status." }
+# Read the actual container state instead of relying on the --services text output,
+# which can be empty on some Compose/PowerShell combinations even when containers are healthy.
+$composePsOutput = @(docker compose ps --format json)
+$composePsExitCode = $LASTEXITCODE
+if ($composePsExitCode -ne 0) { throw "Could not inspect Docker Compose service status." }
+$composeContainers = @(
+  foreach ($line in $composePsOutput) {
+    if (-not [string]::IsNullOrWhiteSpace([string]$line)) {
+      try { $line | ConvertFrom-Json -ErrorAction Stop }
+      catch { throw "Docker Compose returned an unreadable container status record: $line" }
+    }
+  }
+)
+$running = @(
+  $composeContainers |
+    Where-Object { $_.State -eq "running" } |
+    ForEach-Object { [string]$_.Service } |
+    Sort-Object -Unique
+)
 if ($running -notcontains "db" -or $running -notcontains "backend") {
-  throw "Start AHT RMS first. The database and backend containers must be running before backup."
+  $observed = if ($composeContainers.Count -gt 0) {
+    ($composeContainers | ForEach-Object { "$($_.Service)=$($_.State)" }) -join ", "
+  } else { "no containers returned" }
+  throw "The database and backend containers must be running before backup. Detected: $observed"
 }
 
 $stoppedForBackup = @()
@@ -36,6 +68,10 @@ try {
 
   docker compose exec -T db sh -c "pg_dump -U '$user' -d '$db' -Fc -f '/tmp/$dumpName'"
   if ($LASTEXITCODE -ne 0) { throw "PostgreSQL custom-format backup failed." }
+
+  # Validate that PostgreSQL can read the archive before copying or accepting it.
+  docker compose exec -T db pg_restore --list "/tmp/$dumpName" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "PostgreSQL could not read the generated backup archive." }
 
   docker compose cp "db:/tmp/$dumpName" $dumpPath
   if ($LASTEXITCODE -ne 0) { throw "Could not copy the database dump from PostgreSQL container." }
@@ -82,3 +118,9 @@ if (-not $completed) { throw "Backup did not complete. Check the error above and
 Write-Host "Backup completed: $dumpPath"
 Write-Host "Media copy: $mediaPath"
 Write-Host "Manifest includes the database SHA-256. Keep all three together and store a second copy on a separate disk."
+}
+finally {
+  if ($null -ne $operationLock) {
+    Exit-AhtRmsBackupRestoreLock -Mutex $operationLock
+  }
+}

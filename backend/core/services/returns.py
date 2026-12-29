@@ -182,7 +182,11 @@ def _calculate_production_pieces(line, rule, calculation_date, manual_inputs, in
         piece.consumption_date_basis = basis
         piece.elapsed_months, piece.consumption_type = elapsed, kind
         piece.consumption_amount, piece.manual_reason = amount, reason if kind == "manual" else None
-        piece.save(update_fields=["consumption_date_basis", "elapsed_months", "consumption_type", "consumption_amount", "manual_reason"])
+        piece.consumption_rate_snapshot = rate if kind in ("percent", "fixed") else None
+        piece.save(update_fields=[
+            "consumption_date_basis", "elapsed_months", "consumption_type",
+            "consumption_amount", "consumption_rate_snapshot", "manual_reason",
+        ])
         total += amount
         tiers.append(tier_no); types.append(kind); rates.append(rate)
     mixed = len(set(zip(types, tiers, rates))) > 1
@@ -215,6 +219,34 @@ def calculate_return(
         for line in lines
     ):
         raise ValidationError("يجب إنهاء فحص جميع الكميات قبل الحساب.")
+
+    # Consumption basis is selected once per original invoice section. A return
+    # may contain several invoices, but accepted pieces belonging to one invoice
+    # must never mix invoice-date and production-date calculations.
+    basis_by_invoice = {}
+    source_model = SalesInvoiceLine if header.return_type == "sales" else PurchaseInvoiceLine
+    for line in lines:
+        if line.original_invoice_line_id:
+            source_invoice_id = source_model.objects.filter(
+                pk=line.original_invoice_line_id
+            ).values_list("invoice_id", flat=True).first()
+            invoice_group = ("invoice", source_invoice_id)
+        elif line.external_invoice_no:
+            invoice_group = ("external", line.external_invoice_no, line.original_invoice_date)
+        else:
+            invoice_group = ("return", header.pk)
+        if header.return_type != "sales":
+            continue
+        for piece in line.pieces.filter(inspection_status="accepted"):
+            supplied = manual_inputs.get(f"piece:{piece.pk}") or {}
+            basis = supplied.get("date_basis") or piece.consumption_date_basis or "invoice"
+            if basis not in ("invoice", "production"):
+                raise ValidationError("نوع تاريخ الاستهلاك غير صحيح.")
+            previous = basis_by_invoice.setdefault(invoice_group, basis)
+            if previous != basis:
+                raise ValidationError(
+                    "يجب توحيد أساس تاريخ الاستهلاك لكل فاتورة؛ اختر تاريخ الفاتورة أو تاريخ الإنتاج لجميع قطع الفاتورة."
+                )
 
     base_invoice_date = invoice_date
     results: list[ReturnCalculation] = []
@@ -903,7 +935,15 @@ def receive_supplier_credit_settlement(
         raise ValidationError("مفتاح منع التكرار مطلوب وبحد أقصى 70 حرفًا.")
     if not document_reference.strip() or len(document_reference.strip()) > 45:
         raise ValidationError("مرجع التسوية مطلوب وبحد أقصى 45 حرفًا.")
-    cash = money(Decimal(cash_amount))
+    try:
+        raw_cash = Decimal(str(cash_amount))
+        if not raw_cash.is_finite() or raw_cash < 0:
+            raise InvalidOperation
+        cash = money(raw_cash)
+        if raw_cash > 0 and cash == ZERO:
+            raise InvalidOperation
+    except (TypeError, ValueError, InvalidOperation):
+        raise ValidationError("المبلغ النقدي غير صحيح.")
     if cash < ZERO:
         raise ValidationError("المبلغ النقدي لا يمكن أن يكون سالبًا.")
     if cash > ZERO and payment_method not in ("cash", "bank", "bank_transfer", "cheque"):
@@ -930,20 +970,47 @@ def receive_supplier_credit_settlement(
     total_goods = ZERO
     seen = set()
     warehouses = {}
+    warehouse_ids = set()
+
+    def settlement_identifier(value):
+        if isinstance(value, bool):
+            raise ValueError
+        identifier = int(value)
+        if identifier <= 0 or Decimal(str(value)) != identifier:
+            raise ValueError
+        return identifier
+
     for raw in goods_lines:
         if not isinstance(raw, dict):
             raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
         try:
-            item_id = int(raw.get("item_id"))
-            warehouse_id = int(raw.get("warehouse_id"))
+            warehouse_ids.add(settlement_identifier(raw.get("warehouse_id")))
+        except (TypeError, ValueError, OverflowError):
+            raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
+    # Different suppliers can settle into the same warehouses. Always acquire
+    # warehouse locks in primary-key order to avoid reverse-order deadlocks.
+    for warehouse_id in sorted(warehouse_ids):
+        try:
+            warehouses[warehouse_id] = Warehouse.objects.select_for_update().get(pk=warehouse_id, is_active=True)
+        except Warehouse.DoesNotExist:
+            raise ValidationError("مخزن استلام البضاعة غير موجود أو غير نشط.")
+    for raw in goods_lines:
+        if not isinstance(raw, dict):
+            raise ValidationError("بيانات بند البضاعة البديلة غير صحيحة.")
+        try:
+            item_id = settlement_identifier(raw.get("item_id"))
+            warehouse_id = settlement_identifier(raw.get("warehouse_id"))
             quantity = Decimal(str(raw.get("quantity")))
             unit_cost = Decimal(str(raw.get("unit_cost")))
-        except (TypeError, ValueError, InvalidOperation):
+        except (TypeError, ValueError, OverflowError, InvalidOperation):
             raise ValidationError("بيانات الصنف أو المخزن أو الكمية أو التكلفة غير صحيحة.")
         if not quantity.is_finite() or not unit_cost.is_finite() or quantity <= 0 or unit_cost <= 0:
             raise ValidationError("كمية وسعر تكلفة البضاعة البديلة يجب أن يكونا أكبر من صفر.")
-        quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-        unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        try:
+            quantity = quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            raise ValidationError("كمية أو تكلفة البضاعة البديلة خارج النطاق المسموح.")
         if quantity <= 0 or unit_cost <= 0:
             raise ValidationError("الكمية أو تكلفة الوحدة أقل من دقة التخزين المسموح بها.")
         if (item_id, warehouse_id) in seen:
@@ -953,14 +1020,14 @@ def receive_supplier_credit_settlement(
             item = Item.objects.get(pk=item_id, is_active=True)
         except Item.DoesNotExist:
             raise ValidationError("الصنف البديل غير موجود أو غير نشط.")
-        if warehouse_id not in warehouses:
-            try:
-                warehouses[warehouse_id] = Warehouse.objects.select_for_update().get(pk=warehouse_id, is_active=True)
-            except Warehouse.DoesNotExist:
-                raise ValidationError("مخزن استلام البضاعة غير موجود أو غير نشط.")
         warehouse = warehouses[warehouse_id]
-        line_amount = money(quantity * unit_cost)
-        total_goods = money(total_goods + line_amount)
+        try:
+            line_amount = money(quantity * unit_cost)
+            total_goods = money(total_goods + line_amount)
+        except InvalidOperation:
+            raise ValidationError("إجمالي تكلفة البضاعة البديلة خارج النطاق المسموح.")
+        if line_amount <= ZERO:
+            raise ValidationError("قيمة بند البضاعة البديلة أقل من دقة العملة المسموح بها.")
         prepared.append((item, warehouse, quantity, unit_cost, line_amount))
 
     fingerprint_data = {
@@ -982,7 +1049,10 @@ def receive_supplier_credit_settlement(
             return prior_audit.details["response"]
     if cash == ZERO and total_goods == ZERO:
         raise ValidationError("أدخل مبلغًا نقديًا أو صنفًا بديلًا واحدًا على الأقل.")
-    total = money(cash + total_goods)
+    try:
+        total = money(cash + total_goods)
+    except InvalidOperation:
+        raise ValidationError("إجمالي البضاعة والنقد خارج النطاق المسموح.")
     already_applied = ZERO
     for suffix in (":goods", ":cash"):
         prior = SupplierBalanceTransaction.objects.filter(
@@ -992,8 +1062,15 @@ def receive_supplier_credit_settlement(
             expected_type = "settlement_use" if suffix == ":goods" else "cash_refund"
             if prior.transaction_type != expected_type or prior.direction != -1:
                 raise ValidationError("مفتاح منع التكرار مستخدم في حركة مورد مختلفة.")
-            already_applied += prior.amount
-    if total > money(supplier_available_credit(supplier_id=supplier.pk) + already_applied):
+            try:
+                already_applied = money(already_applied + prior.amount)
+            except InvalidOperation:
+                raise ValidationError("إجمالي حركات التسوية السابقة خارج النطاق المسموح.")
+    try:
+        available_with_retry = money(supplier_available_credit(supplier_id=supplier.pk) + already_applied)
+    except InvalidOperation:
+        raise ValidationError("رصيد المورد خارج النطاق المسموح.")
+    if total > available_with_retry:
         raise ValidationError("إجمالي البضاعة والنقد أكبر من رصيد المورد المتاح.")
 
     prior_stock_count = StockMovement.objects.filter(

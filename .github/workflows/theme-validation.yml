@@ -3,11 +3,12 @@ on:
   push:
     branches: [feature/full-ui-themes]
   pull_request:
-    paths: ["frontend/**"]
+    paths: ["frontend/**", ".github/workflows/theme-validation.yml"]
   workflow_dispatch:
 jobs:
   build-and-theme-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend

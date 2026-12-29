@@ -30,6 +30,9 @@ from .services.returns import (
     receive_supplier_credit_settlement,
 )
 from .services.return_settlements import create_return_settlement, get_return_settlement
+from .services.return_corrections import correct_posted_return, correct_posted_return_piece_set
+from .services.invoice_exchanges import create_invoice_exchange, reverse_invoice_exchange, list_invoice_exchanges
+from .services.invoice_corrections import post_invoice_correction, preview_posted_invoice_correction
 
 
 def _error(message, status=400):
@@ -72,6 +75,32 @@ def _decimal(value, field):
     if not result.is_finite():
         raise ValidationError(f"قيمة {field} غير صحيحة.")
     return result
+
+
+def _validate_invoice_line_precision(quantity, price):
+    if abs(quantity) >= Decimal("100000000000") or abs(price) >= Decimal("1000000000000"):
+        raise ValidationError("الكمية أو السعر يتجاوز الحد المسموح به.")
+    try:
+        valid_precision = (
+            quantity == quantity.quantize(Decimal("0.001"))
+            and price == price.quantize(Decimal("0.01"))
+        )
+    except InvalidOperation:
+        valid_precision = False
+    if not valid_precision:
+        raise ValidationError("الكمية تقبل 3 منازل عشرية والسعر منزلتين عشريتين فقط.")
+
+
+def _positive_identifier(value, field):
+    if isinstance(value, bool) or value is None:
+        raise ValidationError(f"معرف {field} غير صحيح.")
+    try:
+        numeric = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError(f"معرف {field} غير صحيح.")
+    if not numeric.is_finite() or numeric <= 0 or numeric != numeric.to_integral_value():
+        raise ValidationError(f"معرف {field} غير صحيح.")
+    return int(numeric)
 
 
 def _return_data(header):
@@ -215,6 +244,14 @@ class MasterDataAPIView(APIView):
             if not isinstance(values["item_type"], str) or len(values["item_type"].strip()) > 100:
                 raise ValueError("النوع يجب أن يكون نصًا لا يتجاوز 100 حرف.")
             values["item_type"] = values["item_type"].strip()
+        if "model" in values:
+            if values["model"] is None:
+                values["model"] = ""
+            elif not isinstance(values["model"], str):
+                raise ValueError("الطراز يجب أن يكون نصًا لا يتجاوز 100 حرف.")
+            values["model"] = values["model"].strip()
+            if len(values["model"]) > 100:
+                raise ValueError("الطراز يجب ألا يتجاوز 100 حرف.")
         if "warranty_months" in values:
             raw = values["warranty_months"]
             if raw in (None, ""): values["warranty_months"] = None
@@ -295,9 +332,6 @@ class MasterDataAPIView(APIView):
                 get_object_or_404(Unit, pk=values["unit_id"])
                 if values.get("category_id"):
                     get_object_or_404(ItemCategory, pk=values["category_id"])
-            if kind == "items" and "model" in values:
-                values["model"] = str(values["model"] or "").strip()
-                if len(values["model"]) > 100: return _error("الطراز يجب ألا يتجاوز 100 حرف.")
             if "opening_balance" in values:
                 values["opening_balance"] = _decimal(values["opening_balance"], "الرصيد الافتتاحي")
                 if values["opening_balance"] < 0:
@@ -374,19 +408,112 @@ class InvoiceManagementAPIView(APIView):
         rows = model.objects.select_related(
             "customer" if kind == "sales" else "supplier", "branch", "warehouse"
         ).order_by("-invoice_date", "-id")[:200]
+        rows = list(rows)
+        effective_totals = {}
+        if rows:
+            invoice_column = "sales_invoice_id" if kind == "sales" else "purchase_invoice_id"
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""SELECT DISTINCT ON ({invoice_column}) {invoice_column}, new_total
+                        FROM invoice_corrections
+                        WHERE {invoice_column} = ANY(%s)
+                        ORDER BY {invoice_column}, id DESC""",
+                    [[invoice.pk for invoice in rows]],
+                )
+                effective_totals = dict(cursor.fetchall())
         result = []
         for invoice in rows:
             party = invoice.customer if kind == "sales" else invoice.supplier
+            invoice_lines = invoice.lines.select_related("item").order_by("pk")
             result.append({
                 "id": invoice.pk, "invoice_no": invoice.invoice_no,
                 "invoice_type": kind, "invoice_date": invoice.invoice_date.isoformat(),
                 "status": invoice.status, "party_name": party.name,
-                "warehouse_id": getattr(invoice, "warehouse_id", None),
+                "party_id": invoice.customer_id if kind == "sales" else invoice.supplier_id,
+                "branch_id": invoice.branch_id,
+                "warehouse_id": invoice.warehouse_id,
                 "branch_name": invoice.branch.name,
-                "total_amount": str(invoice.total_amount),
-                "line_count": invoice.lines.count(),
+                "total_amount": str(effective_totals.get(invoice.pk, invoice.total_amount)),
+                "original_total_amount": str(invoice.total_amount),
+                "line_count": invoice_lines.count(),
+                "lines": [{
+                    "item_id": line.item_id,
+                    "quantity": str(line.quantity),
+                    "price": str(line.unit_price if kind == "sales" else line.unit_cost),
+                } for line in invoice_lines],
             })
         return Response(result)
+
+    @transaction.atomic
+    def put(self, request, invoice_type, invoice_id):
+        if invoice_type not in ("sales", "purchase"):
+            return _error("نوع الفاتورة غير صحيح.")
+        model = SalesInvoice if invoice_type == "sales" else PurchaseInvoice
+        line_model = SalesInvoiceLine if invoice_type == "sales" else PurchaseInvoiceLine
+        party_field = "customer" if invoice_type == "sales" else "supplier"
+        party_model = Customer if invoice_type == "sales" else Supplier
+        price_key = "unit_price" if invoice_type == "sales" else "unit_cost"
+        try:
+            with transaction.atomic():
+                invoice = get_object_or_404(model.objects.select_for_update(), pk=invoice_id)
+                if invoice.status != "draft":
+                    return _error("لا يمكن تعديل فاتورة إلا إذا كانت مسودة.", 409)
+                data = request.data
+                invoice_date = date.fromisoformat(str(data.get("invoice_date") or ""))
+                branch = get_object_or_404(Branch, pk=data.get("branch_id"), is_active=True)
+                party = get_object_or_404(party_model, pk=data.get("party_id"), is_active=True)
+                warehouse = get_object_or_404(
+                    Warehouse, pk=data.get("warehouse_id"), branch=branch, is_active=True
+                )
+                lines_data = data.get("lines")
+                if not isinstance(lines_data, list) or not lines_data:
+                    return _error("أضف صنفًا واحدًا على الأقل للفاتورة.")
+                if any(not isinstance(entry, dict) for entry in lines_data):
+                    return _error("بيانات أحد أصناف الفاتورة غير صحيحة.")
+                prepared = []
+                seen = set()
+                total = Decimal("0")
+                for entry in lines_data:
+                    item_id = int(entry.get("item_id"))
+                    if item_id in seen:
+                        return _error("لا يمكن تكرار الصنف مرتين في الفاتورة نفسها.")
+                    seen.add(item_id)
+                    item = get_object_or_404(Item, pk=item_id, is_active=True)
+                    quantity = _decimal(entry.get("quantity"), "الكمية")
+                    price = _decimal(entry.get(price_key), "سعر الوحدة")
+                    _validate_invoice_line_precision(quantity, price)
+                    if quantity <= 0 or price < 0:
+                        return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
+                    total += quantity * price
+                    prepared.append((item, quantity, price))
+                setattr(invoice, party_field, party)
+                invoice.branch = branch
+                invoice.warehouse = warehouse
+                invoice.invoice_date = invoice_date
+                invoice.total_amount = total
+                if invoice_type == "sales":
+                    currency_code = str(data.get("currency_code") or invoice.currency_code or "EGP").upper()
+                    if len(currency_code) != 3:
+                        return _error("رمز العملة يجب أن يتكون من 3 أحرف.")
+                    invoice.currency_code = currency_code
+                invoice.save()
+                line_model.objects.filter(invoice=invoice).delete()
+                for item, quantity, price in prepared:
+                    values = {"invoice": invoice, "item": item, "quantity": quantity, price_key: price}
+                    line_model.objects.create(**values)
+                AuditLog.objects.create(
+                    entity_type=f"{invoice_type}_invoice", entity_id=invoice.pk,
+                    action="draft_updated",
+                    details={"invoice_no": invoice.invoice_no, "line_count": len(prepared), "total": str(total)},
+                )
+                return Response({
+                    "id": invoice.pk, "invoice_no": invoice.invoice_no,
+                    "invoice_type": invoice_type, "status": invoice.status,
+                    "invoice_date": invoice.invoice_date.isoformat(),
+                    "total_amount": str(invoice.total_amount), "line_count": len(prepared),
+                })
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", "راجع بيانات الفاتورة والأصناف والأسعار."))
 
     @transaction.atomic
     def post(self, request):
@@ -400,6 +527,8 @@ class InvoiceManagementAPIView(APIView):
             lines_data = data.get("lines") or []
             if not isinstance(lines_data, list) or not lines_data:
                 return _error("أضف صنفًا واحدًا على الأقل للفاتورة.")
+            if any(not isinstance(entry, dict) for entry in lines_data):
+                return _error("بيانات أحد أصناف الفاتورة غير صحيحة.")
             if kind == "sales":
                 party = get_object_or_404(Customer, pk=data.get("customer_id"), is_active=True)
                 model, line_model = SalesInvoice, SalesInvoiceLine
@@ -424,6 +553,7 @@ class InvoiceManagementAPIView(APIView):
                 item = get_object_or_404(Item, pk=item_id, is_active=True)
                 quantity = _decimal(entry.get("quantity"), "الكمية")
                 price = _decimal(entry.get(price_key), "سعر الوحدة")
+                _validate_invoice_line_precision(quantity, price)
                 if quantity <= 0 or price < 0:
                     return _error("الكمية يجب أن تكون أكبر من صفر والسعر لا يقل عن صفر.")
                 total += quantity * price
@@ -457,6 +587,86 @@ class InvoiceManagementAPIView(APIView):
             }, status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", "راجع بيانات الفاتورة والأصناف والأسعار."))
+
+
+class InvoiceCorrectionPreviewAPIView(APIView):
+    """Read-only validation and impact preview for a posted invoice correction."""
+    permission_classes = [RMSRolePermission]
+
+    def get(self, request, invoice_type, invoice_id):
+        if invoice_type not in ("sales", "purchase"):
+            return _error("نوع الفاتورة غير صحيح.")
+        model = SalesInvoiceLine if invoice_type == "sales" else PurchaseInvoiceLine
+        column = "sales_invoice_id" if invoice_type == "sales" else "purchase_invoice_id"
+        line_column = "sales_line_id" if invoice_type == "sales" else "purchase_line_id"
+        price = "unit_price" if invoice_type == "sales" else "unit_cost"
+        rows = list(model.objects.filter(invoice_id=invoice_id).select_related("item").order_by("pk"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT id, reason, old_total, new_total, created_at FROM invoice_corrections "
+                f"WHERE {column}=%s ORDER BY id DESC LIMIT 50", [invoice_id],
+            )
+            headers = cursor.fetchall()
+            latest = headers[0] if headers else None
+            effective = {}
+            if latest:
+                cursor.execute(f"SELECT {line_column},new_quantity,new_unit_price FROM invoice_correction_lines WHERE correction_id=%s", [latest[0]])
+                effective = {r[0]: (r[1],r[2]) for r in cursor.fetchall()}
+        lines = [{"line_id": row.pk, "quantity": str(effective.get(row.pk,(row.quantity,getattr(row,price)))[0]), price: str(effective.get(row.pk,(row.quantity,getattr(row,price)))[1])} for row in rows]
+        try:
+            result = preview_posted_invoice_correction(invoice_type=invoice_type, invoice_id=invoice_id, lines=lines, reason="تحميل بيانات الفاتورة")
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc,"message",str(exc)))
+        history = {h[0]: {"id": h[0], "reason": h[1], "old_total": str(h[2]),
+                            "new_total": str(h[3]), "created_at": h[4], "lines": []} for h in headers}
+        if history:
+            names = {row.pk: row.item.name for row in rows}
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT correction_id, {line_column}, old_quantity, new_quantity, old_unit_price, new_unit_price "
+                    f"FROM invoice_correction_lines WHERE correction_id=ANY(%s) ORDER BY correction_id DESC, id",
+                    [list(history)],
+                )
+                for correction_id, line_id, old_qty, new_qty, old_price, new_price in cursor.fetchall():
+                    if old_qty != new_qty or old_price != new_price:
+                        history[correction_id]["lines"].append({
+                            "line_id": line_id, "item_name": names.get(line_id, ""),
+                            "old_quantity": str(old_qty), "new_quantity": str(new_qty),
+                            "old_unit_price": str(old_price), "new_unit_price": str(new_price),
+                        })
+        result["history"] = list(history.values())
+        result["history_limit"] = 50
+        return Response(result)
+
+    def post(self, request, invoice_type, invoice_id):
+        try:
+            result = preview_posted_invoice_correction(
+                invoice_type=invoice_type,
+                invoice_id=invoice_id,
+                lines=request.data.get("lines"),
+                reason=request.data.get("reason", ""),
+            )
+            return Response(result)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class InvoiceCorrectionPostingAPIView(APIView):
+    permission_classes = [RMSRolePermission]
+
+    def post(self, request, invoice_type, invoice_id):
+        if "expected_version" not in request.data:
+            return _error("إصدار المعاينة مطلوب.")
+        try:
+            result = post_invoice_correction(
+                invoice_type=invoice_type, invoice_id=invoice_id,
+                lines=request.data.get("lines"), reason=request.data.get("reason", ""),
+                idempotency_key=request.data.get("idempotency_key"),
+                expected_version=request.data.get("expected_version"),
+            )
+            return Response(result)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
 
 
 class InvoiceDraftActionAPIView(APIView):
@@ -497,6 +707,41 @@ class InvoicePostingAPIView(APIView):
                 "status": invoice.status,
                 "posted_at": invoice.posted_at.isoformat() if invoice.posted_at else None,
             })
+        except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+
+class InvoiceExchangeAPIView(APIView):
+    permission_classes = [RMSRolePermission]
+
+    def get(self, request):
+        try:
+            rows = list_invoice_exchanges(
+                invoice_type=request.query_params.get("invoice_type", ""),
+                invoice_id=request.query_params.get("invoice_id"),
+            )
+            return Response(rows)
+        except (TypeError, ValueError, ValidationError) as exc:
+            return _error(getattr(exc, "message", str(exc)))
+
+    def post(self, request, exchange_id=None):
+        try:
+            if exchange_id is not None:
+                return Response(reverse_invoice_exchange(exchange_id=exchange_id))
+            data = request.data
+            result = create_invoice_exchange(
+                invoice_type=data.get("invoice_type"),
+                invoice_id=data.get("invoice_id"),
+                cash_amount=data.get("cash_amount", "0"),
+                financial_account_id=data.get("financial_account_id"),
+                goods_lines=data.get("goods_lines", []),
+                idempotency_key=data.get("idempotency_key", ""),
+                payment_method=data.get("payment_method", "cash"),
+                settlement_date=data.get("settlement_date"),
+                reference_no=data.get("reference_no", ""),
+                notes=data.get("notes", ""),
+            )
+            return Response(result, status=201)
         except (KeyError, TypeError, ValueError, ValidationError, IntegrityError) as exc:
             return _error(getattr(exc, "message", str(exc)))
 
@@ -1321,6 +1566,43 @@ class ReturnActionAPIView(APIView):
     def post(self, request, return_id, action):
         try:
             header = get_object_or_404(ReturnHeader, pk=return_id)
+            if action == "correct":
+                if not request.user.is_superuser:
+                    return _error("تصحيح المرتجع المرحّل متاح لمدير النظام فقط.", 403)
+                changes = request.data.get("changes")
+                if not isinstance(changes, dict):
+                    return _error("بيانات التصحيح غير صالحة.")
+                normalized_changes = {}
+                for raw_line_id, values in changes.items():
+                    if (
+                        not isinstance(raw_line_id, str)
+                        or not raw_line_id.isascii()
+                        or not raw_line_id.isdigit()
+                        or int(raw_line_id) <= 0
+                    ):
+                        return _error("معرّف صنف التصحيح غير صالح.")
+                    line_id = int(raw_line_id)
+                    if line_id in normalized_changes:
+                        return _error("معرّفات أصناف التصحيح مكررة أو غير صالحة.")
+                    normalized_changes[line_id] = values
+                reason = request.data.get("reason")
+                request_key = request.data.get("request_key")
+                has_piece_set_ops = any(
+                    isinstance(values, dict)
+                    and ("add_pieces" in values or "delete_piece_ids" in values)
+                    for values in normalized_changes.values()
+                )
+                if has_piece_set_ops:
+                    result = correct_posted_return_piece_set(
+                        return_id=header.pk, changes=normalized_changes,
+                        reason=reason, actor_id=request.user.pk, request_key=request_key,
+                    )
+                else:
+                    result = correct_posted_return(
+                        return_id=header.pk, changes=normalized_changes,
+                        reason=reason, actor_id=request.user.pk, request_key=request_key,
+                    )
+                return Response({"status": result.status})
             if action == "reverse":
                 if not request.user.is_superuser:
                     return _error("عكس المرتجع المرحّل متاح لمدير النظام فقط.", 403)
@@ -1494,6 +1776,7 @@ class CustomerCreditAPIView(APIView):
         })
 
     def post(self, request, customer_id):
+        get_object_or_404(Customer, pk=customer_id)
         try:
             operation = request.data.get("operation")
             if operation == "use":
@@ -1898,25 +2181,33 @@ class PartyOpenInvoicesAPIView(APIView):
         if party_type == "customers":
             get_object_or_404(Customer, pk=party_id)
             sql = """
-                SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
-                       i.total_amount - COALESCE(SUM(a.amount), 0) AS outstanding
+                SELECT i.id, i.invoice_no, i.invoice_date, COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.sales_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount),
+                       COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.sales_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
+                         - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
+                                     WHERE e.sales_invoice_id = i.id AND e.status = 'posted'), 0) AS outstanding
                 FROM sales_invoices i
                 LEFT JOIN party_settlement_allocations a ON a.sales_invoice_id = i.id AND a.settlement_id IN (SELECT id FROM party_settlements WHERE status = 'posted')
                 WHERE i.customer_id = %s AND i.status = 'posted'
                 GROUP BY i.id
-                HAVING i.total_amount - COALESCE(SUM(a.amount), 0) > 0
+                HAVING COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.sales_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
+                         - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
+                                     WHERE e.sales_invoice_id = i.id AND e.status = 'posted'), 0) > 0
                 ORDER BY i.invoice_date, i.id
             """
         elif party_type == "suppliers":
             get_object_or_404(Supplier, pk=party_id)
             sql = """
-                SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount,
-                       i.total_amount - COALESCE(SUM(a.amount), 0) AS outstanding
+                SELECT i.id, i.invoice_no, i.invoice_date, COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.purchase_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount),
+                       COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.purchase_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
+                         - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
+                                     WHERE e.purchase_invoice_id = i.id AND e.status = 'posted'), 0) AS outstanding
                 FROM purchase_invoices i
                 LEFT JOIN party_settlement_allocations a ON a.purchase_invoice_id = i.id AND a.settlement_id IN (SELECT id FROM party_settlements WHERE status = 'posted')
                 WHERE i.supplier_id = %s AND i.status = 'posted'
                 GROUP BY i.id
-                HAVING i.total_amount - COALESCE(SUM(a.amount), 0) > 0
+                HAVING COALESCE((SELECT c.new_total FROM invoice_corrections c WHERE c.purchase_invoice_id = i.id ORDER BY c.id DESC LIMIT 1), i.total_amount) - COALESCE(SUM(a.amount), 0)
+                         - COALESCE((SELECT SUM(e.goods_amount) FROM invoice_exchange_settlements e
+                                     WHERE e.purchase_invoice_id = i.id AND e.status = 'posted'), 0) > 0
                 ORDER BY i.invoice_date, i.id
             """
         else:
@@ -1980,8 +2271,8 @@ class PartySettlementsAPIView(APIView):
         try:
             data = request.data
             party_type = str(data.get("party_type", ""))
-            party_id = int(data.get("party_id"))
-            financial_account_id = int(data.get("financial_account_id"))
+            party_id = _positive_identifier(data.get("party_id"), "العميل أو المورد")
+            financial_account_id = _positive_identifier(data.get("financial_account_id"), "الحساب المالي")
             amount = _decimal(data.get("amount"), "المبلغ").quantize(Decimal("0.01"))
             settlement_date = date.fromisoformat(str(data.get("settlement_date") or date.today().isoformat()))
             payment_method = str(data.get("payment_method", ""))
@@ -1997,12 +2288,12 @@ class PartySettlementsAPIView(APIView):
                 return _error("طريقة الدفع غير صحيحة.")
             if not idempotency_key or len(idempotency_key) > 100:
                 return _error("مفتاح منع التكرار مطلوب وبحد أقصى 100 حرف.")
-            if not isinstance(allocations, list):
+            if not isinstance(allocations, list) or any(not isinstance(item, dict) for item in allocations):
                 return _error("توزيعات السند غير صحيحة.")
 
             normalized = {}
             for item in allocations:
-                invoice_id = int(item.get("invoice_id"))
+                invoice_id = _positive_identifier(item.get("invoice_id"), "الفاتورة")
                 allocated = _decimal(item.get("amount"), "قيمة التوزيع").quantize(Decimal("0.01"))
                 if invoice_id <= 0 or allocated <= 0:
                     return _error("كل توزيع يجب أن يحتوي على فاتورة ومبلغ موجب.")
@@ -2094,7 +2385,17 @@ class PartySettlementsAPIView(APIView):
                             [invoice_id],
                         )
                         already_allocated = Decimal(cursor.fetchone()[0])
-                        outstanding = Decimal(invoice_row[0]) - already_allocated
+                        # The invoice row is locked, so correction posting and settlement
+                        # allocation cannot race while the effective balance is calculated.
+                        cursor.execute(
+                            f"SELECT COALESCE((SELECT new_total FROM invoice_corrections "
+                            f"WHERE {allocation_column} = %s ORDER BY id DESC LIMIT 1), %s), "
+                            f"COALESCE((SELECT SUM(goods_amount) FROM invoice_exchange_settlements "
+                            f"WHERE {allocation_column} = %s AND status = 'posted'), 0)",
+                            [invoice_id, invoice_row[0], invoice_id],
+                        )
+                        effective_total, exchanged_goods = cursor.fetchone()
+                        outstanding = Decimal(effective_total) - already_allocated - Decimal(exchanged_goods)
                         if allocated > outstanding:
                             raise ValidationError(
                                 f"التوزيع على الفاتورة رقم {invoice_id} يتجاوز المتبقي ({outstanding})."

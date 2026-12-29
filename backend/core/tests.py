@@ -87,6 +87,211 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             invoice=self.invoice, item=self.item, quantity="5.000", unit_price="20.00", original_unit_cost="7.5000",
         )
 
+    def test_invoice_posting_rejects_mismatched_total_without_side_effects(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"TOTAL-{self.token}", name="Supplier")
+        for kind, model, line_model, party_field, party, price_field in (
+            ("sales", SalesInvoice, SalesInvoiceLine, "customer", self.customer, "unit_price"),
+            ("purchase", PurchaseInvoice, PurchaseInvoiceLine, "supplier", supplier, "unit_cost"),
+        ):
+            with self.subTest(kind=kind):
+                invoice = model.objects.create(
+                    invoice_no=f"TOTAL-{kind}-{self.token}", branch=self.branch,
+                    warehouse=self.warehouse, invoice_date=date(2026, 2, 1),
+                    status="draft", total_amount="1.00", **{party_field: party},
+                )
+                line_model.objects.create(
+                    invoice=invoice, item=self.item, quantity="2.000",
+                    **{price_field: "10.00"},
+                )
+                with self.assertRaisesMessage(ValidationError, "إجمالي الفاتورة لا يطابق"):
+                    post_invoice(invoice_type=kind, invoice_id=invoice.pk,
+                                 idempotency_key=f"bad-total-{kind}-{self.token}")
+                invoice.refresh_from_db()
+                self.assertEqual(invoice.status, "draft")
+                self.assertFalse(StockMovement.objects.filter(reference_no=invoice.invoice_no).exists())
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE reference_no = %s",
+                                   [invoice.invoice_no])
+                    self.assertEqual(cursor.fetchone()[0], 0)
+
+    def test_invoice_posting_rejects_duplicate_items_without_side_effects(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"DUP-{self.token}", name="Supplier")
+        for kind, model, line_model, party_field, party, price_field in (
+            ("sales", SalesInvoice, SalesInvoiceLine, "customer", self.customer, "unit_price"),
+            ("purchase", PurchaseInvoice, PurchaseInvoiceLine, "supplier", supplier, "unit_cost"),
+        ):
+            with self.subTest(kind=kind):
+                invoice = model.objects.create(
+                    invoice_no=f"DUP-{kind}-{self.token}", branch=self.branch,
+                    warehouse=self.warehouse, invoice_date=date(2026, 2, 1),
+                    status="draft", total_amount="20.00", **{party_field: party},
+                )
+                for _ in range(2):
+                    line_model.objects.create(invoice=invoice, item=self.item, quantity="1",
+                                              **{price_field: "10.00"})
+                with self.assertRaisesMessage(ValidationError, "لا يمكن تكرار الصنف"):
+                    post_invoice(invoice_type=kind, invoice_id=invoice.pk,
+                                 idempotency_key=f"dup-{kind}-{self.token}")
+                invoice.refresh_from_db()
+                self.assertEqual(invoice.status, "draft")
+                self.assertFalse(StockMovement.objects.filter(reference_no=invoice.invoice_no).exists())
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE reference_no = %s",
+                                   [invoice.invoice_no])
+                    self.assertEqual(cursor.fetchone()[0], 0)
+
+    def test_invoice_posting_rounds_fractional_quantity_total_half_up(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"ROUND-{self.token}", name="Supplier")
+        invoice = PurchaseInvoice.objects.create(
+            invoice_no=f"ROUND-{self.token}", supplier=supplier, branch=self.branch,
+            warehouse=self.warehouse, invoice_date=date(2026, 2, 1),
+            status="draft", total_amount="1.01",
+        )
+        PurchaseInvoiceLine.objects.create(invoice=invoice, item=self.item,
+                                           quantity="0.100", unit_cost="10.05")
+        post_invoice(invoice_type="purchase", invoice_id=invoice.pk,
+                     idempotency_key=f"round-{self.token}")
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, "posted")
+        self.assertEqual(invoice.total_amount, Decimal("1.01"))
+
+    def test_negative_purchase_cost_cannot_post_stock_or_party_ledger(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(code=f"NEG-{self.token}", name="Supplier")
+        invoice = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-NEG-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 1), status="draft", total_amount="0.00",
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PurchaseInvoiceLine.objects.create(
+                invoice=invoice, item=self.item, quantity="1.000", unit_cost="-7.50",
+            )
+            post_invoice(invoice_type="purchase", invoice_id=invoice.pk,
+                         idempotency_key=f"negative-cost-{self.token}")
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, "draft")
+        self.assertFalse(StockMovement.objects.filter(reference_no=invoice.invoice_no).exists())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM invoice_party_ledger WHERE purchase_invoice_id = %s",
+                           [invoice.pk])
+            self.assertEqual(cursor.fetchone()[0], 0)
+
+    def test_sales_and_purchase_invoice_posting_is_atomic_and_idempotent(self):
+        from .services.invoices import post_invoice
+
+        supplier = Supplier.objects.create(
+            code=f"INV-SUP-{self.token}", name="Invoice Supplier",
+        )
+        purchase = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-POST-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 1), status="draft", total_amount="75.00",
+        )
+        PurchaseInvoiceLine.objects.create(
+            invoice=purchase, item=self.item, quantity="10.000", unit_cost="7.50",
+        )
+        posted_purchase = post_invoice(
+            invoice_type="purchase", invoice_id=purchase.pk,
+            idempotency_key=f"purchase-post-{self.token}",
+        )
+        retry_purchase = post_invoice(
+            invoice_type="purchase", invoice_id=purchase.pk,
+            idempotency_key=f"purchase-post-{self.token}",
+        )
+        self.assertEqual(posted_purchase.pk, retry_purchase.pk)
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key=f"invoice:purchase:{purchase.pk}:line:{purchase.lines.get().pk}:stock",
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT debit, credit FROM invoice_party_ledger WHERE idempotency_key = %s",
+                [f"invoice-party:purchase:{purchase.pk}"],
+            )
+            self.assertEqual(cursor.fetchone(), (Decimal("0.00"), Decimal("75.00")))
+
+        sale = SalesInvoice.objects.create(
+            invoice_no=f"SI-POST-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 2), status="draft", total_amount="48.00",
+        )
+        sale_line = SalesInvoiceLine.objects.create(
+            invoice=sale, item=self.item, quantity="4.000", unit_price="12.00",
+        )
+        post_invoice(
+            invoice_type="sales", invoice_id=sale.pk,
+            idempotency_key=f"sales-post-{self.token}",
+        )
+        post_invoice(
+            invoice_type="sales", invoice_id=sale.pk,
+            idempotency_key=f"sales-post-{self.token}",
+        )
+        sale_line.refresh_from_db()
+        self.assertEqual(sale_line.original_unit_cost, Decimal("7.5000"))
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key=f"invoice:sales:{sale.pk}:line:{sale_line.pk}:stock",
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT debit, credit FROM invoice_party_ledger WHERE idempotency_key = %s",
+                [f"invoice-party:sales:{sale.pk}"],
+            )
+            self.assertEqual(cursor.fetchone(), (Decimal("48.00"), Decimal("0.00")))
+
+        insufficient = SalesInvoice.objects.create(
+            invoice_no=f"SI-LOW-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 2, 3), status="draft", total_amount="84.00",
+        )
+        insufficient_line = SalesInvoiceLine.objects.create(
+            invoice=insufficient, item=self.item, quantity="12.000", unit_price="7.00",
+        )
+        with self.assertRaisesMessage(ValidationError, "الرصيد غير كافٍ"):
+            post_invoice(
+                invoice_type="sales", invoice_id=insufficient.pk,
+                idempotency_key=f"sales-low-{self.token}",
+            )
+        insufficient.refresh_from_db()
+        self.assertEqual(insufficient.status, "draft")
+        self.assertFalse(StockMovement.objects.filter(
+            reference_no=insufficient.invoice_no,
+        ).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [insufficient.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
+
+        insufficient.total_amount = Decimal("42.00")
+        insufficient.save(update_fields=["total_amount"])
+        insufficient_line.quantity = Decimal("6.000")
+        insufficient_line.save(update_fields=["quantity"])
+        post_invoice(
+            invoice_type="sales", invoice_id=insufficient.pk,
+            idempotency_key=f"sales-low-{self.token}",
+        )
+        post_invoice(
+            invoice_type="sales", invoice_id=insufficient.pk,
+            idempotency_key=f"sales-low-{self.token}",
+        )
+        insufficient.refresh_from_db()
+        self.assertEqual(insufficient.status, "posted")
+        self.assertEqual(StockMovement.objects.filter(reference_no=insufficient.invoice_no).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT debit, credit FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [insufficient.pk],
+            )
+            self.assertEqual(cursor.fetchall(), [(Decimal("42.00"), Decimal("0.00"))])
+
     def test_admin_external_reference_correction_targets_only_matching_date(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ReturnDetailAPIView
@@ -926,6 +1131,57 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(result.consumption_amount, Decimal("5.00"))
         self.assertEqual(result.customer_due, Decimal("15.00"))
 
+    def test_manual_piece_consumption_rejects_invalid_amount_and_rolls_back(self):
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+
+        ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        pieces = [
+            ReturnPieceDetail.objects.create(
+                return_line=line, piece_code=f"25-01-{int(self.token[:6], 16) % 800000 + 100000 + n:06d}",
+                production_date=date(2025, 1, 10),
+            ) for n in (0, 1)
+        ]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=[
+            {"id": p.pk, "inspection_status": "accepted", "rejection_reason": ""}
+            for p in pieces
+        ])
+        for amount, reason in (("20.01", "فحص"), ("-0.01", "فحص"), ("5.00", "")):
+            inputs = {
+                f"piece:{pieces[0].pk}": {"amount": "5.00", "reason": "فحص"},
+                f"piece:{pieces[1].pk}": {"amount": amount, "reason": reason},
+            }
+            with self.subTest(amount=amount, reason=reason):
+                with self.assertRaises(ValidationError):
+                    calculate_return(return_id=header.pk, calculation_date=date(2027, 2, 10), manual_inputs=inputs)
+                self.assertFalse(ReturnCalculation.objects.filter(return_line=line).exists())
+                for piece in pieces:
+                    piece.refresh_from_db()
+                    self.assertIsNone(piece.consumption_amount)
+
+        inputs = {
+            f"piece:{pieces[0].pk}": {"amount": "0.00", "reason": "فحص"},
+            f"piece:{pieces[1].pk}": {"amount": "20.00", "reason": "فحص"},
+        }
+        result = calculate_return(
+            return_id=header.pk, calculation_date=date(2027, 2, 10), manual_inputs=inputs,
+        )[0]
+        self.assertEqual(result.consumption_amount, Decimal("20.00"))
+        self.assertEqual(result.customer_due, Decimal("20.00"))
+        for piece, expected in zip(pieces, (Decimal("0.00"), Decimal("20.00"))):
+            piece.refresh_from_db()
+            self.assertEqual(piece.consumption_amount, expected)
+            self.assertEqual(piece.consumption_type, "manual")
+
     def test_supplier_credit_idempotency_rejects_changed_payload(self):
         supplier = Supplier.objects.create(code=f"IDEM-S-{self.token}", name="Idempotency Supplier")
         SupplierBalanceTransaction.objects.create(
@@ -1028,6 +1284,200 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
                 **{**payload, "cash_amount": Decimal("21.00")}
             )
 
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(
+                **{**payload, "goods_lines": [{**payload["goods_lines"][0], "quantity": "3.000"}]}
+            )
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(
+                **{**payload, "document_reference": f"COMBO-CHANGED-{self.token}"}
+            )
+
+    def test_supplier_barter_multiple_warehouses_rolls_back_invalid_settlement(self):
+        supplier = Supplier.objects.create(code=f"MULTI-{self.token}", name="Multi warehouse supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no=f"MULTI-OPEN-{self.token}",
+            idempotency_key=f"multi-open-{self.token}",
+        )
+        goods = [
+            {"item_id": self.item.pk, "warehouse_id": self.other_warehouse.pk,
+             "quantity": "1", "unit_cost": "10"},
+            {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+             "quantity": "2", "unit_cost": "15"},
+        ]
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"),
+                       payment_method="", financial_account_id=None,
+                       document_reference=f"MULTI-{self.token}",
+                       idempotency_key=f"multi-settle-{self.token}")
+        with self.assertRaises(ValidationError):
+            receive_supplier_credit_settlement(**payload, goods_lines=goods + [
+                {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "1", "unit_cost": "1"},
+            ])
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(
+            idempotency_key=f"{payload['idempotency_key']}:goods").exists())
+        with self.assertRaisesMessage(ValidationError, "أكبر من رصيد المورد"):
+            receive_supplier_credit_settlement(**payload, goods_lines=[
+                goods[0], {**goods[1], "quantity": "7"},
+            ])
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(
+            idempotency_key=f"{payload['idempotency_key']}:goods").exists())
+        result = receive_supplier_credit_settlement(**payload, goods_lines=goods)
+        self.assertEqual(result, receive_supplier_credit_settlement(**payload, goods_lines=goods))
+        self.assertEqual(Decimal(result["goods_amount"]), Decimal("40.00"))
+        self.assertEqual(Decimal(result["remaining_credit"]), Decimal("60.00"))
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(idempotency_key=f"{payload['idempotency_key']}:goods").count(), 1)
+        for index, line in enumerate(goods, 1):
+            movement = StockMovement.objects.get(idempotency_key=f"{payload['idempotency_key']}:stock:{index}")
+            self.assertEqual(movement.warehouse_id, line["warehouse_id"])
+            self.assertEqual(movement.quantity, Decimal(line["quantity"]))
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").count(), 2)
+
+    def test_supplier_barter_rejects_invalid_cash_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"BAD-CASH-{self.token}", name="Invalid cash supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no=f"BAD-CASH-OPEN-{self.token}",
+            idempotency_key=f"bad-cash-open-{self.token}",
+        )
+        payload = dict(supplier_id=supplier.pk, payment_method="cash",
+                       financial_account_id=None, document_reference=f"BAD-CASH-{self.token}",
+                       idempotency_key=f"bad-cash-{self.token}",
+                       goods_lines=[{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                                     "quantity": "1", "unit_cost": "10"}])
+        for invalid in ("NaN", "Infinity", "-Infinity", "invalid", None):
+            with self.subTest(cash=invalid):
+                with self.assertRaisesMessage(ValidationError, "المبلغ النقدي غير صحيح"):
+                    receive_supplier_credit_settlement(**payload, cash_amount=invalid)
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:stock:").exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(
+            idempotency_key__startswith=f"{payload['idempotency_key']}:").exists())
+
+    def test_supplier_barter_rejects_out_of_range_goods_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"RANGE-{self.token}", name="Range supplier")
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"),
+                       payment_method="", financial_account_id=None,
+                       document_reference=f"RANGE-{self.token}",
+                       idempotency_key=f"range-{self.token}")
+        for field in ("quantity", "unit_cost"):
+            goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                     "quantity": "1", "unit_cost": "10"}
+            goods[field] = "1e100"
+            with self.subTest(field=field):
+                with self.assertRaisesMessage(ValidationError, "خارج النطاق المسموح"):
+                    receive_supplier_credit_settlement(**payload, goods_lines=[goods])
+        self.assertFalse(StockMovement.objects.filter(
+            idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
+    def test_supplier_barter_rejects_overflowing_goods_total(self):
+        supplier = Supplier.objects.create(code=f"TOTAL-{self.token}", name="Total range supplier")
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                       financial_account_id=None, document_reference=f"TOTAL-{self.token}",
+                       idempotency_key=f"total-{self.token}")
+        for quantity, unit_cost in (("1e20", "1e20"), ("1e20", "1e6")):
+            with self.subTest(quantity=quantity, unit_cost=unit_cost):
+                goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                         "quantity": quantity, "unit_cost": unit_cost}
+                with self.assertRaisesMessage(ValidationError, "إجمالي تكلفة البضاعة البديلة خارج النطاق"):
+                    receive_supplier_credit_settlement(**payload, goods_lines=[goods])
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
+    def test_supplier_barter_rejects_goods_rounding_to_zero_value(self):
+        supplier = Supplier.objects.create(code=f"ZERO-{self.token}", name="Zero value supplier")
+        goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "0.001", "unit_cost": "0.0001"}
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                       financial_account_id=None, document_reference=f"ZERO-{self.token}",
+                       idempotency_key=f"zero-{self.token}", goods_lines=[goods])
+        with self.assertRaisesMessage(ValidationError, "قيمة بند البضاعة البديلة أقل من دقة العملة"):
+            receive_supplier_credit_settlement(**payload)
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
+    def test_supplier_barter_rejects_negative_and_subcent_cash_with_goods(self):
+        supplier = Supplier.objects.create(code=f"SMALL-{self.token}", name="Small cash supplier")
+        goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "1", "unit_cost": "1"}
+        for index, amount in enumerate(("-0.001", "0.001")):
+            with self.subTest(amount=amount):
+                key = f"small-cash-{self.token}-{index}"
+                with self.assertRaises(ValidationError):
+                    receive_supplier_credit_settlement(
+                        supplier_id=supplier.pk, cash_amount=Decimal(amount), payment_method="",
+                        financial_account_id=None, document_reference=f"SMALL-{self.token}",
+                        idempotency_key=key, goods_lines=[goods])
+                self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+                self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
+    def test_supplier_barter_rejects_fractional_identifiers_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"FRACT-{self.token}", name="Fractional identifier supplier")
+        for index, (item_id, warehouse_id) in enumerate(((1.5, self.warehouse.pk), (self.item.pk, 1.5), (True, self.warehouse.pk))):
+            key = f"fractional-{self.token}-{index}"
+            with self.subTest(item_id=item_id, warehouse_id=warehouse_id):
+                with self.assertRaises(ValidationError):
+                    receive_supplier_credit_settlement(
+                        supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                        financial_account_id=None, document_reference=f"FRACT-{self.token}",
+                        idempotency_key=key,
+                        goods_lines=[{"item_id": item_id, "warehouse_id": warehouse_id,
+                                      "quantity": "1", "unit_cost": "1"}])
+                self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+                self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
+    def test_supplier_barter_rejects_overflowing_item_identifier_without_side_effects(self):
+        supplier = Supplier.objects.create(code=f"BAD-ID-{self.token}", name="Invalid item supplier")
+        key = f"bad-item-{self.token}"
+        with self.assertRaisesMessage(ValidationError, "بيانات الصنف أو المخزن"):
+            receive_supplier_credit_settlement(
+                supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+                financial_account_id=None, document_reference=f"BAD-ID-{self.token}",
+                idempotency_key=key,
+                goods_lines=[{"item_id": float("inf"), "warehouse_id": self.warehouse.pk,
+                              "quantity": "1", "unit_cost": "1"}])
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=key).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
+    def test_supplier_barter_sums_credit_beyond_single_transaction_range(self):
+        supplier = Supplier.objects.create(code=f"CREDIT-{self.token}", name="Credit range supplier")
+        for index in (1, 2):
+            SupplierBalanceTransaction.objects.create(
+                supplier=supplier, transaction_type="adjustment", amount=Decimal("999999999999.99"),
+                direction=1, reference_no=f"CREDIT-{self.token}-{index}",
+                idempotency_key=f"credit-open-{self.token}-{index}")
+        goods = {"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                 "quantity": "1", "unit_cost": "1"}
+        key = f"credit-range-{self.token}"
+        result = receive_supplier_credit_settlement(
+            supplier_id=supplier.pk, cash_amount=Decimal("0"), payment_method="",
+            financial_account_id=None, document_reference=f"CREDIT-{self.token}",
+            idempotency_key=key, goods_lines=[goods])
+        self.assertEqual(Decimal(result["remaining_credit"]), Decimal("1999999999998.98"))
+        self.assertEqual(StockMovement.objects.filter(idempotency_key__startswith=key).count(), 1)
+
+    def test_supplier_barter_rejects_overflowing_combined_total(self):
+        supplier = Supplier.objects.create(code=f"COMB-{self.token}", name="Combined range supplier")
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id", [f"COMB-FA-{self.token}", "Combined cash"])
+            account_id = cursor.fetchone()[0]
+        payload = dict(supplier_id=supplier.pk, cash_amount=Decimal("9e25"), payment_method="cash",
+                       financial_account_id=account_id, document_reference=f"COMB-{self.token}",
+                       idempotency_key=f"comb-{self.token}",
+                       goods_lines=[{"item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                                     "quantity": "9e19", "unit_cost": "1e6"}])
+        with self.assertRaisesMessage(ValidationError, "إجمالي البضاعة والنقد خارج النطاق"):
+            receive_supplier_credit_settlement(**payload)
+        self.assertFalse(StockMovement.objects.filter(idempotency_key__startswith=payload["idempotency_key"]).exists())
+        self.assertFalse(SupplierBalanceTransaction.objects.filter(supplier=supplier).exists())
+
     def test_supplier_barter_supports_cash_only_and_goods_only_with_exact_retry(self):
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance) VALUES (%s, %s, 'cash', 'EGP', 0) RETURNING id",
@@ -1098,10 +1548,92 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             return header
         first = make_return(1, source_pieces[0])
         post_return(return_id=first.pk, idempotency_key=f"source-first-{self.token}")
-        second = make_return(2, source_pieces[0])
-        with self.assertRaises(ValidationError):
-            post_return(return_id=second.pk, idempotency_key=f"source-second-{self.token}")
+        # The database reservation guard rejects a duplicate source piece as soon
+        # as it is assigned, before the second supplier return can be posted.
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            make_return(2, source_pieces[0])
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+
+    def test_posted_supplier_piece_set_add_delete_reconciles_credit(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        supplier = Supplier.objects.create(code=f"PCS-{self.token}", name="Piece Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 3)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-PCS-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, source_customer_return_line=source,
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)),
+            source_customer_piece=source_pieces[0],
+        )
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}])
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"pcs-post-{self.token}")
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "accepted", "source_customer_piece_id": source_pieces[1].pk,
+            }]}},
+            reason="إضافة قطعة مورد", actor_id=123, request_key=f"pcs-add-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("2"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("40.00"))
+        movement = StockMovement.objects.get(idempotency_key=f"correction:{header.pk}:pcs-add-{self.token}:stock:{line.pk}")
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("7.5000"))
+        added = ReturnPieceDetail.objects.get(return_line=line, source_customer_piece=source_pieces[1])
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"delete_piece_ids": [added.pk]}},
+            reason="حذف قطعة مورد", actor_id=123, request_key=f"pcs-del-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("1"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        movement = StockMovement.objects.get(idempotency_key=f"correction:{header.pk}:pcs-del-{self.token}:stock:{line.pk}")
+        self.assertEqual(movement.direction, 1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("7.5000"))
+        self.assertTrue(ReturnPieceDetail.objects.filter(pk=source_pieces[1].pk).exists())
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
+
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "rejected", "reason": "تالف", "source_customer_piece_id": source_pieces[2].pk,
+            }]}},
+            reason="إضافة قطعة مرفوضة", actor_id=123, request_key=f"pcs-rej-add-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.accepted_quantity, Decimal("1"))
+        self.assertEqual(line.rejected_quantity, Decimal("1"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        self.assertFalse(StockMovement.objects.filter(idempotency_key=f"correction:{header.pk}:pcs-rej-add-{self.token}:stock:{line.pk}").exists())
+        rejected = ReturnPieceDetail.objects.get(return_line=line, source_customer_piece=source_pieces[2])
+        correct_posted_return_piece_set(
+            return_id=header.pk, changes={str(line.pk): {"delete_piece_ids": [rejected.pk]}},
+            reason="حذف قطعة مرفوضة", actor_id=123, request_key=f"pcs-rej-del-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.rejected_quantity, Decimal("0"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
+        self.assertFalse(StockMovement.objects.filter(idempotency_key=f"correction:{header.pk}:pcs-rej-del-{self.token}:stock:{line.pk}").exists())
 
     def test_purchase_return_locks_supplier_before_warehouse(self):
         from .api import _next_piece_code
@@ -1179,6 +1711,157 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
 
 
 
+    def test_audited_posted_customer_return_can_add_piece_and_reconcile_stock_and_credit(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+        )
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}],
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"piece-add-post-{self.token}")
+
+        result = correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "accepted", "reason": "", "consumption_date_basis": "invoice",
+            }]}},
+            reason="إضافة قطعة فاتت عند تسجيل المرتجع",
+            actor_id=123,
+            request_key=f"piece-add-{self.token}",
+        )
+        self.assertEqual(result.status, "posted")
+        retry = correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"add_pieces": [{
+                "status": "accepted", "reason": "", "consumption_date_basis": "invoice",
+            }]}},
+            reason="إضافة قطعة فاتت عند تسجيل المرتجع",
+            actor_id=123, request_key=f"piece-add-{self.token}",
+        )
+        self.assertEqual(retry.pk, header.pk)
+        with self.assertRaises(ValidationError):
+            correct_posted_return_piece_set(
+                return_id=header.pk,
+                changes={str(line.pk): {"add_pieces": [{"status": "rejected", "reason": "تالف"}]}},
+                reason="إضافة قطعة فاتت عند تسجيل المرتجع",
+                actor_id=123, request_key=f"piece-add-{self.token}",
+            )
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("2.000"))
+        self.assertEqual(line.accepted_quantity, Decimal("2.000"))
+        self.assertEqual(line.rejected_quantity, Decimal("0.000"))
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calculation.accepted_gross, Decimal("40.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculation.customer_due, Decimal("36.00"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 2)
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+            ).count(), 1,
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return", entity_id=header.pk, action="piece_set_corrected",
+            ).count(), 1,
+        )
+
+    def test_audited_posted_customer_return_can_delete_piece_with_compensating_entries(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return_piece_set
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        pieces = [
+            ReturnPieceDetail.objects.create(
+                return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+            ) for _ in range(2)
+        ]
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": item.pk, "inspection_status": "accepted"} for item in pieces],
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"piece-delete-post-{self.token}")
+
+        with self.assertRaises(ValidationError):
+            correct_posted_return_piece_set(
+                return_id=header.pk,
+                changes={str(line.pk): {"delete_piece_ids": [p.pk for p in pieces]}},
+                reason="لا يمكن تفريغ سطر المرتجع",
+                actor_id=123, request_key=f"piece-delete-all-{self.token}",
+            )
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("2.000"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 2)
+        self.assertFalse(AuditLog.objects.filter(
+            entity_type="return", entity_id=header.pk,
+            action="piece_set_corrected",
+        ).exists())
+
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"delete_piece_ids": [pieces[0].pk]}},
+            reason="حذف قطعة مكررة من المرتجع",
+            actor_id=123,
+            request_key=f"piece-delete-{self.token}",
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.requested_quantity, Decimal("1.000"))
+        self.assertEqual(line.accepted_quantity, Decimal("1.000"))
+        self.assertEqual(ReturnPieceDetail.objects.filter(return_line=line).count(), 1)
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calculation.accepted_gross, Decimal("20.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("2.00"))
+        self.assertEqual(calculation.customer_due, Decimal("18.00"))
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+                direction=-1,
+            ).count(), 1,
+        )
+        audit = AuditLog.objects.get(
+            entity_type="return", entity_id=header.pk, action="piece_set_corrected",
+        )
+        self.assertEqual(audit.details["pieces"][0]["operation"], "delete")
+        self.assertEqual(audit.details["pieces"][0]["piece_id"], pieces[0].pk)
+
+
 class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
     def setUp(self):
         super().setUp()
@@ -1245,13 +1928,16 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             branch=self.branch, warehouse=self.warehouse, request_date=date(2026, 2, 10),
             original_invoice_date=date(2026, 1, 10), no_invoice_reason="بضاعة مرتجعة من العميل")
         ReturnLine.objects.create(return_header=purchase, item=self.item,
-                                  source_customer_return_line=source, requested_quantity="1",
+                                  source_customer_return_line=source, requested_quantity="1", accepted_quantity="1",
                                   original_unit_price="20")
         params = {"date_from": "2026-02-10", "date_to": "2026-02-10", "branch_id": self.branch.pk}
         origin = self.client.get("/api/reports/returns/detailed/", dict(params, mode="supplier-origin"))
         self.assertEqual(origin.status_code, 200, origin.data)
         row = next(row for row in origin.data["rows"] if row[0] == purchase.return_no)
         self.assertEqual(row[15:18], [source_header.return_no, self.customer.name, "2026-02-10"])
+        self.assertEqual(row[9:11], ["1.000", "0.000"])
+        self.assertEqual(origin.data["columns"][18], "إجمالي الكمية المقبولة في سطر مرتجع العميل")
+        self.assertEqual(row[18], "2.000")
         settlement = self.client.get("/api/reports/returns/detailed/", dict(params, mode="settlement"))
         self.assertEqual(settlement.status_code, 200, settlement.data)
         row = next(row for row in settlement.data["rows"] if row[0] == source_header.return_no)
@@ -1281,7 +1967,96 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(settled.status_code, 200, settled.data)
         row = next(row for row in settled.data["rows"] if row[0] == source_header.return_no)
         self.assertEqual([Decimal(value) for value in row[6:9]], [Decimal("10"), Decimal("10"), Decimal("16")])
-        self.assertEqual(row[9], "تمت التسوية")
+        self.assertEqual(row[9], "تسوية جزئية")
+
+        # Exercise the public API boundary as well as the service-level idempotency.
+        api_header = self.create_return(
+            return_no=f"SR-API-SETTLE-{self.token}", warehouse=self.warehouse,
+        )
+        api_line = ReturnLine.objects.create(
+            return_header=api_header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(return_id=api_header.pk, line_id=api_line.pk,
+                            accepted_quantity="2.000", rejected_quantity="0.000")
+        calculate_return(return_id=api_header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=api_header.pk)
+        post_return(return_id=api_header.pk, idempotency_key=f"api-settle-post-{self.token}")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts (code, name, account_type, currency_code, opening_balance, is_active) "
+                "VALUES (%s, %s, 'cash', 'EGP', 100, true) RETURNING id",
+                [f"API-SETTLE-CASH-{self.token}", "API settlement cash"])
+            api_account_id = cursor.fetchone()[0]
+        api_payload = {
+            "return_id": api_header.pk,
+            "cash_amount": "10.00",
+            "financial_account_id": api_account_id,
+            "goods_lines": [{
+                "item_id": self.item.pk, "warehouse_id": self.warehouse.pk,
+                "quantity": "1.000", "unit_sale_price": "10.00",
+            }],
+            "idempotency_key": f"api-return-settle-{self.token}",
+        }
+        first_api = self.client.post("/api/return-settlements/", api_payload, format="json")
+        self.assertEqual(first_api.status_code, 201, first_api.data)
+        retry_api = self.client.post("/api/return-settlements/", api_payload, format="json")
+        self.assertEqual(retry_api.status_code, 201, retry_api.data)
+        self.assertEqual(first_api.data, retry_api.data)
+        self.assertEqual(first_api.data["cash_amount"], "10.00")
+        self.assertEqual(first_api.data["goods_amount"], "10.00")
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=api_header, transaction_type__in=["cash_refund", "purchase_use"],
+                direction=-1,
+            ).count(), 2,
+        )
+        self.assertEqual(
+            StockMovement.objects.filter(
+                return_header=api_header, reference_no__startswith=f"RSET-{api_header.pk:08d}-GOODS-",
+            ).count(), 1,
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return_settlement", entity_id=first_api.data["id"], action="posted",
+            ).count(), 1,
+        )
+
+
+    def test_customer_credit_api_use_retry_is_idempotent_and_rejects_changed_payload(self):
+        CustomerBalanceTransaction.objects.create(
+            customer=self.customer, transaction_type="adjustment",
+            amount="50.00", direction=1,
+            reference_no=f"API-CREDIT-OPEN-{self.token}",
+            idempotency_key=f"api-credit-open-{self.token}",
+        )
+        url = f"/api/customers/{self.customer.pk}/credit/"
+        payload = {
+            "operation": "use",
+            "amount": "20.00",
+            "document_reference": f"SALE-USE-{self.token}",
+            "idempotency_key": f"api-credit-use-{self.token}",
+        }
+        first = self.client.post(url, payload, format="json")
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(first.data, retry.data)
+        self.assertEqual(first.data["amount"], "20.00")
+        self.assertEqual(self.client.get(url).data["available_credit"], "30.00")
+        self.assertEqual(CustomerBalanceTransaction.objects.filter(
+            customer=self.customer, transaction_type="purchase_use",
+            idempotency_key=payload["idempotency_key"],
+        ).count(), 1)
+        changed = self.client.post(
+            url, {**payload, "amount": "25.00"}, format="json",
+        )
+        self.assertEqual(changed.status_code, 400, changed.data)
+        self.assertEqual(self.client.get(url).data["available_credit"], "30.00")
+        missing = self.client.post(f"/api/customers/999999999/credit/", payload, format="json")
+        self.assertEqual(missing.status_code, 404, missing.data)
 
     def test_authenticated_operator_can_create_and_read_a_return(self):
         response = self.client.post("/api/returns/", {
@@ -1453,29 +2228,77 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("elapsed_months","consumption_amount"))
         self.assertEqual(snapshots, [(1, Decimal("2.00")), (2, Decimal("4.00"))])
 
-    def test_piece_consumption_can_mix_invoice_and_production_dates(self):
+    def test_piece_consumption_basis_must_be_uniform_within_invoice(self):
         from .models import ReturnPieceDetail
         from .services.returns import inspect_return_pieces
+        second_item = Item.objects.create(
+            code=f"I2-{self.token}", name="Second Test Item", unit=self.item.unit,
+        )
         rule = ItemConsumptionRule.objects.create(item=self.item, effective_from=date(2026, 1, 1), is_active=True)
-        ItemConsumptionTier.objects.create(rule=rule, month_number=1, value_type="percent", value="10")
-        ItemConsumptionTier.objects.create(rule=rule, month_number=2, value_type="percent", value="20")
+        second_rule = ItemConsumptionRule.objects.create(item=second_item, effective_from=date(2026, 1, 1), is_active=True)
+        for policy in (rule, second_rule):
+            ItemConsumptionTier.objects.create(rule=policy, month_number=1, value_type="percent", value="10")
+            ItemConsumptionTier.objects.create(rule=policy, month_number=2, value_type="percent", value="20")
+        second_invoice_line = SalesInvoiceLine.objects.create(
+            invoice=self.invoice, item=second_item, quantity="2.000", unit_price="20.00", original_unit_cost="7.5000",
+        )
+        StockMovement.objects.create(
+            warehouse=self.warehouse, item=second_item,
+            movement_type="purchase_receipt", quantity="2.000",
+            direction=1, unit_cost="7.5000", reference_no=f"SECOND-ITEM-{self.token}",
+        )
         response = self.client.post("/api/returns/", {
             "return_type":"sales", "invoice_id":self.invoice.pk, "return_no":f"MIX-{self.token}",
             "request_date":"2026-02-10", "warehouse_id":self.warehouse.pk,
-            "lines":[{"source_line_id":self.invoice_line.pk, "requested_quantity":"2",
-                      "pieces":[{"production_date":"2025-12-10"},{"production_date":"2025-12-10"}]}],
+            "lines":[
+                {"source_line_id":self.invoice_line.pk, "requested_quantity":"2",
+                 "pieces":[{"production_date":"2025-12-10"},{"production_date":"2025-12-10"}]},
+                {"source_line_id":second_invoice_line.pk, "requested_quantity":"2",
+                 "pieces":[{"production_date":"2025-12-10"},{"production_date":"2025-12-10"}]},
+            ],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
-        line = response.data["lines"][0]
-        pieces = line["pieces"]
-        inspect_return_pieces(return_id=response.data["id"], line_id=line["id"], pieces=[
-            {"id":p["id"], "inspection_status":"accepted", "rejection_reason":""} for p in pieces])
-        inputs = {f"piece:{pieces[0]['id']}":{"date_basis":"invoice"},
-                  f"piece:{pieces[1]['id']}":{"date_basis":"production"}}
-        result = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=inputs)[0]
-        self.assertEqual(result.consumption_amount, Decimal("6.00"))
-        snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("consumption_date_basis","consumption_amount"))
-        self.assertEqual(snapshots, [("invoice", Decimal("2.00")), ("production", Decimal("4.00"))])
+        lines = response.data["lines"]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            inspect_return_pieces(return_id=response.data["id"], line_id=line["id"], pieces=[
+                {"id":p["id"], "inspection_status":"accepted", "rejection_reason":""}
+                for p in line["pieces"]
+            ])
+        pieces = [piece for line in lines for piece in line["pieces"]]
+        from django.core.exceptions import ValidationError
+        mixed_inputs = {f"piece:{pieces[0]['id']}":{"date_basis":"invoice"},
+                        f"piece:{pieces[1]['id']}":{"date_basis":"production"}}
+        with self.assertRaisesRegex(ValidationError, "توحيد أساس تاريخ الاستهلاك"):
+            calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=mixed_inputs)
+
+        # Reject a mismatch that exists only between separate invoice lines.
+        cross_line_inputs = {
+            f"piece:{piece['id']}": {
+                "date_basis": "invoice" if index < 2 else "production",
+            }
+            for index, piece in enumerate(pieces)
+        }
+        with self.assertRaisesRegex(ValidationError, "توحيد أساس تاريخ الاستهلاك"):
+            calculate_return(
+                return_id=response.data["id"],
+                calculation_date=date(2026, 2, 10),
+                manual_inputs=cross_line_inputs,
+            )
+        self.assertFalse(
+            ReturnPieceDetail.objects.filter(
+                return_line_id__in=[line["id"] for line in lines],
+                consumption_date_basis="production",
+            ).exists()
+        )
+
+        unified_inputs = {f"piece:{piece['id']}":{"date_basis":"production"} for piece in pieces}
+        results = calculate_return(return_id=response.data["id"], calculation_date=date(2026,2,10), manual_inputs=unified_inputs)
+        self.assertEqual(len(results), 2)
+        self.assertEqual([result.consumption_amount for result in results], [Decimal("8.00"), Decimal("8.00")])
+        for line in lines:
+            snapshots = list(ReturnPieceDetail.objects.filter(return_line_id=line["id"]).order_by("id").values_list("consumption_date_basis","consumption_amount"))
+            self.assertEqual(snapshots, [("production", Decimal("4.00")), ("production", Decimal("4.00"))])
 
     def test_supplier_return_rejects_unlinked_stock(self):
         supplier = Supplier.objects.create(code=f"UNLINK-{self.token}", name="Supplier")
@@ -1858,6 +2681,138 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         balance = self.client.get(f"/api/suppliers/{supplier.pk}/credit/")
         self.assertEqual(balance.data["available_credit"], "30.00")
 
+    def test_supplier_credit_rejects_overuse_without_changing_balance(self):
+        supplier = Supplier.objects.create(code=f"LIMIT-S-{self.token}", name="Limited Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="40.00",
+            direction=1, reference_no="OPEN-LIMIT", idempotency_key=f"seed-limit-{self.token}",
+        )
+        payload = {
+            "operation": "use", "amount": "40.01",
+            "document_reference": "SUP-OVERUSE", "idempotency_key": f"overuse-{self.token}",
+        }
+        before_count = SupplierBalanceTransaction.objects.filter(supplier=supplier).count()
+        response = self.client.post(f"/api/suppliers/{supplier.pk}/credit/", payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(supplier=supplier).count(), before_count)
+        balance = self.client.get(f"/api/suppliers/{supplier.pk}/credit/")
+        self.assertEqual(balance.status_code, 200)
+        self.assertEqual(balance.data["available_credit"], "40.00")
+
+    def test_supplier_credit_exact_balance_is_idempotent(self):
+        supplier = Supplier.objects.create(code=f"EXACT-S-{self.token}", name="Exact Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="40.00",
+            direction=1, reference_no="OPEN-EXACT", idempotency_key=f"seed-exact-{self.token}",
+        )
+        payload = {
+            "operation": "use", "amount": "40.00",
+            "document_reference": "SUP-EXACT", "idempotency_key": f"exact-use-{self.token}",
+        }
+        url = f"/api/suppliers/{supplier.pk}/credit/"
+        first = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(
+            supplier=supplier, transaction_type="settlement_use"
+        ).count(), 1)
+        balance = self.client.get(url)
+        self.assertEqual(balance.data["available_credit"], "0.00")
+
+    def test_supplier_credit_api_exact_settlement_retry_does_not_duplicate(self):
+        supplier = Supplier.objects.create(code=f"API-EXACT-{self.token}", name="API Exact Supplier")
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="25.00",
+            direction=1, reference_no="API-EXACT-OPEN", idempotency_key=f"api-exact-seed-{self.token}",
+        )
+        payload = {
+            "operation": "use", "amount": "25.00",
+            "document_reference": "API-EXACT-SETTLE",
+            "idempotency_key": f"api-exact-use-{self.token}",
+        }
+        url = f"/api/suppliers/{supplier.pk}/credit/"
+        first = self.client.post(url, payload, format="json")
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(
+            supplier=supplier, transaction_type="settlement_use",
+            idempotency_key=payload["idempotency_key"],
+        ).count(), 1)
+        self.assertEqual(self.client.get(url).data["available_credit"], "0.00")
+
+    def test_supplier_credit_api_combined_settlement_retry_is_atomic_and_idempotent(self):
+        supplier = Supplier.objects.create(
+            code=f"API-COMBO-{self.token}", name="API Combined Supplier",
+        )
+        SupplierBalanceTransaction.objects.create(
+            supplier=supplier, transaction_type="adjustment", amount="100.00",
+            direction=1, reference_no=f"API-COMBO-OPEN-{self.token}",
+            idempotency_key=f"api-combo-open-{self.token}",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO financial_accounts "
+                "(code, name, account_type, currency_code, opening_balance, is_active) "
+                "VALUES (%s, %s, 'cash', 'EGP', 0, TRUE) RETURNING id",
+                [f"API-COMBO-FA-{self.token}", "API Combined Cashbox"],
+            )
+            account_id = cursor.fetchone()[0]
+
+        payload = {
+            "operation": "receive_settlement",
+            "cash_amount": "20.00",
+            "payment_method": "cash",
+            "financial_account_id": account_id,
+            "document_reference": f"API-COMBO-{self.token}",
+            "goods_lines": [{
+                "item_id": self.item.pk,
+                "warehouse_id": self.warehouse.pk,
+                "quantity": "2.000",
+                "unit_cost": "15.0000",
+            }],
+            "idempotency_key": f"api-combo-settle-{self.token}",
+        }
+        url = f"/api/suppliers/{supplier.pk}/credit/"
+        first = self.client.post(url, payload, format="json")
+        retry = self.client.post(url, payload, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(first.data, retry.data)
+        for changed in (
+            {**payload, "cash_amount": "21.00"},
+            {**payload, "goods_lines": [{**payload["goods_lines"][0], "quantity": "3.000"}]},
+        ):
+            with self.subTest(changed=changed):
+                rejected = self.client.post(url, changed, format="json")
+                self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertEqual(first.data["goods_amount"], "30.00")
+        self.assertEqual(first.data["cash_amount"], "20.00")
+        self.assertEqual(first.data["remaining_credit"], "50.00")
+        self.assertEqual(self.client.get(url).data["available_credit"], "50.00")
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(
+            supplier=supplier,
+            idempotency_key__in=[
+                f"api-combo-settle-{self.token}:goods",
+                f"api-combo-settle-{self.token}:cash",
+            ],
+        ).count(), 2)
+        self.assertEqual(StockMovement.objects.filter(
+            idempotency_key=f"api-combo-settle-{self.token}:stock:1",
+        ).count(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT balance FROM v_financial_account_balances WHERE account_id = %s",
+                [account_id],
+            )
+            self.assertEqual(cursor.fetchone()[0], Decimal("20.00"))
+        self.assertEqual(AuditLog.objects.filter(
+            entity_type="supplier", entity_id=supplier.pk,
+            action="credit_settlement_received",
+            details__idempotency_key=f"api-combo-settle-{self.token}",
+        ).count(), 1)
+
     def test_consumption_policy_versions_preserve_invoice_date_snapshot_logic(self):
         tiers = [{
             "month_number": month, "value_type": "percent", "value": "10.0000"
@@ -2018,3 +2973,384 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(report.data["summary"]["total_returns"], 1)
         self.assertEqual(report.data["summary"]["accepted_quantity"], "1.000")
         self.assertEqual(report.data["summary"]["customer_due"], "18.00")
+
+
+    def test_admin_posted_return_price_correction_is_idempotent_through_api(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnActionAPIView
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        inspect_return_line(
+            return_id=header.pk, line_id=line.pk,
+            accepted_quantity="2.000", rejected_quantity="0.000",
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"correction-post-{self.token}")
+
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        payload = {
+            "changes": {str(line.pk): {"original_unit_price": "22.00"}},
+            "reason": "تصحيح سعر موثق",
+            "request_key": f"price-fix-{self.token}",
+        }
+        factory = APIRequestFactory()
+        request = factory.post("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        first = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data["status"], "posted")
+
+        request = factory.post("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        repeated = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return", entity_id=header.pk, action="price_corrected",
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+            ).count(),
+            1,
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.original_unit_price, Decimal("22.00"))
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(calculation.customer_due, Decimal("39.60"))
+
+
+    def test_mixed_consumption_price_correction_preserves_piece_amounts(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="2.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        pieces = [ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+            production_date=date(2026, 1, 10) if i == 0 else date(2024, 12, 10),
+        ) for i in range(2)]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=[
+            {"id": piece.pk, "inspection_status": "accepted"} for piece in pieces
+        ])
+        calculate_return(return_id=header.pk, manual_inputs={
+            f"piece:{pieces[0].pk}": {"date_basis": "production"},
+            f"piece:{pieces[1].pk}": {"date_basis": "production", "amount": "5.00",
+                                    "reason": "تقدير يدوي"},
+        }, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"mixed-price-post-{self.token}")
+        correct_posted_return(return_id=header.pk, changes={
+            line.pk: {"original_unit_price": "30.00"},
+        }, reason="تصحيح سعر المرتجع", actor_id=123,
+            request_key=f"mixed-price-{self.token}")
+        pieces[0].refresh_from_db()
+        pieces[1].refresh_from_db()
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(pieces[0].consumption_amount, Decimal("3.00"))
+        self.assertEqual(pieces[1].consumption_amount, Decimal("5.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("8.00"))
+        self.assertEqual(calculation.customer_due, Decimal("52.00"))
+        self.assertEqual(calculation.consumption_type, "mixed")
+
+        # Removing the manual piece must preserve the remaining historical
+        # percentage calculation and reverse exactly one unit of stock.
+        from .services.return_corrections import correct_posted_return_piece_set
+        correct_posted_return_piece_set(
+            return_id=header.pk,
+            changes={str(line.pk): {"delete_piece_ids": [pieces[1].pk]}},
+            reason="حذف القطعة ذات الاستهلاك اليدوي",
+            actor_id=123, request_key=f"mixed-delete-{self.token}",
+        )
+        line.refresh_from_db()
+        pieces[0].refresh_from_db()
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(line.accepted_quantity, Decimal("1.000"))
+        self.assertEqual(pieces[0].consumption_amount, Decimal("3.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("3.00"))
+        self.assertEqual(calculation.customer_due, Decimal("27.00"))
+        self.assertFalse(ReturnPieceDetail.objects.filter(pk=pieces[1].pk).exists())
+        movement = StockMovement.objects.get(
+            idempotency_key=f"correction:{header.pk}:mixed-delete-{self.token}:stock:{line.pk}",
+        )
+        self.assertEqual(movement.direction, -1)
+        self.assertEqual(movement.quantity, Decimal("1.000"))
+        self.assertEqual(movement.unit_cost, Decimal("7.5000"))
+
+    def test_admin_production_date_correction_recalculates_historical_consumption(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .api import ReturnActionAPIView, _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces
+
+        rule = ItemConsumptionRule.objects.create(
+            item=self.item, effective_from=date(2026, 1, 1), is_active=True,
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=1, value_type="percent", value="10.0000",
+        )
+        ItemConsumptionTier.objects.create(
+            rule=rule, month_number=2, value_type="percent", value="20.0000",
+        )
+        header = self.create_return(warehouse=self.warehouse)
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item,
+            original_invoice_line_id=self.invoice_line.pk,
+            requested_quantity="1.000", original_unit_price="20.00",
+            original_unit_cost="7.5000",
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, piece_code=_next_piece_code(date(2026, 2, 1)),
+            production_date=date(2026, 1, 10),
+        )
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}],
+        )
+        calculate_return(
+            return_id=header.pk,
+            manual_inputs={f"piece:{piece.pk}": {"date_basis": "production"}},
+            calculation_date=date(2026, 2, 10),
+        )
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"production-post-{self.token}")
+
+        admin = MagicMock(is_authenticated=True, is_superuser=True, pk=123)
+        payload = {
+            "changes": {
+                str(line.pk): {
+                    "pieces": [{
+                        "id": piece.pk, "status": "accepted", "reason": "",
+                        "production_date": "2025-12-10",
+                    }],
+                },
+            },
+            "reason": "تصحيح تاريخ الإنتاج",
+            "request_key": f"production-date-{self.token}",
+        }
+        request = APIRequestFactory().post("/", payload, format="json")
+        force_authenticate(request, user=admin)
+        response = ReturnActionAPIView.as_view()(request, return_id=header.pk, action="correct")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        piece.refresh_from_db()
+        calculation = ReturnCalculation.objects.get(return_line=line)
+        self.assertEqual(piece.production_date, date(2025, 12, 10))
+        self.assertEqual(piece.elapsed_months, 2)
+        self.assertEqual(piece.consumption_rate_snapshot, Decimal("20.0000"))
+        self.assertEqual(piece.consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculation.consumption_amount, Decimal("4.00"))
+        self.assertEqual(calculation.customer_due, Decimal("16.00"))
+        audit = AuditLog.objects.get(
+            entity_type="return", entity_id=header.pk, action="price_corrected",
+        )
+        piece_audit = audit.details["lines"][0]["piece_changes"][0]
+        self.assertEqual(piece_audit["old_consumption_amount"], "2.00")
+        self.assertEqual(piece_audit["final_consumption_amount"], "4.00")
+
+        manual_payload = {
+            "changes": {
+                str(line.pk): {
+                    "pieces": [{
+                        "id": piece.pk, "status": "accepted", "reason": "",
+                        "production_date": "2024-12-10",
+                        "manual_consumption_amount": "5.00",
+                        "manual_reason": "تقدير يدوي موثق بعد مرور أكثر من 12 شهرًا",
+                    }],
+                },
+            },
+            "reason": "تعديل تاريخ الإنتاج مع استهلاك يدوي",
+            "request_key": f"production-manual-{self.token}",
+        }
+        request = APIRequestFactory().post("/", manual_payload, format="json")
+        force_authenticate(request, user=admin)
+        manual_response = ReturnActionAPIView.as_view()(
+            request, return_id=header.pk, action="correct",
+        )
+        self.assertEqual(manual_response.status_code, 200, manual_response.data)
+        piece.refresh_from_db()
+        calculation.refresh_from_db()
+        self.assertEqual(piece.elapsed_months, 14)
+        self.assertEqual(piece.consumption_type, "manual")
+        self.assertEqual(piece.consumption_rate_snapshot, None)
+        self.assertEqual(piece.consumption_amount, Decimal("5.00"))
+        self.assertEqual(calculation.customer_due, Decimal("15.00"))
+        self.assertEqual(
+            CustomerBalanceTransaction.objects.filter(
+                return_header=header, transaction_type="adjustment",
+            ).count(),
+            2,
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                entity_type="return", entity_id=header.pk, action="price_corrected",
+            ).count(),
+            2,
+        )
+
+    def test_draft_sales_invoice_can_be_edited_but_posted_invoice_is_locked(self):
+        draft = SalesInvoice.objects.create(
+            invoice_no=f"SI-EDIT-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 3, 1), status="draft", total_amount="20.00",
+        )
+        original_line = SalesInvoiceLine.objects.create(
+            invoice=draft, item=self.item, quantity="1.000", unit_price="20.00",
+        )
+        payload = {
+            "party_id": self.customer.pk,
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "invoice_date": "2026-03-05",
+            "currency_code": "EGP",
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "2.000",
+                "unit_price": "15.00",
+            }],
+        }
+        response = self.client.put(
+            f"/api/invoice-management/sales/{draft.pk}/",
+            payload,
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        draft.refresh_from_db()
+        self.assertEqual(draft.invoice_date, date(2026, 3, 5))
+        self.assertEqual(draft.total_amount, Decimal("30.00"))
+        self.assertEqual(draft.status, "draft")
+        edited_line = draft.lines.get()
+        self.assertNotEqual(edited_line.pk, original_line.pk)
+        self.assertEqual(edited_line.quantity, Decimal("2.000"))
+        self.assertEqual(edited_line.unit_price, Decimal("15.00"))
+        self.assertFalse(StockMovement.objects.filter(reference_no=draft.invoice_no).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE sales_invoice_id = %s",
+                [draft.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
+        self.assertTrue(AuditLog.objects.filter(
+            entity_type="sales_invoice", entity_id=draft.pk, action="draft_updated",
+        ).exists())
+
+        draft.status = "posted"
+        draft.save(update_fields=["status"])
+        locked_payload = {
+            **payload,
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "3.000",
+                "unit_price": "99.00",
+            }],
+        }
+        locked = self.client.put(
+            f"/api/invoice-management/sales/{draft.pk}/",
+            locked_payload,
+            format="json",
+        )
+        self.assertEqual(locked.status_code, 409, locked.data)
+        draft.refresh_from_db()
+        self.assertEqual(draft.total_amount, Decimal("30.00"))
+        self.assertEqual(draft.lines.get().quantity, Decimal("2.000"))
+
+
+    def test_draft_purchase_invoice_can_be_edited_without_stock_or_supplier_ledger_changes(self):
+        supplier = Supplier.objects.create(
+            code=f"SUP-EDIT-{self.token}", name="مورد تعديل مسودة",
+        )
+        draft = PurchaseInvoice.objects.create(
+            invoice_no=f"PI-EDIT-{self.token}", supplier=supplier,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 3, 1), status="draft", total_amount="20.00",
+        )
+        original_line = PurchaseInvoiceLine.objects.create(
+            invoice=draft, item=self.item, quantity="1.000", unit_cost="20.00",
+        )
+        payload = {
+            "party_id": supplier.pk,
+            "branch_id": self.branch.pk,
+            "warehouse_id": self.warehouse.pk,
+            "invoice_date": "2026-03-06",
+            "lines": [{
+                "item_id": self.item.pk,
+                "quantity": "3.000",
+                "unit_cost": "12.50",
+            }],
+        }
+        response = self.client.put(
+            f"/api/invoice-management/purchase/{draft.pk}/",
+            payload, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        draft.refresh_from_db()
+        self.assertEqual(draft.invoice_date, date(2026, 3, 6))
+        self.assertEqual(draft.total_amount, Decimal("37.50000"))
+        edited_line = draft.lines.get()
+        self.assertNotEqual(edited_line.pk, original_line.pk)
+        self.assertEqual(edited_line.quantity, Decimal("3.000"))
+        self.assertEqual(edited_line.unit_cost, Decimal("12.50"))
+        self.assertFalse(StockMovement.objects.filter(reference_no=draft.invoice_no).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM invoice_party_ledger WHERE purchase_invoice_id = %s",
+                [draft.pk],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
+
+
+    def test_draft_invoice_edit_rejects_malformed_line_without_partial_changes(self):
+        draft = SalesInvoice.objects.create(
+            invoice_no=f"SI-BAD-EDIT-{self.token}", customer=self.customer,
+            branch=self.branch, warehouse=self.warehouse,
+            invoice_date=date(2026, 3, 1), status="draft", total_amount="20.00",
+        )
+        line = SalesInvoiceLine.objects.create(
+            invoice=draft, item=self.item, quantity="1.000", unit_price="20.00",
+        )
+        response = self.client.put(
+            f"/api/invoice-management/sales/{draft.pk}/",
+            {
+                "party_id": self.customer.pk,
+                "branch_id": self.branch.pk,
+                "warehouse_id": self.warehouse.pk,
+                "invoice_date": "2026-03-08",
+                "lines": [None],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        draft.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual(draft.invoice_date, date(2026, 3, 1))
+        self.assertEqual(draft.total_amount, Decimal("20.00"))
+        self.assertEqual(line.quantity, Decimal("1.000"))
+        self.assertEqual(line.unit_price, Decimal("20.00"))

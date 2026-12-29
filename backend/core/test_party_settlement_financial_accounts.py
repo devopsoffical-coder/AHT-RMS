@@ -126,3 +126,30 @@ class PartySettlementFinancialAccountTests(TransactionTestCase):
                 [f"settlement-cash-reversal:{settlement_id}"],
             )
             self.assertEqual(cursor.fetchone()[0], 0)
+
+
+    def test_malformed_settlement_allocation_is_rejected_without_side_effects(self):
+        account_id = self.create_account("100.00")
+        response = self.client.post("/api/party-settlements/", {
+            "party_type": "customers",
+            "party_id": self.customer.pk,
+            "financial_account_id": account_id,
+            "amount": "25.00",
+            "payment_method": "cash",
+            "settlement_date": "2026-12-25",
+            "allocations": [None],
+            "idempotency_key": f"malformed-allocation-{self.token}",
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(self.account_balance(account_id), Decimal("100.00"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM party_settlements WHERE idempotency_key = %s",
+                [f"malformed-allocation-{self.token}"],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)
+            cursor.execute(
+                "SELECT COUNT(*) FROM financial_account_transactions WHERE account_id = %s",
+                [account_id],
+            )
+            self.assertEqual(cursor.fetchone()[0], 0)

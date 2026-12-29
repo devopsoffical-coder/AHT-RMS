@@ -1,0 +1,76 @@
+name: Backup restore integration
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [integration/complete-development-plan-20261227]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AHT_RMS_BACKUP_ROOT: /tmp/aht-rms-ci-backups
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure disposable database
+        run: |
+          printf 'POSTGRES_PASSWORD=%s\nDJANGO_SECRET_KEY=%s\nAPP_PORT=8080\n' 'ci_restore_password_only' 'ci_restore_secret_key_0123456789012345678901234567890123456789' > .env
+      - name: Start isolated application
+        run: docker compose up -d --build --wait
+      - name: Seed database and media
+        run: |
+          docker compose exec -T db psql -U aht_rms -d aht_rms -v ON_ERROR_STOP=1 -c "CREATE TABLE restore_ci_probe (value text NOT NULL); INSERT INTO restore_ci_probe VALUES ('before-backup');"
+          docker compose exec -T backend sh -c "mkdir -p /app/media/ci && printf 'before-backup' > /app/media/ci/probe.txt"
+      - name: Create and verify backup
+        shell: pwsh
+        run: ./scripts/backup-windows.ps1
+      - name: Change data after backup
+        run: |
+          docker compose exec -T db psql -U aht_rms -d aht_rms -v ON_ERROR_STOP=1 -c "UPDATE restore_ci_probe SET value='after-backup'; CREATE TABLE restore_ci_extra (id integer);"
+          docker compose exec -T backend sh -c "printf 'after-backup' > /app/media/ci/probe.txt; printf 'stale' > /app/media/ci/stale.txt"
+      - name: Restore selected snapshot
+        shell: bash
+        run: |
+          dump=$(find "$AHT_RMS_BACKUP_ROOT" -maxdepth 1 -name '*.dump' -print -quit)
+          media=$(find "$AHT_RMS_BACKUP_ROOT" -maxdepth 1 -type d -name 'media-*' -print -quit)
+          test -n "$dump" && test -n "$media"
+          pwsh -NoProfile -File ./scripts/restore-windows.ps1 -DumpFile "$dump" -MediaFolder "$media" -Confirmation RESTORE
+      - name: Verify restored database and media
+        run: |
+          test "$(docker compose exec -T db psql -U aht_rms -d aht_rms -Atc 'SELECT value FROM restore_ci_probe')" = "before-backup"
+          test "$(docker compose exec -T db psql -U aht_rms -d aht_rms -Atc "SELECT to_regclass('public.restore_ci_extra') IS NULL")" = "t"
+          docker compose exec -T backend sh -c "test \"\$(cat /app/media/ci/probe.txt)\" = before-backup && test ! -e /app/media/ci/stale.txt"
+      - name: Verify automatic rollback after injected restore failure
+        shell: pwsh
+        run: |
+          docker compose exec -T db psql -U aht_rms -d aht_rms -v ON_ERROR_STOP=1 -c "UPDATE restore_ci_probe SET value='rollback-preserved';"
+          docker compose exec -T -u root backend sh -c "printf 'rollback-preserved' > /app/media/ci/probe.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare media rollback probe." }
+          $restoredMedia = (docker compose exec -T backend cat /app/media/ci/probe.txt).Trim()
+          if ($LASTEXITCODE -ne 0 -or $restoredMedia -ne "rollback-preserved") { throw "Could not prepare media rollback probe." }
+          $dump = Get-ChildItem -LiteralPath $env:AHT_RMS_BACKUP_ROOT -Filter "aht-rms-*.dump" -File |
+            Sort-Object LastWriteTimeUtc | Select-Object -First 1
+          if ($null -eq $dump) { throw "Selected test backup could not be located." }
+          $timestamp = [regex]::Match($dump.Name, '\d{8}-\d{6}-\d{3}').Value
+          if (-not $timestamp) { throw "Selected test backup filename is invalid." }
+          $media = Join-Path $env:AHT_RMS_BACKUP_ROOT "media-$timestamp"
+          if (-not (Test-Path -LiteralPath $media -PathType Container)) { throw "Selected test media backup could not be located." }
+          $rollbackMessage = $null
+          try {
+            ./scripts/restore-windows.ps1 -DumpFile $dump.FullName -MediaFolder $media -Confirmation RESTORE -SimulateFailureAfterDatabaseRestore
+            throw "Expected injected restore failure did not occur."
+          } catch {
+            $rollbackMessage = $_.Exception.Message
+            if ($rollbackMessage -notlike "*automatic rollback succeeded*") { throw }
+          }
+          if ((docker compose exec -T db psql -U aht_rms -d aht_rms -Atc 'SELECT value FROM restore_ci_probe') -ne "rollback-preserved") { throw "Database safety snapshot was not restored." }
+          $restoredMedia = (docker compose exec -T backend cat /app/media/ci/probe.txt).Trim()
+          if ($LASTEXITCODE -ne 0 -or $restoredMedia -ne "rollback-preserved") { throw "Media safety snapshot was not restored." }
+          $health = Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:8080/api/health/" -TimeoutSec 10
+          if ($health.StatusCode -ne 200) { throw "Application did not become healthy after rollback." }
+      - name: Remove disposable environment
+        if: always()
+        run: docker compose down -v
