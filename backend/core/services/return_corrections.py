@@ -117,7 +117,7 @@ def validate_correction(lines, changes):
 
 from django.db import connection, transaction
 from django.db.models import Sum
-from .returns import _months_elapsed, money, supplier_source_quantity, available_supplier_source_pieces
+from .returns import _months_elapsed, money, supplier_source_quantity, available_supplier_source_pieces, supplier_available_credit
 from ..models import (AuditLog, Customer, Supplier, ReturnHeader, ReturnLine,
     ReturnCalculation, ReturnPieceDetail, ItemConsumptionRule, ItemConsumptionTier,
     CustomerBalanceTransaction, SupplierBalanceTransaction, StockMovement, Warehouse, ItemSupplierLink)
@@ -732,6 +732,9 @@ def correct_posted_return(*, return_id, changes, reason, actor_id, request_key, 
         stock_ids.append(movement.pk)
     if not delta.is_finite() or abs(delta) >= Decimal("1000000000000"):
         raise ValidationError("فرق التصحيح يتجاوز الحد المالي المسموح.")
+    if (header.return_type == "purchase" and delta < 0
+            and supplier_available_credit(supplier_id=party.pk) + delta < 0):
+        raise ValidationError("تصحيح مرتجع المورد يتجاوز الرصيد المتاح بعد التسويات؛ راجع التسوية أولًا.")
     if delta:
         ledger.objects.create(**{field: party, "return_header": header,
             "transaction_type": "adjustment", "amount": abs(delta),

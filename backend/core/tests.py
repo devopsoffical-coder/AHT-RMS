@@ -1605,6 +1605,43 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(AuditLog.objects.filter(entity_type="return", entity_id=header.pk,
             action="price_corrected", details__request_key=key).count(), 1)
 
+    def test_supplier_price_correction_cannot_overdraw_settled_credit(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces, use_supplier_credit
+        from .services.return_corrections import correct_posted_return
+
+        supplier = Supplier.objects.create(code=f"OD-{self.token}", name="Overdraft Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 1)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-OD-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(return_header=header, item=self.item,
+            requested_quantity=1, original_unit_price=20, source_customer_return_line=source)
+        piece = ReturnPieceDetail.objects.create(return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)), source_customer_piece=source_pieces[0])
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}])
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"od-post-{self.token}")
+        credit = supplier_available_credit(supplier_id=supplier.pk)
+        self.assertGreater(credit, 0)
+        use_supplier_credit(supplier_id=supplier.pk, amount=credit,
+            document_reference=f"OD-{self.token}", idempotency_key=f"od-use-{self.token}")
+        before = SupplierBalanceTransaction.objects.filter(return_header=header).count()
+        with self.assertRaisesMessage(ValidationError, "يتجاوز الرصيد المتاح"):
+            correct_posted_return(return_id=header.pk, changes={
+                line.pk: {"original_unit_price": 1},
+            }, reason="تصحيح بعد التسوية", actor_id=123, request_key=f"od-correct-{self.token}")
+        line.refresh_from_db()
+        self.assertEqual(line.original_unit_price, Decimal("20"))
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), 0)
+        self.assertEqual(SupplierBalanceTransaction.objects.filter(return_header=header).count(), before)
+
     def test_posted_supplier_piece_set_add_delete_reconciles_credit(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
