@@ -1642,6 +1642,83 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), 0)
         self.assertEqual(SupplierBalanceTransaction.objects.filter(return_header=header).count(), before)
 
+    def test_posted_supplier_price_correction_increase_and_decrease_reconciles_credit(self):
+        from .api import _next_piece_code
+        from .models import ReturnPieceDetail
+        from .services.returns import inspect_return_pieces, supplier_available_credit
+        from .services.return_corrections import correct_posted_return
+
+        supplier = Supplier.objects.create(code=f"PRICE-{self.token}", name="Price Correction Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 1)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-PRICE-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=1,
+            original_unit_price=20, source_customer_return_line=source,
+        )
+        piece = ReturnPieceDetail.objects.create(
+            return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)),
+            source_customer_piece=source_pieces[0],
+        )
+        inspect_return_pieces(
+            return_id=header.pk, line_id=line.pk,
+            pieces=[{"id": piece.pk, "inspection_status": "accepted"}],
+        )
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"price-post-{self.token}")
+
+        initial_credit = supplier_available_credit(supplier_id=supplier.pk)
+        self.assertEqual(initial_credit, Decimal("20.00"))
+        initial_stock_movements = StockMovement.objects.filter(return_header=header).count()
+        initial_ledger_count = SupplierBalanceTransaction.objects.filter(return_header=header).count()
+
+        for label, corrected_price, expected_credit, expected_delta, direction in (
+            ("increase", "25.00", Decimal("25.00"), Decimal("5.00"), 1),
+            ("decrease", "18.00", Decimal("18.00"), Decimal("7.00"), -1),
+        ):
+            with self.subTest(direction=label):
+                key = f"supplier-price-{label}-{self.token}"
+                correct_posted_return(
+                    return_id=header.pk,
+                    changes={line.pk: {"original_unit_price": corrected_price}},
+                    reason=f"اختبار تصحيح سعر مرتجع المورد {label}",
+                    actor_id=123, request_key=key,
+                )
+                line.refresh_from_db()
+                self.assertEqual(line.original_unit_price, Decimal(corrected_price))
+                self.assertEqual(
+                    supplier_available_credit(supplier_id=supplier.pk), expected_credit
+                )
+                self.assertEqual(
+                    StockMovement.objects.filter(return_header=header).count(),
+                    initial_stock_movements,
+                )
+                adjustment = SupplierBalanceTransaction.objects.get(
+                    return_header=header, idempotency_key=f"correction:{header.pk}:{key}"
+                )
+                self.assertEqual(adjustment.amount, expected_delta)
+                self.assertEqual(adjustment.direction, direction)
+                audit = AuditLog.objects.get(
+                    entity_type="return", entity_id=header.pk, action="price_corrected",
+                    details__request_key=key,
+                )
+                self.assertEqual(audit.details["reason"], f"اختبار تصحيح سعر مرتجع المورد {label}")
+                self.assertEqual(audit.details["lines"][0]["old_price"],
+                                 "20.00" if label == "increase" else "25.00")
+                self.assertEqual(audit.details["lines"][0]["new_price"], corrected_price)
+
+        self.assertEqual(
+            SupplierBalanceTransaction.objects.filter(return_header=header).count(),
+            initial_ledger_count + 2,
+        )
+
+
     def test_posted_supplier_piece_set_add_delete_reconciles_credit(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
