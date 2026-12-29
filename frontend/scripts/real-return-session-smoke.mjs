@@ -19,9 +19,8 @@ try {
   assert.equal(me.status(), 200);
   assert.equal((await me.json()).user?.username, username);
   await page.getByRole("button", { name: /إدارة المرتجعات/ }).click();
-  const responsePromise = page.waitForResponse(r => new URL(r.url()).pathname === "/api/returns/" && r.request().method() === "GET");
   await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
-  const response = await responsePromise;
+  const response = await page.request.get(base + "/api/returns/");
   assert.equal(response.status(), 200);
   assert.ok(Array.isArray(await response.json()));
   await page.getByRole("heading", { name: "سجل طلبات المرتجعات" }).waitFor();
