@@ -3354,3 +3354,46 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
         self.assertEqual(draft.total_amount, Decimal("20.00"))
         self.assertEqual(line.quantity, Decimal("1.000"))
         self.assertEqual(line.unit_price, Decimal("20.00"))
+
+
+class PostedReturnCorrectionArithmeticTests(SimpleTestCase):
+    """Guard the stock arithmetic used by posted-return compensating entries."""
+
+    def test_sales_return_quantity_increase_adds_stock(self):
+        from .services.return_corrections import corrected_stock_delta
+
+        delta, balance = corrected_stock_delta(
+            return_type="sales", old_quantity=Decimal("2.000"),
+            new_quantity=Decimal("3.000"), current_stock=Decimal("5.000"),
+        )
+        self.assertEqual(delta, Decimal("1.000"))
+        self.assertEqual(balance, Decimal("6.000"))
+
+    def test_purchase_return_quantity_increase_consumes_stock(self):
+        from .services.return_corrections import corrected_stock_delta
+
+        delta, balance = corrected_stock_delta(
+            return_type="purchase", old_quantity=Decimal("2.000"),
+            new_quantity=Decimal("3.000"), current_stock=Decimal("5.000"),
+        )
+        self.assertEqual(delta, Decimal("-1.000"))
+        self.assertEqual(balance, Decimal("4.000"))
+
+    def test_correction_rejects_negative_resulting_stock(self):
+        from .services.return_corrections import corrected_stock_delta
+
+        with self.assertRaises(ValidationError):
+            corrected_stock_delta(
+                return_type="purchase", old_quantity=Decimal("1.000"),
+                new_quantity=Decimal("3.000"), current_stock=Decimal("1.000"),
+            )
+
+    def test_stock_corrections_process_receipts_before_issues(self):
+        from .services.return_corrections import order_stock_corrections
+
+        snapshots = [
+            {"line_id": 1, "old_quantity": "2.000", "new_quantity": "1.000"},
+            {"line_id": 2, "old_quantity": "1.000", "new_quantity": "3.000"},
+        ]
+        ordered = order_stock_corrections(snapshots, "purchase")
+        self.assertEqual([row["line_id"] for row in ordered], [1, 2])
