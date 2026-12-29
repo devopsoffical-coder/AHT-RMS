@@ -71,6 +71,8 @@ try {
   assert.deepEqual(correctionRequests[0].changes["801"].original_unit_price, "125.50");
   assert.deepEqual(correctionRequests[1].changes["801"].original_unit_price, "125.50");
 
+  // Fail the first piece correction request independently of the price scenario.
+  failCorrectionRequests = 1;
   // Piece correction: failure keeps the status/code/reason draft; retry sends it intact.
   const pieceSection = page.locator("section.create-box").filter({ has: page.getByRole("heading", { name: "تصحيح قطع المرتجع المرحّل" }) });
   const pieceRow = pieceSection.locator("table tbody tr").first();
