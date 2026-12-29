@@ -95,9 +95,26 @@ jobs:
         run: |
           cp .env.example .env
           sed -i 's/^APP_PORT=.*/APP_PORT=8080/;s/^DJANGO_ALLOWED_HOSTS=.*/DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,backend/;s|^DJANGO_CSRF_TRUSTED_ORIGINS=.*|DJANGO_CSRF_TRUSTED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080|' .env
-          docker compose up -d --build --wait
-          docker compose exec -T backend python manage.py migrate --noinput
+          set -Eeuo pipefail
+          diagnose() {
+            status=$?
+            echo "CI exit status: $status"
+            free -h || true
+            docker stats --no-stream || true
+            docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml ps -a || true
+            docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml logs --tail=100 || true
+            docker inspect --format '{{.Name}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}' $(docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml ps -aq) || true
+          }
+          trap diagnose EXIT
+          free -h
+          # CI smoke test does not need the production default of three Gunicorn workers.
+          printf 'services:\n  backend:\n    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1"\n' > /tmp/rms-ci-compose.yml
+          docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml up -d --build --wait
+          echo "Compose stack healthy; checking migration state"
+          docker compose exec -T backend python manage.py migrate --check
+          echo "Creating disposable browser user"
           docker compose exec -T backend python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('ci-browser-admin', 'ci@example.invalid', 'CiBrowserPassword!2026TestOnly')"
+          echo "Browser user created; checking API health"
           curl --fail --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health/
           cd frontend
           node scripts/real-return-session-smoke.mjs
