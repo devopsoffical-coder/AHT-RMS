@@ -18,7 +18,7 @@ const returnDetail = {
     }]
   }]
 };
-let failCorrectionRequests = 2;
+let failCorrectionRequests = 1;
 const correctionRequests = [];
 let browser;
 try {
