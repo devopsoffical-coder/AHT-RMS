@@ -23,12 +23,12 @@ This document separates evidence verified on the merged source and generated bun
 
 ## CI evidence on the merged commit
 
-- Workflow: [AHT RMS backend tests — run 52415490961](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52415490961).
+- Workflow: [AHT RMS backend tests — run 52416735349](https://github.com/devopsoffical-coder/AHT-RMS/actions/runs/52416735349).
 - Commit: `d2af5d786a2cdcfccda1739bc7a8e5282b8c96ad`.
 - Result: **completed / success**.
 - The PostgreSQL-backed Django test step, Arabic RTL frontend build, Windows PowerShell script validation, Compose validation, offline Docker image build, bundle generation, bundle-content verification, and artifact upload all completed successfully.
-- Artifact: `aht-rms-offline-bundle`, ID `18100057081`, approximately 273 MiB.
-- SHA-256: `d1a2e3131624993aa3a7912130af0e1a2fb957c97d54166fb2f3f581a5326d72`.
+- Artifact: `aht-rms-offline-bundle`, ID `18100751714`, approximately 273 MiB.
+- SHA-256: `facb30eb01b2091b4519246a1fad4b1479cd4c7554daea88188ec9e618906363`.
 - GitHub reports the artifact SHA-256 digest shown above; the workflow's bundle-content verification and artifact upload steps both passed.
 
 These checks establish source/CI and archive integrity. They do not establish that the bundle has been installed or operated successfully on a physical Windows server.
