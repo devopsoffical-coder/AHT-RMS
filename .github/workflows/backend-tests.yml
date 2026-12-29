@@ -126,9 +126,29 @@ jobs:
           docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml up -d --build --wait
           echo "Compose stack healthy; checking migration state"
           docker compose exec -T backend python manage.py migrate --check
-          echo "Creating disposable browser user"
+          echo "Creating disposable browser user and posted invoice fixture"
           docker compose exec -T backend python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('ci-browser-admin', 'ci@example.invalid', 'CiBrowserPassword!2026TestOnly')"
-          echo "Browser user created; checking API health"
+          docker compose exec -T backend python manage.py shell <<'PY'
+          from datetime import timedelta
+          from django.utils import timezone
+          from core.models import Branch, Warehouse, Customer, Unit, Item, SalesInvoice, SalesInvoiceLine
+          today = timezone.localdate()
+          branch = Branch.objects.create(code="CI-RET-BR", name="CI Return Branch")
+          warehouse = Warehouse.objects.create(branch=branch, code="CI-RET-WH", name="CI Return Warehouse")
+          customer = Customer.objects.create(code="CI-RET-CU", name="CI Return Customer")
+          unit = Unit.objects.create(code="CI-RET-UN", name="CI Return Unit")
+          item = Item.objects.create(code="CI-RET-IT", name="CI Return Item", unit=unit)
+          invoice = SalesInvoice.objects.create(
+              invoice_no="CI-RET-SI-0001", customer=customer, branch=branch,
+              invoice_date=today - timedelta(days=30), status="posted", total_amount="100.00",
+          )
+          SalesInvoiceLine.objects.create(
+              invoice=invoice, item=item, quantity="5.000",
+              unit_price="20.00", original_unit_cost="7.5000",
+          )
+          print(f"Seeded disposable browser return fixture: invoice={invoice.pk}, warehouse={warehouse.pk}")
+          PY
+          echo "Browser user and invoice fixture created; checking API health"
           curl --fail --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health/
           cd frontend
           node scripts/real-return-session-smoke.mjs
