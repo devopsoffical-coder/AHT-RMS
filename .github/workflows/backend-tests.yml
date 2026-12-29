@@ -98,6 +98,9 @@ jobs:
           set -Eeuo pipefail
           postgres_password=$(openssl rand -hex 24)
           sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$postgres_password|" .env
+          # Compose interpolation prefers exported shell variables over .env values.
+          # Keep the db container and backend env_file on the same isolated password.
+          export POSTGRES_PASSWORD="$postgres_password"
           secret=$(openssl rand -hex 48)
           if grep -q '^DJANGO_SECRET_KEY=' .env; then
             sed -i "s/^DJANGO_SECRET_KEY=.*/DJANGO_SECRET_KEY=$secret/" .env
