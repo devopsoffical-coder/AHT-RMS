@@ -88,6 +88,17 @@ jobs:
       - name: Test posted return correction UI and failed-save draft preservation
         working-directory: frontend
         run: node scripts/posted-return-correction-smoke.mjs
+      - name: Start isolated Compose stack and test real browser session
+        env:
+          RMS_TEST_USER: ci-browser-admin
+          RMS_TEST_PASSWORD: ci-browser-password-not-production
+        run: |
+          docker compose up -d --wait
+          docker compose exec -T backend python manage.py migrate --noinput
+          docker compose exec -T backend python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('ci-browser-admin', 'ci@example.invalid', 'ci-browser-password-not-production')"
+          curl --fail --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health/
+          cd frontend
+          node scripts/real-return-session-smoke.mjs
       - name: Validate Windows PowerShell scripts
         shell: pwsh
         run: |
