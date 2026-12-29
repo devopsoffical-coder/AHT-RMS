@@ -80,6 +80,14 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
+      - name: Install Playwright Chromium for return correction UI test
+        working-directory: frontend
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Test posted return correction UI and failed-save draft preservation
+        working-directory: frontend
+        run: node scripts/posted-return-correction-smoke.mjs
       - name: Validate Windows PowerShell scripts
         shell: pwsh
         run: |
