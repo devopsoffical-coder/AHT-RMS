@@ -1555,6 +1555,49 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
             make_return(2, source_pieces[0])
         self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), Decimal("20.00"))
 
+    def test_posted_supplier_reason_only_correction_preserves_credit(self):
+        from .api import _next_piece_code
+        from .services.returns import inspect_return_pieces
+        from .services.return_corrections import correct_posted_return
+
+        supplier = Supplier.objects.create(code=f"RSN-{self.token}", name="Reason Supplier")
+        source, source_pieces = self._posted_customer_source(supplier, 2)
+        header = ReturnHeader.objects.create(
+            return_no=f"PR-RSN-{self.token}", return_type="purchase",
+            supplier=supplier, branch=self.branch, warehouse=self.warehouse,
+            request_date=date(2026, 2, 10), original_invoice_date=date(2026, 2, 1),
+            no_invoice_reason="Customer return source",
+        )
+        line = ReturnLine.objects.create(
+            return_header=header, item=self.item, requested_quantity=2,
+            original_unit_price=20, source_customer_return_line=source,
+        )
+        pieces = [ReturnPieceDetail.objects.create(
+            return_line=line, supplier=supplier,
+            piece_code=_next_piece_code(date(2026, 2, 1)),
+            source_customer_piece=source_piece,
+        ) for source_piece in source_pieces]
+        inspect_return_pieces(return_id=header.pk, line_id=line.pk, pieces=[
+            {"id": pieces[0].pk, "inspection_status": "accepted"},
+            {"id": pieces[1].pk, "inspection_status": "rejected", "rejection_reason": "سبب قديم"},
+        ])
+        calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
+        approve_return(return_id=header.pk)
+        post_return(return_id=header.pk, idempotency_key=f"reason-post-{self.token}")
+        before_credit = supplier_available_credit(supplier_id=supplier.pk)
+        before_stock = StockMovement.objects.filter(return_header=header).count()
+        key = f"reason-only-{self.token}"
+        for _ in range(2):
+            correct_posted_return(return_id=header.pk, changes={
+                line.pk: {"rejection_reason": "سبب مصحح"},
+            }, reason="تصحيح سبب الرفض", actor_id=123, request_key=key)
+        line.refresh_from_db()
+        self.assertEqual(line.rejection_reason, "سبب مصحح")
+        self.assertEqual(supplier_available_credit(supplier_id=supplier.pk), before_credit)
+        self.assertEqual(StockMovement.objects.filter(return_header=header).count(), before_stock)
+        self.assertEqual(AuditLog.objects.filter(entity_type="return", entity_id=header.pk,
+            action="price_corrected", details__request_key=key).count(), 1)
+
     def test_posted_supplier_piece_set_add_delete_reconciles_credit(self):
         from .api import _next_piece_code
         from .models import ReturnPieceDetail
