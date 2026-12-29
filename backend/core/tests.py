@@ -1708,6 +1708,7 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         calculate_return(return_id=header.pk, calculation_date=date(2026, 2, 10))
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"rb-post-{self.token}")
+        line.refresh_from_db()
         before = (
             line.requested_quantity, line.accepted_quantity, line.rejected_quantity,
             ReturnCalculation.objects.get(return_line=line).customer_due,
@@ -1774,14 +1775,14 @@ class ReturnServiceIntegrationTests(PostgreSQLSchemaSmokeTests):
         approve_return(return_id=header.pk)
         post_return(return_id=header.pk, idempotency_key=f"neg-post-{self.token}")
         rows = StockMovement.objects.filter(warehouse=self.warehouse, item=self.item)
-        balance = sum((m.quantity * m.direction for m in rows), Decimal("0"))
+        balance = sum((m.quantity * m.direction for m in rows.all()), Decimal("0"))
         if balance > 0:
             StockMovement.objects.create(
                 warehouse=self.warehouse, item=self.item, movement_type="sales_issue",
                 quantity=balance, direction=-1, unit_cost="7.5000",
                 reference_no=f"NEG-SETUP-{self.token}",
             )
-        self.assertEqual(sum((m.quantity * m.direction for m in rows), Decimal("0")), 0)
+        self.assertEqual(sum((m.quantity * m.direction for m in rows.all()), Decimal("0")), 0)
         before_count = rows.count()
         before_credit = supplier_available_credit(supplier_id=supplier.pk)
         key = f"neg-correction-{self.token}"
