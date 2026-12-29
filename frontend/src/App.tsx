@@ -448,7 +448,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         await openReturn(selected.id);
       }
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); return false; }
     finally { setBusy(false); }
   };
 
@@ -477,7 +478,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
       if (Number(price) !== Number(line.original_unit_price)) changes[String(line.id)] = {original_unit_price: price};
     }
     if (!Object.keys(changes).length) return;
-    await action("correct", {changes, reason: postedPriceReason.trim(), request_key: postedPriceRequestKey});
+    const saved = await action("correct", {changes, reason: postedPriceReason.trim(), request_key: postedPriceRequestKey});
+    if (!saved) return;
     setPostedPriceDrafts({});
     setPostedPriceReason("");
     setPostedPriceRequestKey(`price-${crypto.randomUUID()}`);
