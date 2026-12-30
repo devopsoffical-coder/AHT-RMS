@@ -199,7 +199,13 @@ try {
   assert.ok(Number(returnMovements[0].unit_cost) > 0, "Posted return must retain historical stock cost");
   assert.equal(Number(returnMovements[0].movement_value), Number(returnMovements[0].unit_cost));
   await page.reload();
-  await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
+  // Reload resets the collapsible navigation; wait for session hydration and
+  // explicitly expand the returns group before opening its list.
+  const returnsMenu = page.getByRole("button", { name: /إدارة المرتجعات/ });
+  await returnsMenu.waitFor({ state: "visible", timeout: 30000 });
+  const returnList = page.getByRole("button", { name: "طلبات المرتجعات", exact: true });
+  if (!(await returnList.isVisible())) await returnsMenu.click();
+  await returnList.click();
   await openPersistedReturn();
   const persistedAfterReload = await page.request.get(base + `/api/returns/${created.id}/`);
   assert.equal((await persistedAfterReload.json()).status, "posted");
