@@ -126,7 +126,12 @@ try {
     const item = items.find(row => row.id === line.item_id);
     assert.ok(item, "Seed item must exist");
     const months = Math.min(item.warranty_months || 12, 12);
-    const policyResponse = await page.request.post(policyUrl, { data: {
+    const csrf = (await page.context().cookies()).find(cookie => cookie.name === "csrftoken")?.value;
+    assert.ok(csrf, "Authenticated session must have a CSRF cookie");
+    const policyResponse = await page.request.post(policyUrl, { headers: {
+      "X-CSRFToken": csrf,
+      "Referer": base + "/",
+    }, data: {
       item_id: line.item_id,
       effective_from: invoiceDate,
       tiers: Array.from({ length: months }, (_, index) => ({
