@@ -106,6 +106,35 @@ try {
     assert.equal(result.status, expectedStatus);
     return result;
   }
+  // Configure a zero-consumption policy only for the disposable CI item.
+  const line = inspected.lines[0];
+  const invoiceDate = line.original_invoice_date;
+  assert.ok(invoiceDate, "Seed invoice date is required");
+  const policyUrl = base + "/api/consumption-policies/";
+  const policiesResponse = await page.request.get(policyUrl);
+  assert.equal(policiesResponse.status(), 200);
+  const policies = await policiesResponse.json();
+  const existingPolicy = policies.find(policy =>
+    policy.item_id === line.item_id &&
+    policy.effective_from <= invoiceDate &&
+    (!policy.effective_to || policy.effective_to >= invoiceDate)
+  );
+  if (!existingPolicy) {
+    const itemsResponse = await page.request.get(base + "/api/master-data/items/");
+    assert.equal(itemsResponse.status(), 200);
+    const items = await itemsResponse.json();
+    const item = items.find(row => row.id === line.item_id);
+    assert.ok(item, "Seed item must exist");
+    const months = Math.min(item.warranty_months || 12, 12);
+    const policyResponse = await page.request.post(policyUrl, { data: {
+      item_id: line.item_id,
+      effective_from: invoiceDate,
+      tiers: Array.from({ length: months }, (_, index) => ({
+        month_number: index + 1, value_type: "percent", value: 0,
+      })),
+    }});
+    assert.equal(policyResponse.status(), 201, await policyResponse.text());
+  }
   await transition("احتساب الاستهلاك والمستحقات", "calculate", "calculated");
   await transition("اعتماد المرتجع", "approve", "approved");
   const posted = await transition("ترحيل المرتجع", "post", "posted");
