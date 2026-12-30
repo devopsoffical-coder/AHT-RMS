@@ -144,6 +144,17 @@ try {
   await transition("اعتماد المرتجع", "approve", "approved");
   const posted = await transition("ترحيل المرتجع", "post", "posted");
   assert.equal(posted.lines[0].pieces[0].inspection_status, "accepted");
+  // Verify the posted sales return generated exactly one inbound stock ledger row.
+  const stockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  assert.equal(stockResponse.status(), 200);
+  const stockRows = await stockResponse.json();
+  const returnMovements = stockRows.filter(row =>
+    row.reference_no === created.return_no && row.movement_type === "sales_return"
+  );
+  assert.equal(returnMovements.length, 1);
+  assert.equal(Number(returnMovements[0].quantity), 1);
+  assert.equal(Number(returnMovements[0].direction), 1);
+
   assert.deepEqual(errors, []);
   console.log(`Real browser return creation, inspection, calculation, approval and posting passed (return id ${created.id}).`);
 } finally {
