@@ -211,6 +211,35 @@ try {
   assert.equal((await persistedAfterReload.json()).status, "posted");
 
 
+  // Compare detailed reports against the same posted line and customer credit.
+  async function assertCorrectionReports(accepted, rejected, due, rejectionReason = "") {
+    const date = posted.request_date;
+    assert.ok(date, "Posted return must expose its request date");
+    const query = new URLSearchParams({date_from: date, date_to: date});
+    for (const mode of ["inspection", "consumption", "settlement"]) {
+      const response = await page.request.get(base + "/api/reports/returns/detailed/?" + query + "&mode=" + mode);
+      assert.equal(response.status(), 200, await response.text());
+      const report = await response.json();
+      assert.equal(report.truncated, false, "CI report must not be truncated");
+      const matches = report.rows.filter(row => row[0] === created.return_no);
+      assert.equal(matches.length, 1, mode + " must contain exactly one row for the return");
+      const row = matches[0];
+      const cell = name => row[report.columns.indexOf(name)];
+      assert.ok(report.columns.includes("صافي المستحق") || mode === "settlement");
+      if (mode === "inspection") {
+        assert.equal(Number(cell("المقبول")), accepted);
+        assert.equal(Number(cell("المرفوض")), rejected);
+        assert.equal(cell("سبب الرفض"), rejectionReason);
+      } else if (mode === "consumption") {
+        assert.equal(Number(cell("الكمية المقبولة")), accepted);
+      }
+      const dueColumn = mode === "settlement" ? "الاستحقاق" : "صافي المستحق";
+      assert.ok(report.columns.includes(dueColumn));
+      assert.ok(Math.abs(Number(cell(dueColumn)) - due) < 0.005, mode + " due must match posted calculation");
+    }
+  }
+  await assertCorrectionReports(1, 0, customerDue);
+
   // Reprice the already-posted disposable line without changing accepted stock.
   // The correction must persist, post exactly one credit delta, and be retry-safe.
   const correctedPrice = Number(posted.lines[0].original_unit_price) + 5;
@@ -233,7 +262,7 @@ try {
   assert.equal(Number(corrected.lines[0].original_unit_price), correctedPrice);
   assert.equal(Number(corrected.lines[0].calculation.customer_due), customerDue + 5);
 
-  const stockAfterCorrection = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  await assertCorrectionReports(1, 0, customerDue + 5);\n  const stockAfterCorrection = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
   assert.equal(stockAfterCorrection.status(), 200);
   const correctedStockRows = (await stockAfterCorrection.json()).filter(row => row.reference_no === created.return_no);
   assert.deepEqual(correctedStockRows, stockRows.filter(row => row.reference_no === created.return_no),
@@ -307,7 +336,7 @@ try {
   assert.equal(Number(quantityCorrected.lines[0].original_unit_price), correctedPrice + 7);
   assert.equal(quantityCorrected.lines[0].pieces[0].inspection_status, "rejected");
   assert.equal(Number(quantityCorrected.lines[0].calculation.customer_due), 0);
-  const quantityStockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  await assertCorrectionReports(0, 1, 0, "CI posted quantity correction");\n  const quantityStockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
   assert.equal(quantityStockResponse.status(), 200);
   const quantityStock = (await quantityStockResponse.json()).filter(row => row.reference_no === created.return_no);
   const stockAdjustments = quantityStock.filter(row => row.movement_type === "adjustment");
