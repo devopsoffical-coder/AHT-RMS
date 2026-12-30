@@ -1346,6 +1346,7 @@ function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
           </label>
         </div>
         {password.length > 0 && password.length < 8 && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 10, borderRadius: 9 }}>كلمة المرور يجب ألا تقل عن 8 أحرف.</div>}
+        {passwordConfirm.length > 0 && password !== passwordConfirm && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 10, borderRadius: 9 }}>تأكيد كلمة المرور غير مطابق. اكتب نفس كلمة المرور في الحقلين.</div>}
         {error && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 12, borderRadius: 9 }}>{error}</div>}
         <button type="submit" disabled={busy || !companyName.trim() || !firstName.trim() || !username.trim() || password.length < 8 || password !== passwordConfirm} style={{ padding: 14, border: 0, borderRadius: 10, color: "#fff", background: busy ? "#64748b" : "#176b57", font: "inherit", fontWeight: 800, cursor: busy ? "wait" : "pointer" }}>
           {busy ? "جارٍ إعداد البرنامج..." : "إنشاء الشركة وحساب المدير والبدء"}
