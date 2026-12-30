@@ -262,7 +262,8 @@ try {
   assert.equal(Number(corrected.lines[0].original_unit_price), correctedPrice);
   assert.equal(Number(corrected.lines[0].calculation.customer_due), customerDue + 5);
 
-  await assertCorrectionReports(1, 0, customerDue + 5);\n  const stockAfterCorrection = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  await assertCorrectionReports(1, 0, customerDue + 5);
+  const stockAfterCorrection = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
   assert.equal(stockAfterCorrection.status(), 200);
   const correctedStockRows = (await stockAfterCorrection.json()).filter(row => row.reference_no === created.return_no);
   assert.deepEqual(correctedStockRows, stockRows.filter(row => row.reference_no === created.return_no),
@@ -336,7 +337,8 @@ try {
   assert.equal(Number(quantityCorrected.lines[0].original_unit_price), correctedPrice + 7);
   assert.equal(quantityCorrected.lines[0].pieces[0].inspection_status, "rejected");
   assert.equal(Number(quantityCorrected.lines[0].calculation.customer_due), 0);
-  await assertCorrectionReports(0, 1, 0, "CI posted quantity correction");\n  const quantityStockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  await assertCorrectionReports(0, 1, 0, "CI posted quantity correction");
+  const quantityStockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
   assert.equal(quantityStockResponse.status(), 200);
   const quantityStock = (await quantityStockResponse.json()).filter(row => row.reference_no === created.return_no);
   const stockAdjustments = quantityStock.filter(row => row.movement_type === "adjustment");
