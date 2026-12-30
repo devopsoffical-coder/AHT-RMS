@@ -49,6 +49,44 @@ class SupplierReturnSourceUnitTests(SimpleTestCase):
 class PostgreSQLSchemaSmokeTests(TransactionTestCase):
     reset_sequences = True
 
+    def test_policy_accepts_date_ten_years_before_active_policy(self):
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+        from .api import ConsumptionPolicyAPIView
+
+        unit = Unit.objects.create(code=f"POL-{uuid4().hex[:10]}", name="Policy unit")
+        item = Item.objects.create(code=f"POL-{uuid4().hex[:10]}", name="Policy item", unit=unit)
+        current = ItemConsumptionRule.objects.create(item=item, effective_from=date(2026, 1, 1), is_active=True)
+        tiers = [{"month_number": m, "value_type": "percent", "value": "10"} for m in range(1, 13)]
+        factory = APIRequestFactory()
+
+        def save(d):
+            req = Request(factory.post("/api/consumption-policies/", {
+                "item_id": item.pk, "effective_from": d, "tiers": tiers,
+            }, format="json"))
+            return ConsumptionPolicyAPIView().post(req)
+
+        response = save("2016-01-01")
+        self.assertEqual(response.status_code, 201, response.data)
+        historical = ItemConsumptionRule.objects.get(pk=response.data["id"])
+        self.assertEqual(historical.effective_to, date(2025, 12, 31))
+        self.assertFalse(historical.is_active)
+        current.refresh_from_db()
+        self.assertTrue(current.is_active)
+        self.assertIsNone(current.effective_to)
+        response = save("2020-01-01")
+        self.assertEqual(response.status_code, 201, response.data)
+        historical.refresh_from_db()
+        self.assertEqual(historical.effective_to, date(2019, 12, 31))
+        middle = ItemConsumptionRule.objects.get(pk=response.data["id"])
+        self.assertEqual(middle.effective_to, date(2025, 12, 31))
+        response = save("2016-01-01")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["id"], historical.pk)
+        historical.refresh_from_db()
+        self.assertEqual(historical.effective_to, date(2019, 12, 31))
+        self.assertEqual(ItemConsumptionRule.objects.filter(item=item, is_active=True).count(), 1)
+
     def test_expected_schema_tables_and_views_exist(self):
         with connection.cursor() as cursor:
             names = {entry.name for entry in connection.introspection.get_table_list(cursor)}
