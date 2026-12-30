@@ -79,7 +79,7 @@ try {
   await returnRow.getByRole("button", { name: "فتح", exact: true }).click();
   await page.getByRole("heading", { name: `المرتجع ${created.return_no}` }).waitFor();
   const pieceSection = page.locator("div").filter({ has: page.getByRole("heading", { name: "تفاصيل قطع CI Return Item" }) }).last();
-  await pieceSection.getByRole("combobox").first().selectOption("accepted");
+  await pieceSection.getByRole("combobox").filter({ has: page.getByRole("option", { name: "مقبول", exact: true }) }).selectOption("accepted");
   const inspectResponsePromise = page.waitForResponse(response =>
     response.url().includes(`/api/returns/${created.id}/inspect/`) &&
     response.request().method() === "POST"
