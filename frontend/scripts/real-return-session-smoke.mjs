@@ -154,6 +154,13 @@ try {
   assert.equal(returnMovements.length, 1);
   assert.equal(Number(returnMovements[0].quantity), 1);
   assert.equal(Number(returnMovements[0].direction), 1);
+  assert.ok(Number(returnMovements[0].unit_cost) > 0, "Posted return must retain historical stock cost");
+  assert.equal(Number(returnMovements[0].movement_value), Number(returnMovements[0].unit_cost));
+  await page.reload();
+  await page.getByRole("heading", { name: `المرتجع ${created.return_no}` }).waitFor();
+  const persistedAfterReload = await page.request.get(base + `/api/returns/${created.id}/`);
+  assert.equal((await persistedAfterReload.json()).status, "posted");
+
 
   assert.deepEqual(errors, []);
   console.log(`Real browser return creation, inspection, calculation, approval and posting passed (return id ${created.id}).`);
