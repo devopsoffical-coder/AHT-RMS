@@ -258,6 +258,31 @@ try {
   assert.deepEqual((await creditAfterRetry.json()).transactions, correctedCredit.transactions,
     "Correction retries must not duplicate or alter customer ledger rows");
 
+  // Invalid corrections must be rejected atomically before any stock or ledger write.
+  for (const [requestKey, changes] of [
+    ["ci-invalid-negative-price", { original_unit_price: "-1.00" }],
+    ["ci-invalid-quantity-total", { accepted_quantity: "0.000", rejected_quantity: "0.000" }],
+    ["ci-invalid-precision", { original_unit_price: "1.001" }],
+  ]) {
+    const invalid = await postCorrection({
+      changes: { [String(line.id)]: changes },
+      reason: "CI invalid correction",
+      request_key: requestKey,
+    });
+    assert.equal(invalid.status(), 400, await invalid.text());
+  }
+  const afterInvalidDetail = await page.request.get(base + `/api/returns/${created.id}/`);
+  assert.equal(afterInvalidDetail.status(), 200);
+  const unchanged = await afterInvalidDetail.json();
+  assert.equal(Number(unchanged.lines[0].original_unit_price), correctedPrice);
+  assert.equal(Number(unchanged.lines[0].calculation.customer_due), customerDue + 5);
+  const afterInvalidStock = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  assert.equal(afterInvalidStock.status(), 200);
+  assert.deepEqual((await afterInvalidStock.json()).filter(row => row.reference_no === created.return_no), correctedStockRows);
+  const afterInvalidCredit = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
+  assert.equal(afterInvalidCredit.status(), 200);
+  assert.deepEqual((await afterInvalidCredit.json()).transactions, correctedCredit.transactions);
+
   // Change price and reclassify the only accepted piece in one atomic correction.
   // This must reverse exactly one stock unit and the full prior customer credit.
   const quantityData = {
