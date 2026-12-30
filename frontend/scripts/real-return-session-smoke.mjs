@@ -174,6 +174,8 @@ try {
   assert.ok(Number(returnMovements[0].unit_cost) > 0, "Posted return must retain historical stock cost");
   assert.equal(Number(returnMovements[0].movement_value), Number(returnMovements[0].unit_cost));
   await page.reload();
+  await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
+  await page.getByRole("row").filter({ hasText: created.return_no }).getByRole("button", { name: "فتح", exact: true }).click();
   await page.getByRole("heading", { name: `المرتجع ${created.return_no}` }).waitFor();
   const persistedAfterReload = await page.request.get(base + `/api/returns/${created.id}/`);
   assert.equal((await persistedAfterReload.json()).status, "posted");
