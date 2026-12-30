@@ -168,6 +168,15 @@ try {
   const returnMovements = stockRows.filter(row =>
     row.reference_no === created.return_no && row.movement_type === "sales_return"
   );
+  const creditResponse = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
+  assert.equal(creditResponse.status(), 200, await creditResponse.text());
+  const credit = await creditResponse.json();
+  const returnCredits = credit.transactions.filter(row => row.return_no === created.return_no && row.transaction_type === "return_credit");
+  assert.equal(returnCredits.length, Number(posted.due_total) > 0 ? 1 : 0);
+  if (returnCredits.length) {
+    assert.equal(Number(returnCredits[0].amount), Number(posted.due_total));
+    assert.equal(returnCredits[0].direction, 1);
+  }
   assert.equal(returnMovements.length, 1);
   assert.equal(Number(returnMovements[0].quantity), 1);
   assert.equal(Number(returnMovements[0].direction), 1);
