@@ -92,7 +92,26 @@ try {
   const inspected = await inspectedResponse.json();
   assert.equal(inspected.lines[0].pieces[0].inspection_status, "accepted");
   assert.deepEqual(errors, []);
-  console.log(`Real browser return creation and persistence passed (return id ${created.id}).`);
+  async function transition(buttonName, endpoint, expectedStatus) {
+    const pending = page.waitForResponse(response =>
+      response.url().includes(`/api/returns/${created.id}/${endpoint}/`) &&
+      response.request().method() === "POST"
+    );
+    await page.getByRole("button", { name: buttonName, exact: true }).click();
+    const response = await pending;
+    assert.ok(response.ok(), await response.text());
+    const persisted = await page.request.get(base + `/api/returns/${created.id}/`);
+    assert.equal(persisted.status(), 200);
+    const result = await persisted.json();
+    assert.equal(result.status, expectedStatus);
+    return result;
+  }
+  await transition("احتساب الاستهلاك والمستحقات", "calculate", "calculated");
+  await transition("اعتماد المرتجع", "approve", "approved");
+  const posted = await transition("ترحيل المرتجع", "post", "posted");
+  assert.equal(posted.lines[0].pieces[0].inspection_status, "accepted");
+  assert.deepEqual(errors, []);
+  console.log(`Real browser return creation, inspection, calculation, approval and posting passed (return id ${created.id}).`);
 } finally {
   await browser.close();
 }
