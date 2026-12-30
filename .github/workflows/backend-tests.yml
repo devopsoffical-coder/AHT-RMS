@@ -88,6 +88,70 @@ jobs:
       - name: Test posted return correction UI and failed-save draft preservation
         working-directory: frontend
         run: node scripts/posted-return-correction-smoke.mjs
+      - name: Start isolated Compose stack and test real browser session
+        env:
+          RMS_TEST_USER: ci-browser-admin
+          RMS_TEST_PASSWORD: CiBrowserPassword!2026TestOnly
+        run: |
+          cp .env.example .env
+          sed -i 's/^APP_PORT=.*/APP_PORT=8080/;s/^DJANGO_ALLOWED_HOSTS=.*/DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,backend/;s|^DJANGO_CSRF_TRUSTED_ORIGINS=.*|DJANGO_CSRF_TRUSTED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080|' .env
+          set -Eeuo pipefail
+          postgres_password=$(openssl rand -hex 24)
+          sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$postgres_password|" .env
+          # Job-level PostgreSQL test variables target aht_rms_test; the Compose
+          # smoke stack must use the database name from .env.example instead.
+          export POSTGRES_DB=aht_rms
+          export POSTGRES_USER=aht_rms
+          # Keep Compose interpolation and the backend env aligned explicitly.
+          export POSTGRES_PASSWORD="$postgres_password"
+          secret=$(openssl rand -hex 48)
+          if grep -q '^DJANGO_SECRET_KEY=' .env; then
+            sed -i "s/^DJANGO_SECRET_KEY=.*/DJANGO_SECRET_KEY=$secret/" .env
+          else
+            echo "DJANGO_SECRET_KEY=$secret" >> .env
+          fi
+          diagnose() {
+            status=$?
+            echo "CI exit status: $status"
+            free -h || true
+            docker stats --no-stream || true
+            docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml ps -a || true
+            docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml logs --tail=100 || true
+            docker inspect --format '{{.Name}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}' $(docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml ps -aq) || true
+          }
+          trap diagnose EXIT
+          free -h
+          # CI smoke test does not need the production default of three Gunicorn workers.
+          printf 'services:\n  backend:\n    environment:\n      POSTGRES_DB: ${POSTGRES_DB}\n      POSTGRES_USER: ${POSTGRES_USER}\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1"\n    healthcheck:\n      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(\\\"http://127.0.0.1:8000/api/health/\\\", timeout=2)"]\n      interval: 5s\n      timeout: 3s\n      retries: 30\n      start_period: 30s\n' > /tmp/rms-ci-compose.yml
+          docker compose -f docker-compose.yml -f /tmp/rms-ci-compose.yml up -d --build --wait
+          echo "Compose stack healthy; checking migration state"
+          docker compose exec -T backend python manage.py migrate --check
+          echo "Creating disposable browser user and posted invoice fixture"
+          docker compose exec -T backend python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('ci-browser-admin', 'ci@example.invalid', 'CiBrowserPassword!2026TestOnly')"
+          docker compose exec -T backend python manage.py shell <<'PY'
+          from datetime import timedelta
+          from django.utils import timezone
+          from core.models import Branch, Warehouse, Customer, Unit, Item, SalesInvoice, SalesInvoiceLine
+          today = timezone.localdate()
+          branch = Branch.objects.create(code="CI-RET-BR", name="CI Return Branch")
+          warehouse = Warehouse.objects.create(branch=branch, code="CI-RET-WH", name="CI Return Warehouse")
+          customer = Customer.objects.create(code="CI-RET-CU", name="CI Return Customer")
+          unit = Unit.objects.create(code="CI-RET-UN", name="CI Return Unit")
+          item = Item.objects.create(code="CI-RET-IT", name="CI Return Item", unit=unit)
+          invoice = SalesInvoice.objects.create(
+              invoice_no="CI-RET-SI-0001", customer=customer, branch=branch,
+              invoice_date=today - timedelta(days=30), status="posted", total_amount="100.00",
+          )
+          SalesInvoiceLine.objects.create(
+              invoice=invoice, item=item, quantity="5.000",
+              unit_price="20.00", original_unit_cost="7.5000",
+          )
+          print(f"Seeded disposable browser return fixture: invoice={invoice.pk}, warehouse={warehouse.pk}")
+          PY
+          echo "Browser user and invoice fixture created; checking API health"
+          curl --fail --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health/
+          cd frontend
+          node scripts/real-return-session-smoke.mjs
       - name: Validate Windows PowerShell scripts
         shell: pwsh
         run: |
