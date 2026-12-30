@@ -127,7 +127,6 @@ jobs:
           echo "Compose stack healthy; checking migration state"
           docker compose exec -T backend python manage.py migrate --check
           echo "Creating disposable browser user and posted invoice fixture"
-          docker compose exec -T backend python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('ci-browser-admin', 'ci@example.invalid', 'CiBrowserPassword!2026TestOnly')"
           docker compose exec -T backend python manage.py shell <<'PY'
           from datetime import timedelta
           from django.utils import timezone
@@ -150,6 +149,18 @@ jobs:
           PY
           echo "Browser user and invoice fixture created; checking API health"
           curl --fail --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health/
+          echo 'Testing first-run company registration in a real browser'
+          node frontend/scripts/initial-company-setup-smoke.mjs
+          docker compose exec -T backend python manage.py shell <<'PY'
+          from django.contrib.auth import get_user_model
+          from django.db import connection
+          assert get_user_model().objects.filter(username='ci-browser-admin', is_superuser=True).exists()
+          cursor = connection.cursor()
+          cursor.execute('SELECT company_name, currency_code FROM company_profile WHERE id=1')
+          row = cursor.fetchone()
+          assert row == ('CI Browser Setup Company', 'EGP'), row
+          print('Verified persisted company profile and first administrator:', row)
+          PY
           cd frontend
           node scripts/real-return-session-smoke.mjs
       - name: Validate Windows PowerShell scripts
