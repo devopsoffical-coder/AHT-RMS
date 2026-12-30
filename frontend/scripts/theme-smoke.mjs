@@ -28,6 +28,33 @@ try{
   await page.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
   const loginColors=await page.locator("main").evaluate(el=>({bg:getComputedStyle(el).backgroundColor,expected:getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()}));
   assert.equal(loginColors.bg,"rgb(244, 238, 228)");
+  // Initial company setup: verify visible password validation and button state.
+  const setup=await browser.newPage({viewport:{width:1280,height:900}});
+  setup.on("pageerror",e=>errors.push(String(e)));
+  await setup.route("**/api/**",async route=>{
+    const p=new URL(route.request().url()).pathname;
+    const data=p.endsWith("/setup-status/")?{setup_required:true}:{};
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+  });
+  await setup.goto(base);
+  await setup.getByRole("heading",{name:"الإعداد الأول لبرنامج AHT RMS"}).waitFor();
+  await setup.getByLabel(/اسم الشركة/).fill("شركة اختبار");
+  await setup.getByLabel(/اسم المدير بالكامل/).fill("مدير اختبار");
+  await setup.getByLabel(/اسم المستخدم/).fill("setup-test");
+  const password=setup.locator('input[autocomplete="new-password"]').first();
+  const confirm=setup.locator('input[autocomplete="new-password"]').nth(1);
+  const submit=setup.getByRole("button",{name:/إنشاء الشركة وحساب المدير/});
+  await password.fill("Xy!8qR#");
+  await confirm.fill("Xy!8qR#");
+  await setup.getByText("كلمة المرور يجب ألا تقل عن 8 أحرف.").waitFor();
+  assert.equal(await submit.isDisabled(),true);
+  await password.fill("Xy!8qR#2");
+  await setup.getByText("تأكيد كلمة المرور غير مطابق. اكتب نفس كلمة المرور في الحقلين.").waitFor();
+  assert.equal(await submit.isDisabled(),true);
+  await confirm.fill("Xy!8qR#2");
+  await setup.getByText("تأكيد كلمة المرور غير مطابق. اكتب نفس كلمة المرور في الحقلين.").waitFor({state:"hidden"});
+  assert.equal(await submit.isEnabled(),true);
+  await setup.close();
   // Simulate a successful authenticated session in a separate page.
   await page.close();
   const auth=await browser.newPage({viewport:{width:1280,height:900}});
