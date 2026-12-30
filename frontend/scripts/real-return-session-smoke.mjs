@@ -211,6 +211,53 @@ try {
   assert.equal((await persistedAfterReload.json()).status, "posted");
 
 
+  // Reprice the already-posted disposable line without changing accepted stock.
+  // The correction must persist, post exactly one credit delta, and be retry-safe.
+  const correctedPrice = Number(posted.lines[0].original_unit_price) + 5;
+  const correctionData = {
+    changes: { [String(line.id)]: { original_unit_price: correctedPrice.toFixed(2) } },
+    reason: "CI posted return price correction",
+    request_key: "ci-return-price-correction",
+  };
+  const correctionUrl = base + `/api/returns/${created.id}/correct/`;
+  const postCorrection = data => page.request.post(correctionUrl, {
+    headers: { "X-CSRFToken": csrf, "Referer": base + "/" }, data,
+  });
+  const correction = await postCorrection(correctionData);
+  assert.equal(correction.status(), 200, await correction.text());
+  assert.equal((await correction.json()).status, "posted");
+  const correctedDetail = await page.request.get(base + `/api/returns/${created.id}/`);
+  assert.equal(correctedDetail.status(), 200);
+  const corrected = await correctedDetail.json();
+  assert.equal(corrected.status, "posted");
+  assert.equal(Number(corrected.lines[0].original_unit_price), correctedPrice);
+  assert.equal(Number(corrected.lines[0].calculation.customer_due), customerDue + 5);
+
+  const stockAfterCorrection = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  assert.equal(stockAfterCorrection.status(), 200);
+  const correctedStockRows = (await stockAfterCorrection.json()).filter(row => row.reference_no === created.return_no);
+  assert.deepEqual(correctedStockRows, stockRows.filter(row => row.reference_no === created.return_no),
+    "Price-only correction must not change stock history");
+  const creditAfterCorrection = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
+  assert.equal(creditAfterCorrection.status(), 200);
+  const correctedCredit = await creditAfterCorrection.json();
+  const correctedTransactions = correctedCredit.transactions.filter(row => row.return_no === created.return_no);
+  const sumCredit = rows => rows.reduce((sum, row) => sum + Number(row.signed_amount), 0);
+  assert.ok(Math.abs(sumCredit(correctedTransactions) - customerDue - 5) < 0.005,
+    "Correction must add exactly the price delta to customer credit");
+  assert.equal(correctedTransactions.length, returnCredits.length + 1);
+  const correctionRetry = await postCorrection(correctionData);
+  assert.equal(correctionRetry.status(), 200, await correctionRetry.text());
+  const correctionConflict = await postCorrection({
+    ...correctionData,
+    changes: { [String(line.id)]: { original_unit_price: (correctedPrice + 1).toFixed(2) } },
+  });
+  assert.equal(correctionConflict.status(), 400, await correctionConflict.text());
+  const creditAfterRetry = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
+  assert.equal(creditAfterRetry.status(), 200);
+  assert.deepEqual((await creditAfterRetry.json()).transactions, correctedCredit.transactions,
+    "Correction retries must not duplicate or alter customer ledger rows");
+
   assert.deepEqual(errors, []);
   console.log(`Real browser return creation, inspection, calculation, approval and posting passed (return id ${created.id}).`);
 } finally {
