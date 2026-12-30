@@ -258,13 +258,14 @@ try {
   assert.deepEqual((await creditAfterRetry.json()).transactions, correctedCredit.transactions,
     "Correction retries must not duplicate or alter customer ledger rows");
 
-  // Reclassify the only accepted piece after posting. This must reverse exactly
-  // one stock unit and the full corrected customer credit, once even on retry.
+  // Change price and reclassify the only accepted piece in one atomic correction.
+  // This must reverse exactly one stock unit and the full prior customer credit.
   const quantityData = {
     changes: { [String(line.id)]: {
       accepted_quantity: "0.000",
       rejected_quantity: "1.000",
       rejection_reason: "CI posted quantity correction",
+      original_unit_price: (correctedPrice + 7).toFixed(2),
       pieces: [{ id: corrected.lines[0].pieces[0].id, status: "rejected",
         reason: "CI posted quantity correction" }],
     } },
@@ -278,6 +279,7 @@ try {
   const quantityCorrected = await quantityDetail.json();
   assert.equal(Number(quantityCorrected.lines[0].accepted_quantity), 0);
   assert.equal(Number(quantityCorrected.lines[0].rejected_quantity), 1);
+  assert.equal(Number(quantityCorrected.lines[0].original_unit_price), correctedPrice + 7);
   assert.equal(quantityCorrected.lines[0].pieces[0].inspection_status, "rejected");
   assert.equal(Number(quantityCorrected.lines[0].calculation.customer_due), 0);
   const quantityStockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
@@ -294,7 +296,7 @@ try {
   const quantityTransactions = quantityCredit.transactions.filter(row => row.return_no === created.return_no);
   assert.equal(quantityTransactions.length, correctedTransactions.length + 1);
   assert.ok(Math.abs(sumCredit(quantityTransactions)) < 0.005,
-    "Removing the accepted piece must reverse the full corrected customer credit");
+    "Removing the accepted piece must reverse the full prior credit even when price changes");
   const quantityRetry = await postCorrection(quantityData);
   assert.equal(quantityRetry.status(), 200, await quantityRetry.text());
   const retryStock = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
