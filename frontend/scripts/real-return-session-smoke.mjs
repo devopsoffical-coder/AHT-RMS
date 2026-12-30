@@ -73,6 +73,24 @@ try {
   assert.equal(detail.lines?.[0]?.pieces?.length, 1);
   const listAfterCreate = await (await page.request.get(base + "/api/returns/")).json();
   assert.ok(listAfterCreate.some(row => row.id === created.id && row.status === "received"));
+  // Open the persisted return in the real UI and inspect its disposable piece.
+  await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
+  const returnRow = page.getByRole("row").filter({ hasText: created.return_no });
+  await returnRow.getByRole("button", { name: "فتح", exact: true }).click();
+  await page.getByRole("heading", { name: `المرتجع ${created.return_no}` }).waitFor();
+  const pieceSection = page.locator("div").filter({ has: page.getByRole("heading", { name: "تفاصيل قطع CI Return Item" }) }).last();
+  await pieceSection.getByRole("combobox").first().selectOption("accepted");
+  const inspectResponsePromise = page.waitForResponse(response =>
+    response.url().includes(`/api/returns/${created.id}/inspect/`) &&
+    response.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "حفظ فحص القطعة", exact: true }).click();
+  const inspectResponse = await inspectResponsePromise;
+  assert.ok(inspectResponse.ok(), await inspectResponse.text());
+  const inspectedResponse = await page.request.get(base + `/api/returns/${created.id}/`);
+  assert.equal(inspectedResponse.status(), 200);
+  const inspected = await inspectedResponse.json();
+  assert.equal(inspected.lines[0].pieces[0].inspection_status, "accepted");
   assert.deepEqual(errors, []);
   console.log(`Real browser return creation and persistence passed (return id ${created.id}).`);
 } finally {
