@@ -75,9 +75,17 @@ try {
   assert.ok(listAfterCreate.some(row => row.id === created.id && row.status === "received"));
   // Open the persisted return in the real UI and inspect its disposable piece.
   await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
+  async function openPersistedReturn() {
+    const heading = page.getByRole("heading", { name: `المرتجع ${created.return_no}` });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (await heading.isVisible()) return;
+      const button = page.getByRole("row").filter({ hasText: created.return_no }).getByRole("button", { name: "فتح", exact: true });
+      try { await button.click({ timeout: 5000 }); await heading.waitFor({ timeout: 5000 }); return; }
+      catch (error) { if (attempt === 2) throw error; }
+    }
+  }
   const returnRow = page.getByRole("row").filter({ hasText: created.return_no });
-  await returnRow.getByRole("button", { name: "فتح", exact: true }).click();
-  await page.getByRole("heading", { name: `المرتجع ${created.return_no}` }).waitFor();
+  await openPersistedReturn();
   const pieceSection = page.locator("div").filter({ has: page.getByRole("heading", { name: "تفاصيل قطع CI Return Item" }) }).last();
   await pieceSection.getByRole("combobox").filter({ has: page.getByRole("option", { name: "مقبول", exact: true }) }).selectOption("accepted");
   const inspectResponsePromise = page.waitForResponse(response =>
@@ -184,8 +192,7 @@ try {
   assert.equal(Number(returnMovements[0].movement_value), Number(returnMovements[0].unit_cost));
   await page.reload();
   await page.getByRole("button", { name: "طلبات المرتجعات", exact: true }).click();
-  await page.getByRole("row").filter({ hasText: created.return_no }).getByRole("button", { name: "فتح", exact: true }).click();
-  await page.getByRole("heading", { name: `المرتجع ${created.return_no}` }).waitFor();
+  await openPersistedReturn();
   const persistedAfterReload = await page.request.get(base + `/api/returns/${created.id}/`);
   assert.equal((await persistedAfterReload.json()).status, "posted");
 
