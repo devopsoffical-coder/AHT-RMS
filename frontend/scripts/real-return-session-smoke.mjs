@@ -180,9 +180,17 @@ try {
   assert.equal(creditResponse.status(), 200, await creditResponse.text());
   const credit = await creditResponse.json();
   const returnCredits = credit.transactions.filter(row => row.return_no === created.return_no && row.transaction_type === "return_credit");
-  assert.equal(returnCredits.length, Number(posted.due_total) > 0 ? 1 : 0);
+  const customerDue = posted.lines.reduce((total, postedLine) => {
+    assert.ok(postedLine.calculation, "Every posted line must have a persisted calculation");
+    const due = Number(postedLine.calculation.customer_due);
+    assert.ok(Number.isFinite(due) && due >= 0, "Customer due must be a valid nonnegative amount");
+    return total + due;
+  }, 0);
+  assert.equal(returnCredits.length, customerDue > 0 ? 1 : 0,
+    JSON.stringify({ customerDue, returnCredits }));
   if (returnCredits.length) {
-    assert.equal(Number(returnCredits[0].amount), Number(posted.due_total));
+    assert.ok(Math.abs(Number(returnCredits[0].amount) - customerDue) < 0.005,
+      "Customer credit must equal the sum of posted line calculations");
     assert.equal(returnCredits[0].direction, 1);
   }
   assert.equal(returnMovements.length, 1, JSON.stringify({ expectedReturnNo: created.return_no, postedReturnNo: posted.return_no, warehouseId: posted.warehouse_id, itemId: line.item_id, stockRows }));
