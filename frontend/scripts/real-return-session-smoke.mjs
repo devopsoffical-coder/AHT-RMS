@@ -258,6 +258,53 @@ try {
   assert.deepEqual((await creditAfterRetry.json()).transactions, correctedCredit.transactions,
     "Correction retries must not duplicate or alter customer ledger rows");
 
+  // Reclassify the only accepted piece after posting. This must reverse exactly
+  // one stock unit and the full corrected customer credit, once even on retry.
+  const quantityData = {
+    changes: { [String(line.id)]: {
+      accepted_quantity: "0.000",
+      rejected_quantity: "1.000",
+      rejection_reason: "CI posted quantity correction",
+      pieces: [{ id: corrected.lines[0].pieces[0].id, status: "rejected",
+        reason: "CI posted quantity correction" }],
+    } },
+    reason: "CI posted quantity correction",
+    request_key: "ci-return-quantity-correction",
+  };
+  const quantityCorrection = await postCorrection(quantityData);
+  assert.equal(quantityCorrection.status(), 200, await quantityCorrection.text());
+  const quantityDetail = await page.request.get(base + `/api/returns/${created.id}/`);
+  assert.equal(quantityDetail.status(), 200);
+  const quantityCorrected = await quantityDetail.json();
+  assert.equal(Number(quantityCorrected.lines[0].accepted_quantity), 0);
+  assert.equal(Number(quantityCorrected.lines[0].rejected_quantity), 1);
+  assert.equal(quantityCorrected.lines[0].pieces[0].inspection_status, "rejected");
+  assert.equal(Number(quantityCorrected.lines[0].calculation.customer_due), 0);
+  const quantityStockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  assert.equal(quantityStockResponse.status(), 200);
+  const quantityStock = (await quantityStockResponse.json()).filter(row => row.reference_no === created.return_no);
+  const stockAdjustments = quantityStock.filter(row => row.movement_type === "adjustment");
+  assert.equal(quantityStock.length, correctedStockRows.length + 1);
+  assert.equal(stockAdjustments.length, 1);
+  assert.equal(Number(stockAdjustments[0].direction), -1);
+  assert.equal(Number(stockAdjustments[0].quantity), 1);
+  const quantityCreditResponse = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
+  assert.equal(quantityCreditResponse.status(), 200);
+  const quantityCredit = await quantityCreditResponse.json();
+  const quantityTransactions = quantityCredit.transactions.filter(row => row.return_no === created.return_no);
+  assert.equal(quantityTransactions.length, correctedTransactions.length + 1);
+  assert.ok(Math.abs(sumCredit(quantityTransactions)) < 0.005,
+    "Removing the accepted piece must reverse the full corrected customer credit");
+  const quantityRetry = await postCorrection(quantityData);
+  assert.equal(quantityRetry.status(), 200, await quantityRetry.text());
+  const retryStock = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
+  assert.equal(retryStock.status(), 200);
+  assert.deepEqual((await retryStock.json()).filter(row => row.reference_no === created.return_no), quantityStock,
+    "Quantity correction retry must not duplicate stock movements");
+  const retryCredit = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
+  assert.equal(retryCredit.status(), 200);
+  assert.deepEqual((await retryCredit.json()).transactions, quantityCredit.transactions,
+    "Quantity correction retry must not duplicate customer credit");
   assert.deepEqual(errors, []);
   console.log(`Real browser return creation, inspection, calculation, approval and posting passed (return id ${created.id}).`);
 } finally {
