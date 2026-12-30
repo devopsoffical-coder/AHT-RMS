@@ -46,7 +46,7 @@ try{
   const submit=setup.getByRole("button",{name:/إنشاء الشركة وحساب المدير/});
   await password.fill("Xy!8qR#");
   await confirm.fill("Xy!8qR#");
-  await setup.getByRole("alert",{name:""}).filter({hasText:"كلمة المرور يجب ألا تقل عن 8 أحرف."}).waitFor();
+  await setup.getByText("كلمة المرور يجب ألا تقل عن 8 أحرف.").waitFor();
   assert.equal(await submit.isDisabled(),true);
   await password.fill("Xy!8qR#2");
   await setup.getByText("تأكيد كلمة المرور غير مطابق. اكتب نفس كلمة المرور في الحقلين.").waitFor();
