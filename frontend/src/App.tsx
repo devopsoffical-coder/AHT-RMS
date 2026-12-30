@@ -1338,15 +1338,16 @@ function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
           </label>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
-          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>كلمة المرور * (14 حرفًا على الأقل)
-            <input required type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
+          <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>كلمة المرور * (8 أحرف على الأقل)
+            <input required type="password" minLength={8} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
           </label>
           <label style={{ display: "grid", gap: 6, color: "#24324a", fontWeight: 700 }}>تأكيد كلمة المرور *
             <input required type="password" autoComplete="new-password" value={passwordConfirm} onChange={e => setPasswordConfirm(e.target.value)} style={{ padding: 11, border: "1px solid #cbd5e1", borderRadius: 9, font: "inherit" }} />
           </label>
         </div>
+        {password.length > 0 && password.length < 8 && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 10, borderRadius: 9 }}>كلمة المرور يجب ألا تقل عن 8 أحرف.</div>}
         {error && <div role="alert" style={{ color: "#b91c1c", background: "#fef2f2", padding: 12, borderRadius: 9 }}>{error}</div>}
-        <button type="submit" disabled={busy || !companyName.trim() || !firstName.trim() || !username.trim() || password.length < 14 || password !== passwordConfirm} style={{ padding: 14, border: 0, borderRadius: 10, color: "#fff", background: busy ? "#64748b" : "#176b57", font: "inherit", fontWeight: 800, cursor: busy ? "wait" : "pointer" }}>
+        <button type="submit" disabled={busy || !companyName.trim() || !firstName.trim() || !username.trim() || password.length < 8 || password !== passwordConfirm} style={{ padding: 14, border: 0, borderRadius: 10, color: "#fff", background: busy ? "#64748b" : "#176b57", font: "inherit", fontWeight: 800, cursor: busy ? "wait" : "pointer" }}>
           {busy ? "جارٍ إعداد البرنامج..." : "إنشاء الشركة وحساب المدير والبدء"}
         </button>
         <small style={{ textAlign: "center", color: "#94a3b8" }}>يتم إنشاء مدير النظام مرة واحدة فقط، ولا يمكن إعادة فتح الإعداد الأول بعد الإنشاء.</small>
