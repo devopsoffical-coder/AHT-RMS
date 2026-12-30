@@ -288,6 +288,8 @@ try {
   assert.deepEqual((await creditAfterRetry.json()).transactions, correctedCredit.transactions,
     "Correction retries must not duplicate or alter customer ledger rows");
 
+  await assertCorrectionReports(1, 0, customerDue + 5);
+
   // Invalid corrections must be rejected atomically before any stock or ledger write.
   for (const [requestKey, changes] of [
     ["ci-invalid-negative-price", { original_unit_price: "-1.00" }],
@@ -312,6 +314,8 @@ try {
   const afterInvalidCredit = await page.request.get(base + `/api/customers/${posted.customer_id}/credit/`);
   assert.equal(afterInvalidCredit.status(), 200);
   assert.deepEqual((await afterInvalidCredit.json()).transactions, correctedCredit.transactions);
+
+  await assertCorrectionReports(1, 0, customerDue + 5);
 
   // Change price and reclassify the only accepted piece in one atomic correction.
   // This must reverse exactly one stock unit and the full prior customer credit.
@@ -363,6 +367,7 @@ try {
   assert.equal(retryCredit.status(), 200);
   assert.deepEqual((await retryCredit.json()).transactions, quantityCredit.transactions,
     "Quantity correction retry must not duplicate customer credit");
+  await assertCorrectionReports(0, 1, 0, "CI posted quantity correction");
   assert.deepEqual(errors, []);
   console.log(`Real browser return creation, inspection, calculation, approval and posting passed (return id ${created.id}).`);
 } finally {
