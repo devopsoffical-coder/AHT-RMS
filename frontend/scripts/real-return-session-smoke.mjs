@@ -185,7 +185,7 @@ try {
     assert.equal(Number(returnCredits[0].amount), Number(posted.due_total));
     assert.equal(returnCredits[0].direction, 1);
   }
-  assert.equal(returnMovements.length, 1);
+  assert.equal(returnMovements.length, 1, JSON.stringify({ expectedReturnNo: created.return_no, postedReturnNo: posted.return_no, warehouseId: posted.warehouse_id, itemId: line.item_id, stockRows }));
   assert.equal(Number(returnMovements[0].quantity), 1);
   assert.equal(Number(returnMovements[0].direction), 1);
   assert.ok(Number(returnMovements[0].unit_cost) > 0, "Posted return must retain historical stock cost");
