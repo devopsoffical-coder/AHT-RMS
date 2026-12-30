@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
-from django.test import SimpleTestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from .models import (
@@ -3948,3 +3948,51 @@ class PostedReturnCorrectionArithmeticTests(SimpleTestCase):
         ]
         ordered = order_stock_corrections(snapshots, "purchase")
         self.assertEqual([row["line_id"] for row in ordered], [1, 2])
+
+
+class InitialCompanySetupTests(TestCase):
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True)
+        response = self.client.get("/api/auth/csrf/")
+        self.assertEqual(response.status_code, 200)
+        self.csrf_token = self.client.cookies["csrftoken"].value
+        self.payload = {
+            "company_name": "AHT RMS Setup Test",
+            "first_name": "Test Admin",
+            "username": "aht_setup_test_admin",
+            "phone": "01000000000",
+            "tax_number": "",
+            "address": "Test Address",
+            "password": "Xy!8qR#2",
+            "password_confirm": "Xy!8qR#2",
+        }
+
+    def test_initial_setup_creates_company_and_admin_with_eight_character_password(self):
+        response = self.client.post(
+            "/api/auth/initial-setup/",
+            data=__import__("json").dumps(self.payload),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+        self.assertEqual(response.status_code, 201, response.content.decode())
+        self.assertTrue(response.json()["authenticated"])
+        from django.contrib.auth import get_user_model
+        user = get_user_model().objects.get(username="aht_setup_test_admin")
+        self.assertTrue(user.check_password("Xy!8qR#2"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT company_name FROM company_profile WHERE id = 1")
+            self.assertEqual(cursor.fetchone()[0], "AHT RMS Setup Test")
+
+    def test_initial_setup_rejects_seven_character_password_without_creating_admin(self):
+        from django.contrib.auth import get_user_model
+        self.payload["password"] = "Xy!8qR#"
+        self.payload["password_confirm"] = "Xy!8qR#"
+        response = self.client.post(
+            "/api/auth/initial-setup/",
+            data=__import__("json").dumps(self.payload),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("8", response.json()["error"])
+        self.assertFalse(get_user_model().objects.filter(username="aht_setup_test_admin").exists())
