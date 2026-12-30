@@ -56,8 +56,8 @@ def initial_setup(request):
 
     if not company_name or not username or not first_name:
         return JsonResponse({"error": "اسم الشركة واسم المستخدم والاسم الكامل حقول مطلوبة."}, status=400)
-    if not isinstance(password, str) or len(password) < 14 or password != password_confirm:
-        return JsonResponse({"error": "كلمة المرور يجب ألا تقل عن 14 حرفًا، ويجب أن يتطابق تأكيدها."}, status=400)
+    if not isinstance(password, str) or len(password) < 8 or password != password_confirm:
+        return JsonResponse({"error": "كلمة المرور يجب ألا تقل عن 8 أحرف، ويجب أن يتطابق تأكيدها."}, status=400)
 
     User = get_user_model()
     try:
