@@ -142,7 +142,24 @@ try {
   }
   await transition("احتساب الاستهلاك والمستحقات", "calculate", "calculated");
   await transition("اعتماد المرتجع", "approve", "approved");
+  const postingRequest = page.waitForRequest(request =>
+    request.url().includes(`/api/returns/${created.id}/post/`) && request.method() === "POST"
+  );
   const posted = await transition("ترحيل المرتجع", "post", "posted");
+  const postingData = (await postingRequest).postDataJSON();
+  assert.ok(postingData.idempotency_key, "Posting must supply an idempotency key");
+  const csrf = (await page.context().cookies()).find(cookie => cookie.name === "csrftoken")?.value;
+  assert.ok(csrf);
+  const retry = await page.request.post(base + `/api/returns/${created.id}/post/`, {
+    headers: { "X-CSRFToken": csrf, "Referer": base + "/" }, data: postingData,
+  });
+  assert.equal(retry.status(), 200, await retry.text());
+  assert.equal((await retry.json()).status, "posted");
+  const conflictingRetry = await page.request.post(base + `/api/returns/${created.id}/post/`, {
+    headers: { "X-CSRFToken": csrf, "Referer": base + "/" },
+    data: { idempotency_key: postingData.idempotency_key + "-different" },
+  });
+  assert.equal(conflictingRetry.status(), 400, await conflictingRetry.text());
   assert.equal(posted.lines[0].pieces[0].inspection_status, "accepted");
   // Verify the posted sales return generated exactly one inbound stock ledger row.
   const stockResponse = await page.request.get(base + `/api/stock/movements/?warehouse_id=${posted.warehouse_id}&item_id=${line.item_id}`);
