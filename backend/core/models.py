@@ -431,3 +431,90 @@ class ReturnPieceDetail(TimeStampedModel):
     class Meta:
         managed = False
         db_table = "return_piece_details"
+
+
+class HRDepartment(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "hr_departments"
+        ordering = ["name"]
+
+
+class HRJobTitle(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "hr_job_titles"
+        ordering = ["name"]
+
+
+class HREmployee(models.Model):
+    STATUS_CHOICES = [
+        ("active", "على رأس العمل"), ("on_leave", "إجازة"),
+        ("suspended", "موقوف"), ("terminated", "منتهي الخدمة"),
+    ]
+    CONTRACT_CHOICES = [
+        ("permanent", "دائم"), ("temporary", "مؤقت"),
+        ("daily", "يومية"), ("other", "أخرى"),
+    ]
+    employee_no = models.CharField(max_length=30, unique=True)
+    full_name = models.CharField(max_length=200)
+    national_id = models.CharField(max_length=30, blank=True, null=True, unique=True)
+    phone = models.CharField(max_length=40, blank=True, null=True)
+    email = models.EmailField(max_length=254, blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    hire_date = models.DateField()
+    employment_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
+    department = models.ForeignKey(HRDepartment, on_delete=models.PROTECT, db_column="department_id", blank=True, null=True)
+    job_title = models.ForeignKey(HRJobTitle, on_delete=models.PROTECT, db_column="job_title_id", blank=True, null=True)
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id", blank=True, null=True)
+    manager = models.ForeignKey("self", on_delete=models.PROTECT, db_column="manager_id", blank=True, null=True)
+    contract_type = models.CharField(max_length=20, choices=CONTRACT_CHOICES, default="permanent")
+    contract_start = models.DateField(blank=True, null=True)
+    contract_end = models.DateField(blank=True, null=True)
+    basic_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "hr_employees"
+        ordering = ["employee_no"]
+
+
+class HRWorkShift(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    ends_next_day = models.BooleanField(default=False)
+    grace_minutes = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "hr_work_shifts"
+        ordering = ["name"]
+
+    @property
+    def duration_minutes(self):
+        from datetime import datetime, timedelta
+        start = datetime.combine(datetime.today(), self.start_time)
+        end = datetime.combine(datetime.today(), self.end_time)
+        if self.ends_next_day:
+            end += timedelta(days=1)
+        return int((end - start).total_seconds() // 60)
