@@ -58,8 +58,10 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         current = ItemConsumptionRule.objects.create(item=item, effective_from=date(2026, 1, 1), is_active=True)
         tiers = [{"month_number": m, "value_type": "percent", "value": "10"} for m in range(1, 13)]
         factory = APIRequestFactory()
-        from unittest.mock import MagicMock
-        admin = MagicMock(is_authenticated=True, is_superuser=True, is_staff=True, pk=1)
+        from django.contrib.auth import get_user_model
+        admin = get_user_model().objects.create_superuser(
+            username=f"policy-admin-{uuid4().hex[:10]}", email="", password="test-password"
+        )
 
         def save(d):
             req = factory.post("/api/consumption-policies/", {
