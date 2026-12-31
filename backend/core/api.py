@@ -844,25 +844,34 @@ class ConsumptionPolicyAPIView(APIView):
             if set(normalized) != set(range(1, expected_months + 1)):
                 return _error("يجب إدخال جميع الشهور المطلوبة دون نقص.")
 
-            current = ItemConsumptionRule.objects.select_for_update().filter(
-                item=item, is_active=True
-            ).first()
-            if current and effective_from < current.effective_from:
-                return _error("تاريخ سريان السياسة الجديدة لا يمكن أن يسبق السياسة النشطة.")
-            if current and effective_from == current.effective_from:
-                rule = current
-                rule.effective_to = None
+            # Serialize policy changes for this item, including its first policy.
+            Item.objects.select_for_update().get(pk=item.pk)
+            rules = list(ItemConsumptionRule.objects.select_for_update().filter(
+                item=item
+            ).order_by("effective_from", "pk"))
+            rule = next((r for r in rules if r.effective_from == effective_from), None)
+            if rule:
                 rule.after_month_12_mode = "manual"
-                rule.save(update_fields=["effective_to", "after_month_12_mode"])
+                rule.save(update_fields=["after_month_12_mode"])
                 rule.tiers.all().delete()
             else:
-                if current:
-                    current.effective_to = effective_from - timedelta(days=1)
-                    current.is_active = False
-                    current.save(update_fields=["effective_to", "is_active"])
+                previous = next((r for r in reversed(rules) if r.effective_from < effective_from), None)
+                following = next((r for r in rules if r.effective_from > effective_from), None)
+                if previous:
+                    end = effective_from - timedelta(days=1)
+                    fields = []
+                    if previous.effective_to is None or previous.effective_to >= effective_from:
+                        previous.effective_to = end
+                        fields.append("effective_to")
+                    if not following and previous.is_active:
+                        previous.is_active = False
+                        fields.append("is_active")
+                    if fields:
+                        previous.save(update_fields=fields)
                 rule = ItemConsumptionRule.objects.create(
                     item=item, effective_from=effective_from,
-                    after_month_12_mode="manual", is_active=True,
+                    effective_to=following.effective_from - timedelta(days=1) if following else None,
+                    after_month_12_mode="manual", is_active=following is None,
                 )
             ItemConsumptionTier.objects.bulk_create([
                 ItemConsumptionTier(
