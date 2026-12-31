@@ -3284,7 +3284,8 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             "month_number": month, "value_type": "percent", "value": "10.0000"
         } for month in range(1, 13)]
         first = self.client.post("/api/consumption-policies/", {
-            "item_id": self.item.pk, "effective_from": "2026-01-01", "tiers": tiers,
+            "item_id": self.item.pk, "effective_from": "2026-01-01",
+            "effective_to": "2026-02-28", "tiers": tiers,
         }, format="json")
         self.assertEqual(first.status_code, 201, first.data)
         first_rule = ItemConsumptionRule.objects.get(pk=first.data["id"])
