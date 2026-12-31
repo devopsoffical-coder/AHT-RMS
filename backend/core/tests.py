@@ -50,7 +50,7 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
     reset_sequences = True
 
     def test_policy_accepts_date_ten_years_before_active_policy(self):
-        from rest_framework.test import APIRequestFactory
+        from rest_framework.test import APIRequestFactory, force_authenticate
         from .api import ConsumptionPolicyAPIView
 
         unit = Unit.objects.create(code=f"POL-{uuid4().hex[:10]}", name="Policy unit")
@@ -58,11 +58,14 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
         current = ItemConsumptionRule.objects.create(item=item, effective_from=date(2026, 1, 1), is_active=True)
         tiers = [{"month_number": m, "value_type": "percent", "value": "10"} for m in range(1, 13)]
         factory = APIRequestFactory()
+        from unittest.mock import MagicMock
+        admin = MagicMock(is_authenticated=True, is_superuser=True, is_staff=True, pk=1)
 
         def save(d):
             req = factory.post("/api/consumption-policies/", {
                 "item_id": item.pk, "effective_from": d, "tiers": tiers,
             }, format="json")
+            force_authenticate(req, user=admin)
             return ConsumptionPolicyAPIView.as_view()(req)
 
         response = save("2016-01-01")
