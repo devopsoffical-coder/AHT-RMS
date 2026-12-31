@@ -30,7 +30,7 @@ type CustomerCreditMovement = { id: number; created_at: string | null; transacti
 type Supplier = { id: number; code: string; name: string; phone: string | null };
 type Item = { id: number; code: string; name: string; model?: string; unit_id: number; default_sale_price?: string | null; default_cost_price?: string | null; supplier_ids?: number[] };
 type PolicyTier = { month_number: number; value_type: "percent" | "fixed"; value: string };
-type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[] };
+type Policy = { id: number; item_id: number; item_code: string; item_name: string; item_model?: string; effective_from: string; effective_to: string | null; is_active: boolean; tiers: PolicyTier[]; history: { at: string; user: string | null; before: unknown; after: unknown }[] };
 type ReturnLine = { source_invoice_id?: number | null; external_invoice_no?: string | null; original_invoice_date?: string | null; pieces?: { id: number; piece_code: string; source_piece_code?: string | null; production_date: string | null; supplier_id: number | null; supplier_name: string | null; consumption_date_basis?: string; consumption_amount?: string | null; inspection_status: string; rejection_reason: string | null }[]; id: number; item_id: number; item_name: string; item_model?: string; item_code: string; original_unit_price: string; original_unit_cost: string | null; source_customer_return_line_id?: number; requested_quantity: string; accepted_quantity: string; rejected_quantity: string; rejection_reason: string | null; calculation: null | { accepted_gross: string; consumption_amount: string; customer_due: string; applied_tier: number | null; elapsed_months: number; consumption_type: string | null; consumption_rate_or_unit: string; invoice_date_snapshot: string; calculation_date: string; manual_reason: string | null } };
 type ReturnDetail = { id: number; return_no: string; return_type: string; status: string; request_date: string; original_invoice_no: string; original_invoice_date?: string | null; no_invoice_reason?: string | null; notes?: string | null; warehouse_id: number; supplier_id?: number | null; lines: ReturnLine[] };
 type PostedPieceAddDraft = { status: "accepted" | "rejected"; reason: string; production_date: string; consumption_date_basis: "invoice" | "production"; manual_consumption_amount: string; manual_reason: string; source_customer_piece_id: string; supplier_id: string };
@@ -137,7 +137,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   const [items, setItems] = useState<Item[]>([]);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [policyItemId, setPolicyItemId] = useState("");
-  const [policyEffectiveFrom, setPolicyEffectiveFrom] = useState(localDate());
+  const [policyEffectiveFrom, setPolicyEffectiveFrom] = useState("");
+  const [policyEffectiveTo, setPolicyEffectiveTo] = useState("");
+  const [policyEditId, setPolicyEditId] = useState<number | null>(null);
   const [policyTiers, setPolicyTiers] = useState<PolicyTier[]>(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent", value: "0" })));
   const [creditCustomerId, setCreditCustomerId] = useState("");
   const [creditSupplierId, setCreditSupplierId] = useState("");
@@ -637,32 +639,28 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     });
   };
 
-  const selectPolicyItem = (id: string) => {
-    setPolicyItemId(id);
-    const active = policies.find(p => p.item_id === Number(id) && p.is_active);
-    if (active) {
-      setPolicyEffectiveFrom(active.effective_from);
-      setPolicyTiers(Array.from({ length: 12 }, (_, i) => active.tiers.find(t => t.month_number === i + 1) || {
-        month_number: i + 1, value_type: "percent" as const, value: "0"
-      }));
-    } else {
-      setPolicyEffectiveFrom(localDate());
-      setPolicyTiers(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent" as const, value: "0" })));
-    }
+  const editPolicy = (policy: Policy) => {
+    setPolicyItemId(String(policy.item_id));
+    setPolicyEditId(policy.id);
+    setPolicyEffectiveFrom(policy.effective_from);
+    setPolicyEffectiveTo(policy.effective_to || "");
+    setPolicyTiers(Array.from({ length: 12 }, (_, i) => policy.tiers.find(t => t.month_number === i + 1) || { month_number: i + 1, value_type: "percent" as const, value: "0" }));
   };
-
+  const selectPolicyItem = (id: string) => {
+    setPolicyItemId(id); setPolicyEditId(null); setPolicyEffectiveFrom(""); setPolicyEffectiveTo("");
+    setPolicyTiers(Array.from({ length: 12 }, (_, i) => ({ month_number: i + 1, value_type: "percent" as const, value: "0" })));
+  };
   const savePolicy = async () => {
-    if (!policyItemId) { setError("اختر الصنف أولاً."); return; }
+    if (!policyItemId || !policyEffectiveFrom) { setError("اختر الصنف وتاريخ البداية."); return; }
+    if (policyEffectiveTo && policyEffectiveTo < policyEffectiveFrom) { setError("تاريخ النهاية قبل تاريخ البداية."); return; }
     setBusy(true); setError(""); setNotice("");
     try {
       await api("/api/consumption-policies/", { method: "POST", body: JSON.stringify({
-        item_id: Number(policyItemId), effective_from: policyEffectiveFrom, tiers: policyTiers
+        item_id: Number(policyItemId), policy_id: policyEditId, effective_from: policyEffectiveFrom, effective_to: policyEffectiveTo || null, tiers: policyTiers
       }) });
-      setNotice("تم حفظ سياسة الاستهلاك. تم الاحتفاظ بالنسخ السابقة للمرتجعات التاريخية.");
       const updated = await api<Policy[]>("/api/consumption-policies/");
-      setPolicies(updated);
-      const active = updated.find(p => p.item_id === Number(policyItemId) && p.is_active);
-      if (active) setPolicyEffectiveFrom(active.effective_from);
+      setPolicies(updated); selectPolicyItem(policyItemId);
+      setNotice("تم حفظ السياسة وتسجيل تاريخ ووقت التعديل.");
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ سياسة الاستهلاك."); }
     finally { setBusy(false); }
   };
@@ -1098,18 +1096,20 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="panel-head"><div><span className="eyebrow">CONSUMPTION POLICY</span><h2>سياسة استهلاك الأصناف</h2><p>12 شريحة مستقلة؛ يمكن تحديد كل شهر كنسبة مئوية أو مبلغ ثابت للوحدة.</p></div></div>
             <div className="form-grid">
               <label>الصنف<select value={policyItemId} onChange={e => selectPolicyItem(e.target.value)}><option value="">اختر الصنف</option>{items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}{item.model ? ` · ${item.model}` : ""}</option>)}</select></label>
-              <label>تاريخ سريان السياسة<input type="date" value={policyEffectiveFrom} onChange={e => setPolicyEffectiveFrom(e.target.value)}/></label>
+              <label>من تاريخ<input type="date" value={policyEffectiveFrom} onChange={e => setPolicyEffectiveFrom(e.target.value)}/></label>
+              <label>إلى تاريخ (فارغ لنهاية مفتوحة)<input type="date" value={policyEffectiveTo} onChange={e => setPolicyEffectiveTo(e.target.value)}/></label>
+              <button type="button" onClick={() => selectPolicyItem(policyItemId)}>سياسة جديدة</button>
             </div>
             {policyItemId && <div className="table-wrap"><table><thead><tr><th>الشهر</th><th>نوع الاستهلاك</th><th>القيمة</th></tr></thead><tbody>
               {policyTiers.map((tier, index) => <tr key={tier.month_number}><td>الشهر {tier.month_number}</td><td><select value={tier.value_type} onChange={e => setPolicyTiers(p => p.map((x, i) => i === index ? { ...x, value_type: e.target.value as "percent" | "fixed" } : x))}><option value="percent">نسبة مئوية %</option><option value="fixed">مبلغ ثابت لكل وحدة</option></select></td><td><input type="number" min="0" max={tier.value_type === "percent" ? 100 : undefined} step="0.0001" value={tier.value} onChange={e => setPolicyTiers(p => p.map((x, i) => i === index ? { ...x, value: e.target.value } : x))}/></td></tr>)}
             </tbody></table></div>}
             <p className="policy-note">بعد مرور أكثر من 12 شهرًا، يطلب النظام إدخال الاستهلاك يدويًا مع السبب. حفظ سياسة بتاريخ السريان نفسه يحدّث السياسة الحالية؛ أما التاريخ الأحدث فينشئ إصدارًا جديدًا ويحفظ تاريخ السياسة السابقة.</p>
             {notice && <div className="notice">{notice}</div>}
-            <button className="primary" disabled={busy || !policyItemId} onClick={() => void savePolicy()}>حفظ سياسة الاستهلاك</button>
+            <button className="primary" disabled={busy || !policyItemId} onClick={() => void savePolicy()}>{policyEditId ? "حفظ التعديلات" : "حفظ سياسة الاستهلاك"}</button>
             <h3>سجل السياسات</h3>
-            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>من تاريخ</th><th>حتى تاريخ</th><th>الحالة</th><th>الشرائح</th></tr></thead><tbody>
-              {policies.map(p => <tr key={p.id}><td>{p.item_code} · {p.item_name}</td><td>{p.effective_from}</td><td>{p.effective_to || "مفتوحة"}</td><td><span className="status">{p.is_active ? "نشطة" : "تاريخية"}</span></td><td>{p.tiers.length}/12</td></tr>)}
-              {!policies.length && <tr><td colSpan={5} className="empty">لا توجد سياسات استهلاك مسجلة.</td></tr>}
+            <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>من تاريخ</th><th>حتى تاريخ</th><th>الحالة</th><th>الشرائح</th><th>آخر تعديل</th><th>المستخدم</th><th>الإجراء</th></tr></thead><tbody>
+              {policies.map(p => <tr key={p.id}><td>{p.item_code} · {p.item_name}</td><td>{p.effective_from}</td><td>{p.effective_to || "مفتوحة"}</td><td><span className="status">{p.is_active ? "الأحدث" : "تاريخية"}</span></td><td>{p.tiers.length}/12</td><td>{p.history?.[0]?.at ? new Date(p.history[0].at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" }) : "غير مسجل"}</td><td>{p.history?.[0]?.user || "غير مسجل"}</td><td><button type="button" onClick={() => editPolicy(p)}>تعديل</button><details><summary>سجل التعديلات</summary>{p.history?.map((h, i) => <div key={i}><div>{new Date(h.at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })} — {h.user || "غير مسجل"}</div><pre>{JSON.stringify({ before: h.before, after: h.after }, null, 2)}</pre></div>)}</details></td></tr>)}
+              {!policies.length && <tr><td colSpan={8} className="empty">لا توجد سياسات استهلاك مسجلة.</td></tr>}
             </tbody></table></div>
           </section>
         ) : tab === "stock" ? (

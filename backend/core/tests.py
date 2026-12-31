@@ -63,33 +63,49 @@ class PostgreSQLSchemaSmokeTests(TransactionTestCase):
             username=f"policy-admin-{uuid4().hex[:10]}", email="", password="test-password"
         )
 
-        def save(d):
+        def save(d, end=None, policy_id=None):
             req = factory.post("/api/consumption-policies/", {
-                "item_id": item.pk, "effective_from": d, "tiers": tiers,
+                "item_id": item.pk, "effective_from": d, "effective_to": end, "policy_id": policy_id, "tiers": tiers,
             }, format="json")
             force_authenticate(req, user=admin)
             return ConsumptionPolicyAPIView.as_view()(req)
 
-        response = save("2016-01-01")
+        response = save("2016-01-01", "2019-12-31")
         self.assertEqual(response.status_code, 201, response.data)
         historical = ItemConsumptionRule.objects.get(pk=response.data["id"])
-        self.assertEqual(historical.effective_to, date(2025, 12, 31))
+        self.assertEqual(historical.effective_to, date(2019, 12, 31))
         self.assertFalse(historical.is_active)
         current.refresh_from_db()
         self.assertTrue(current.is_active)
-        self.assertIsNone(current.effective_to)
-        response = save("2020-01-01")
+        response = save("2019-12-31", "2020-12-31")
+        self.assertEqual(response.status_code, 400, response.data)
+        response = save("2020-01-01", "2025-12-31")
         self.assertEqual(response.status_code, 201, response.data)
-        historical.refresh_from_db()
-        self.assertEqual(historical.effective_to, date(2019, 12, 31))
         middle = ItemConsumptionRule.objects.get(pk=response.data["id"])
-        self.assertEqual(middle.effective_to, date(2025, 12, 31))
-        response = save("2016-01-01")
+        response = save("2016-01-01", "2019-12-31", historical.pk)
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["id"], historical.pk)
+        response = save("2016-01-01", "2026-01-01", historical.pk)
+        self.assertEqual(response.status_code, 400, response.data)
+        response = save("2016-01-01", "2015-12-31", historical.pk)
+        self.assertEqual(response.status_code, 400, response.data)
         historical.refresh_from_db()
         self.assertEqual(historical.effective_to, date(2019, 12, 31))
+        middle.refresh_from_db()
+        self.assertEqual(middle.effective_to, date(2025, 12, 31))
         self.assertEqual(ItemConsumptionRule.objects.filter(item=item, is_active=True).count(), 1)
+        from .models import AuditLog
+        logs = AuditLog.objects.filter(entity_type="consumption_policy", entity_id=historical.pk).order_by("created_at")
+        self.assertEqual(logs.count(), 2)
+        self.assertIsNone(logs.first().details["before"])
+        self.assertEqual(logs.last().details["actor"], admin.username)
+        self.assertEqual(logs.last().details["before"]["effective_to"], "2019-12-31")
+        req = factory.get("/api/consumption-policies/")
+        force_authenticate(req, user=admin)
+        response = ConsumptionPolicyAPIView.as_view()(req)
+        row = next(x for x in response.data if x["id"] == historical.pk)
+        self.assertEqual(len(row["history"]), 2)
+        self.assertEqual(row["history"][0]["user"], admin.username)
 
     def test_expected_schema_tables_and_views_exist(self):
         with connection.cursor() as cursor:
@@ -3268,7 +3284,8 @@ class ReturnApiIntegrationTests(PostgreSQLSchemaSmokeTests):
             "month_number": month, "value_type": "percent", "value": "10.0000"
         } for month in range(1, 13)]
         first = self.client.post("/api/consumption-policies/", {
-            "item_id": self.item.pk, "effective_from": "2026-01-01", "tiers": tiers,
+            "item_id": self.item.pk, "effective_from": "2026-01-01",
+            "effective_to": "2026-02-28", "tiers": tiers,
         }, format="json")
         self.assertEqual(first.status_code, 201, first.data)
         first_rule = ItemConsumptionRule.objects.get(pk=first.data["id"])
