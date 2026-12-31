@@ -1,0 +1,193 @@
+"""Human resources foundation API: employee registry and shift definitions."""
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import HRDepartment, HREmployee, HRJobTitle, HRWorkShift
+
+
+def _hr_error(message, status=400):
+    return Response({"error": message}, status=status)
+
+
+def _hr_access(request):
+    # HR master-data access is restricted to administrators until granular HR roles
+    # are introduced with the complete attendance/payroll workflows.
+    return bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+
+
+def _employee_payload(employee):
+    return {
+        "id": employee.id, "employee_no": employee.employee_no,
+        "full_name": employee.full_name, "national_id": employee.national_id or "",
+        "phone": employee.phone or "", "email": employee.email or "",
+        "address": employee.address or "", "hire_date": employee.hire_date.isoformat(),
+        "employment_status": employee.employment_status,
+        "department_id": employee.department_id, "department_name": employee.department.name if employee.department_id else "",
+        "job_title_id": employee.job_title_id, "job_title_name": employee.job_title.name if employee.job_title_id else "",
+        "branch_id": employee.branch_id, "manager_id": employee.manager_id,
+        "contract_type": employee.contract_type,
+        "contract_start": employee.contract_start.isoformat() if employee.contract_start else "",
+        "contract_end": employee.contract_end.isoformat() if employee.contract_end else "",
+        "basic_salary": str(employee.basic_salary), "notes": employee.notes or "",
+        "created_at": employee.created_at.isoformat(), "updated_at": employee.updated_at.isoformat(),
+    }
+
+
+class HREmployeesAPIView(APIView):
+    def get(self, request):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        rows = HREmployee.objects.select_related("department", "job_title").all()
+        status = request.query_params.get("status")
+        if status:
+            rows = rows.filter(employment_status=status)
+        query = request.query_params.get("q", "").strip()
+        if query:
+            rows = rows.filter(Q(employee_no__icontains=query) | Q(full_name__icontains=query) | Q(phone__icontains=query))
+        return Response([_employee_payload(row) for row in rows[:1000]])
+
+    def post(self, request):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        data = request.data
+        name = str(data.get("full_name", "")).strip()
+        if not name:
+            return _hr_error("اسم الموظف مطلوب.")
+        try:
+            hire_date = date.fromisoformat(str(data.get("hire_date", "")))
+            salary = Decimal(str(data.get("basic_salary", "0")))
+            if not salary.is_finite() or salary < 0:
+                raise ValueError
+            with transaction.atomic():
+                employee = HREmployee.objects.create(
+                    employee_no="PENDING", full_name=name,
+                    national_id=(str(data.get("national_id", "")).strip() or None),
+                    phone=(str(data.get("phone", "")).strip() or None),
+                    email=(str(data.get("email", "")).strip() or None),
+                    address=str(data.get("address", "")).strip(),
+                    hire_date=hire_date,
+                    employment_status=data.get("employment_status", "active"),
+                    department_id=data.get("department_id") or None,
+                    job_title_id=data.get("job_title_id") or None,
+                    branch_id=data.get("branch_id") or None,
+                    manager_id=data.get("manager_id") or None,
+                    contract_type=data.get("contract_type", "permanent"),
+                    contract_start=data.get("contract_start") or None,
+                    contract_end=data.get("contract_end") or None,
+                    basic_salary=salary, notes=str(data.get("notes", "")).strip(),
+                )
+                employee.employee_no = f"EMP-{employee.pk:06d}"
+                employee.save(update_fields=["employee_no"])
+            return Response(_employee_payload(employee), status=201)
+        except (ValueError, InvalidOperation, TypeError):
+            return _hr_error("تحقق من تاريخ التعيين والمرتب والبيانات المدخلة.")
+        except IntegrityError:
+            return _hr_error("الرقم القومي مكرر أو توجد بيانات مرتبطة غير صحيحة.")
+
+
+class HREmployeeDetailAPIView(APIView):
+    def patch(self, request, employee_id):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        try:
+            employee = HREmployee.objects.get(pk=employee_id)
+        except HREmployee.DoesNotExist:
+            return _hr_error("الموظف غير موجود.", 404)
+        data = request.data
+        allowed = {
+            "full_name": str, "national_id": str, "phone": str, "email": str,
+            "address": str, "employment_status": str, "contract_type": str, "notes": str,
+        }
+        for field, converter in allowed.items():
+            if field in data:
+                value = converter(data[field]).strip()
+                setattr(employee, field, value or None if field in {"national_id", "phone", "email"} else value)
+        for field in ("department_id", "job_title_id", "branch_id", "manager_id"):
+            if field in data:
+                setattr(employee, field.replace("_id", "_id"), data[field] or None)
+        for field in ("hire_date", "contract_start", "contract_end"):
+            if field in data:
+                try:
+                    setattr(employee, field, date.fromisoformat(data[field]) if data[field] else None)
+                except (TypeError, ValueError):
+                    return _hr_error(f"قيمة {field} غير صحيحة.")
+        if "basic_salary" in data:
+            try:
+                salary = Decimal(str(data["basic_salary"]))
+                if not salary.is_finite() or salary < 0:
+                    raise ValueError
+                employee.basic_salary = salary
+            except (ValueError, InvalidOperation):
+                return _hr_error("المرتب الأساسي يجب أن يكون رقمًا موجبًا أو صفرًا.")
+        if not employee.full_name or (employee.contract_start and employee.contract_end and employee.contract_end < employee.contract_start):
+            return _hr_error("تحقق من اسم الموظف وتواريخ العقد.")
+        try:
+            employee.save()
+        except IntegrityError:
+            return _hr_error("الرقم القومي مكرر أو توجد بيانات مرتبطة غير صحيحة.")
+        return Response(_employee_payload(employee))
+
+
+class HRLookupsAPIView(APIView):
+    def get(self, request, kind):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        models = {"departments": HRDepartment, "job-titles": HRJobTitle, "shifts": HRWorkShift}
+        model = models.get(kind)
+        if model is None:
+            return _hr_error("نوع البيانات غير صحيح.", 404)
+        rows = model.objects.filter(is_active=True)
+        if kind == "shifts":
+            return Response([{
+                "id": row.id, "code": row.code, "name": row.name,
+                "start_time": row.start_time.strftime("%H:%M"),
+                "end_time": row.end_time.strftime("%H:%M"),
+                "ends_next_day": row.ends_next_day,
+                "duration_minutes": row.duration_minutes,
+                "grace_minutes": row.grace_minutes,
+            } for row in rows])
+        return Response([{"id": row.id, "code": row.code, "name": row.name} for row in rows])
+
+    def post(self, request, kind):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        data = request.data
+        code, name = str(data.get("code", "")).strip(), str(data.get("name", "")).strip()
+        if not code or not name:
+            return _hr_error("الكود والاسم مطلوبان.")
+        try:
+            if kind == "departments":
+                row = HRDepartment.objects.create(code=code, name=name)
+                result = {"id": row.id, "code": row.code, "name": row.name}
+            elif kind == "job-titles":
+                row = HRJobTitle.objects.create(code=code, name=name)
+                result = {"id": row.id, "code": row.code, "name": row.name}
+            elif kind == "shifts":
+                from datetime import time
+                start = time.fromisoformat(str(data.get("start_time", "")))
+                end = time.fromisoformat(str(data.get("end_time", "")))
+                overnight = data.get("ends_next_day") is True
+                grace = int(data.get("grace_minutes", 0))
+                if grace < 0 or grace > 360 or (overnight and end > start) or (not overnight and end <= start):
+                    return _hr_error("راجع توقيت بداية ونهاية الوردية وخيار امتدادها لليوم التالي.")
+                row = HRWorkShift.objects.create(
+                    code=code, name=name, start_time=start, end_time=end,
+                    ends_next_day=overnight, grace_minutes=grace,
+                )
+                result = {"id": row.id, "code": row.code, "name": row.name,
+                          "start_time": start.strftime("%H:%M"), "end_time": end.strftime("%H:%M"),
+                          "ends_next_day": overnight, "duration_minutes": row.duration_minutes,
+                          "grace_minutes": grace}
+            else:
+                return _hr_error("نوع البيانات غير صحيح.", 404)
+            return Response(result, status=201)
+        except (ValueError, TypeError):
+            return _hr_error("صيغة الوقت أو فترة السماح غير صحيحة.")
+        except IntegrityError:
+            return _hr_error("الكود مستخدم بالفعل.")
