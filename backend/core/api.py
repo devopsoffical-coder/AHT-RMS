@@ -806,6 +806,10 @@ class ConsumptionPolicyAPIView(APIView):
     permission_classes = [RMSRolePermission]
 
     def get(self, request):
+        logs = AuditLog.objects.filter(entity_type="consumption_policy").order_by("-created_at")
+        history = {}
+        for log in logs:
+            history.setdefault(log.entity_id, []).append({"at": log.created_at.isoformat(), "user": log.details.get("actor"), "before": log.details.get("before"), "after": {"effective_from": log.details.get("effective_from"), "effective_to": log.details.get("effective_to"), "tiers": log.details.get("tiers")}})
         rows = ItemConsumptionRule.objects.select_related("item").prefetch_related("tiers").order_by(
             "item__name", "-effective_from"
         )
@@ -813,7 +817,7 @@ class ConsumptionPolicyAPIView(APIView):
             "id": rule.pk, "item_id": rule.item_id, "item_code": rule.item.code,
             "item_name": rule.item.name, "item_model": rule.item.model, "effective_from": rule.effective_from.isoformat(),
             "effective_to": rule.effective_to.isoformat() if rule.effective_to else None,
-            "is_active": rule.is_active,
+            "is_active": rule.is_active, "history": history.get(rule.pk, []),
             "tiers": [{
                 "month_number": tier.month_number, "value_type": tier.value_type,
                 "value": str(tier.value),
@@ -844,35 +848,39 @@ class ConsumptionPolicyAPIView(APIView):
             if set(normalized) != set(range(1, expected_months + 1)):
                 return _error("يجب إدخال جميع الشهور المطلوبة دون نقص.")
 
-            # Serialize policy changes for this item, including its first policy.
+            raw_to = request.data.get("effective_to")
+            effective_to = date.fromisoformat(str(raw_to)) if raw_to else None
+            if effective_to and effective_to < effective_from:
+                return _error("تاريخ النهاية لا يمكن أن يسبق تاريخ البداية.")
             Item.objects.select_for_update().get(pk=item.pk)
-            rules = list(ItemConsumptionRule.objects.select_for_update().filter(
-                item=item
-            ).order_by("effective_from", "pk"))
-            rule = next((r for r in rules if r.effective_from == effective_from), None)
+            rules = list(ItemConsumptionRule.objects.select_for_update().filter(item=item).order_by("effective_from", "pk"))
+            policy_id = request.data.get("policy_id")
+            rule = next((r for r in rules if str(r.pk) == str(policy_id)), None) if policy_id else None
+            if policy_id and not rule:
+                return _error("السياسة غير موجودة لهذا الصنف.", 404)
+            if not policy_id:
+                rule = next((r for r in rules if r.effective_from == effective_from), None)
+            for other in rules:
+                if other.pk == (rule.pk if rule else None):
+                    continue
+                if (other.effective_to is None or other.effective_to >= effective_from) and (effective_to is None or other.effective_from <= effective_to):
+                    return _error("فترة السياسة تتداخل مع سياسة أخرى لنفس الصنف.")
+            before = None
             if rule:
+                before = {"effective_from": rule.effective_from.isoformat(), "effective_to": rule.effective_to.isoformat() if rule.effective_to else None, "tiers": [{"month_number": t.month_number, "value_type": t.value_type, "value": str(t.value)} for t in rule.tiers.all()]}
+                rule.effective_from = effective_from
+                rule.effective_to = effective_to
                 rule.after_month_12_mode = "manual"
-                rule.save(update_fields=["after_month_12_mode"])
+                rule.is_active = False
+                rule.save(update_fields=["effective_from", "effective_to", "after_month_12_mode", "is_active"])
                 rule.tiers.all().delete()
             else:
-                previous = next((r for r in reversed(rules) if r.effective_from < effective_from), None)
-                following = next((r for r in rules if r.effective_from > effective_from), None)
-                if previous:
-                    end = effective_from - timedelta(days=1)
-                    fields = []
-                    if previous.effective_to is None or previous.effective_to >= effective_from:
-                        previous.effective_to = end
-                        fields.append("effective_to")
-                    if not following and previous.is_active:
-                        previous.is_active = False
-                        fields.append("is_active")
-                    if fields:
-                        previous.save(update_fields=fields)
-                rule = ItemConsumptionRule.objects.create(
-                    item=item, effective_from=effective_from,
-                    effective_to=following.effective_from - timedelta(days=1) if following else None,
-                    after_month_12_mode="manual", is_active=following is None,
-                )
+                rule = ItemConsumptionRule.objects.create(item=item, effective_from=effective_from, effective_to=effective_to, after_month_12_mode="manual", is_active=False)
+            ItemConsumptionRule.objects.filter(item=item, is_active=True).update(is_active=False)
+            latest = ItemConsumptionRule.objects.filter(item=item).order_by("-effective_from", "-pk").first()
+            latest.is_active = True
+            latest.save(update_fields=["is_active"])
+            rule.refresh_from_db()
             ItemConsumptionTier.objects.bulk_create([
                 ItemConsumptionTier(
                     rule=rule, month_number=month, value_type=value_type, value=value
@@ -886,6 +894,9 @@ class ConsumptionPolicyAPIView(APIView):
                 details={
                     "item_id": item.pk,
                     "effective_from": effective_from.isoformat(),
+                    "effective_to": effective_to.isoformat() if effective_to else None,
+                    "before": before,
+                    "actor": request.user.get_username() if request.user.is_authenticated else None,
                     "tiers": [{
                         "month_number": month,
                         "value_type": value_type,
