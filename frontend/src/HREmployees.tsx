@@ -41,7 +41,7 @@ export default function HREmployees() {
     contract_start: "", contract_end: "", basic_salary: "0", notes: "" };
   const [form, setForm] = useState(blank);
   const load = useCallback(async () => {
-    const [employees, depts, titles] = await Promise.all([
+    const [employees, depts, titles, shiftRows] = await Promise.all([
       request<Employee[]>("/api/hr/employees/"),
       request<Lookup[]>("/api/hr/lookups/departments/"),
       request<Lookup[]>("/api/hr/lookups/job-titles/"),
