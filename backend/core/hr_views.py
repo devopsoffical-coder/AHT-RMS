@@ -1,5 +1,5 @@
 """Human resources foundation API: employee registry and shift definitions."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -320,6 +320,18 @@ class HRAttendanceAPIView(APIView):
                 record = HRAttendanceRecord.objects.select_for_update().filter(
                     employee=employee, shift=shift, work_date=work_date
                 ).first()
+                # If the operator opens today's screen after midnight, an overnight
+                # shift may still belong to yesterday's work_date.
+                local_now = timezone.localtime(now)
+                if (
+                    not record and shift.ends_next_day
+                    and local_now.date() == work_date
+                    and local_now.time() <= shift.end_time
+                ):
+                    previous_work_date = work_date - timedelta(days=1)
+                    record = HRAttendanceRecord.objects.select_for_update().filter(
+                        employee=employee, shift=shift, work_date=previous_work_date
+                    ).first()
                 if not record or not record.check_in_at:
                     return _hr_error("لا يمكن تسجيل الانصراف قبل تسجيل الحضور.", 409)
                 if record.check_out_at:
