@@ -205,7 +205,7 @@ class HRLeavesAPIView(APIView):
             if end < start:
                 raise ValueError
             paid = data.get("paid", True)
-            if not isinstance(paid, bool):
+            if not isinstance(paid, bool) or (kind == "unpaid" and paid):
                 raise ValueError
             row = HRLeaveRequest.objects.create(employee=employee, leave_type=kind, start_date=start,
                 end_date=end, paid=paid, reason=str(data.get("reason", "")).strip() or None,
