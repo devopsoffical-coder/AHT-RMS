@@ -492,6 +492,35 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(duplicate.status_code, 409, duplicate.data)
 
+        warning = self.client.post("/api/hr/penalties/", {
+            "employee_id": employee.data["id"], "penalty_date": "2027-06-11",
+            "penalty_type": "warning", "amount": "0",
+            "reason": "إنذار لا يخصم من المرتب",
+        }, format="json")
+        self.assertEqual(warning.status_code, 201, warning.data)
+        self.client.post(f"/api/hr/penalties/{warning.data['id']}/action/", {
+            "action": "approve",
+        }, format="json")
+        warning_apply = self.client.post(f"/api/hr/penalties/{warning.data['id']}/action/", {
+            "action": "apply", "period_id": period.data["id"],
+        }, format="json")
+        self.assertEqual(warning_apply.status_code, 409, warning_apply.data)
+
+        excessive = self.client.post("/api/hr/penalties/", {
+            "employee_id": employee.data["id"], "penalty_date": "2027-06-12",
+            "penalty_type": "deduction", "amount": "6000",
+            "reason": "خصم يتجاوز صافي المرتب",
+        }, format="json")
+        self.assertEqual(excessive.status_code, 201, excessive.data)
+        self.client.post(f"/api/hr/penalties/{excessive.data['id']}/action/", {
+            "action": "approve",
+        }, format="json")
+        excessive_apply = self.client.post(f"/api/hr/penalties/{excessive.data['id']}/action/", {
+            "action": "apply", "period_id": period.data["id"],
+        }, format="json")
+        self.assertEqual(excessive_apply.status_code, 400, excessive_apply.data)
+        self.assertEqual(excessive_apply.data["error"], "قيمة الجزاء تجعل صافي المرتب سالبًا؛ راجع بند المرتب أولًا.")
+
     def test_leave_requests_reject_paid_unpaid_type_and_prevent_overlapping_approvals(self):
         employee = self.client.post("/api/hr/employees/", {
             "full_name": "موظف اختبار الإجازات", "hire_date": "2026-12-01",
