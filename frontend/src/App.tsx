@@ -815,7 +815,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   return (
     <main className="shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
+        <div className="brand"><span className="brand-mark">A</span><div><strong>AHT Trading</strong><small>Trading & Management</small></div></div>
         <nav>
           {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>}
           <button
@@ -856,7 +856,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : tab === "hr-employees" ? "ملفات الموظفين" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT TRADING</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : tab === "hr-employees" ? "ملفات الموظفين" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
@@ -1246,7 +1246,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           </section>
         ) : (
           <>
-            <section className="welcome"><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h2>إدارة المرتجعات بوضوح وتحكم كامل</h2><p>تابع طلبات المرتجعات والفحص والمبالغ المستحقة وأرصدة العملاء من مكان واحد.</p></div><div className="welcome-icon">↩</div></section>
+            <section className="welcome"><div><span className="eyebrow">AHT TRADING</span><h2>إدارة المرتجعات بوضوح وتحكم كامل</h2><p>تابع طلبات المرتجعات والفحص والمبالغ المستحقة وأرصدة العملاء من مكان واحد.</p></div><div className="welcome-icon">↩</div></section>
             <div className="section-title"><h3>نظرة عامة</h3><button className="secondary" onClick={() => void refresh()}>تحديث البيانات ↻</button></div>
             <div className="stats">
               <article><span>طلبات مرتجعات جديدة</span><strong>{summary?.received_returns ?? "—"}</strong><small>بانتظار الفحص</small></article>
@@ -1258,7 +1258,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="section-title"><h3>الإجراءات السريعة</h3></div><div className="quick-actions"><button onClick={() => { setTab("returns"); setNewOpen(true); }}>＋ استلام طلب مرتجع</button><button onClick={() => setTab("returns")}>⌕ متابعة طلبات المرتجعات</button></div>
           </>
         )}
-        <footer>© AHT — Ali Hany Technology <span>نسخة محلية مستقلة · البيانات من PostgreSQL</span></footer>
+        <footer>© AHT Trading — Ali Hany Technology <span>نسخة محلية مستقلة · البيانات من PostgreSQL</span></footer>
       </section>
     </main>
   );
@@ -1315,7 +1315,7 @@ function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
       <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
-          <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT RMS</h1>
+          <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT Trading</h1>
           <p style={{ margin: 0, color: "#64748b" }}>أنشئ بيانات الشركة وحساب مدير النظام للبدء.</p>
         </div>
         <h3 style={{ margin: "8px 0 0", color: "#14213d" }}>بيانات الشركة</h3>
@@ -1401,7 +1401,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
       <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
         <div style={{ textAlign: "center", marginBottom: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
-          <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT RMS</h1>
+          <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT Trading</h1>
           <p style={{ margin: 0, color: "#64748b" }}>سجّل الدخول للمتابعة إلى نظام إدارة المرتجعات</p>
         </div>
         <label style={{ display: "grid", gap: 7, color: "#24324a", fontWeight: 700 }}>
