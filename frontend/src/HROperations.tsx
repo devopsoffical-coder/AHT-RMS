@@ -5,6 +5,7 @@ type Advance = { id: number; employee_id: number; employee_no: string; employee_
 type Penalty = { id: number; employee_id: number; employee_no: string; employee_name: string; penalty_date: string; penalty_type: string; reason: string; amount: string; status: string };
 type Leave = { id: number; employee_id: number; employee_no: string; employee_name: string; leave_type: string; start_date: string; end_date: string; paid: boolean; reason: string; status: string };
 type Period = { id: number; period_code: string; period_start: string; period_end: string; status: string; employee_count: number; total_net: string };
+type PayrollEntry = { id: number; employee_no: string; employee_name: string; base_salary: string; allowances: string; bonuses: string; attendance_deduction: string; advance_deduction: string; penalty_deduction: string; other_deductions: string; net_salary: string; paid_amount: string; payment_status: string };
 type Section = "payroll" | "advances" | "penalties" | "leaves";
 
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
@@ -23,6 +24,9 @@ export default function HROperations() {
   const [penalties, setPenalties] = useState<Penalty[]>([]);
   const [leaves, setLeaves] = useState<Leave[]>([]);
   const [periods, setPeriods] = useState<Period[]>([]);
+  const [selectedPeriod, setSelectedPeriod] = useState<number | null>(null);
+  const [payrollEntries, setPayrollEntries] = useState<PayrollEntry[]>([]);
+  const [entryDrafts, setEntryDrafts] = useState<Record<number, Partial<PayrollEntry>>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [advanceForm, setAdvanceForm] = useState({ employee_id: "", request_date: localDate(), amount: "", installments: "1", reason: "" });
@@ -40,6 +44,24 @@ export default function HROperations() {
   }, []);
   useEffect(() => { void load().catch(e => setError(e.message)); }, [load]);
 
+  const openPayrollPeriod = async (id: number) => {
+    setBusy(true); setError("");
+    try {
+      const detail = await api<{entries: PayrollEntry[]}>(`/api/hr/payroll/periods/${id}/`);
+      setSelectedPeriod(id); setPayrollEntries(detail.entries);
+      setEntryDrafts(Object.fromEntries(detail.entries.map(entry => [entry.id, {...entry}])));
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل تفاصيل المرتبات."); }
+    finally { setBusy(false); }
+  };
+  const savePayrollEntry = async (entry: PayrollEntry) => {
+    setBusy(true); setError("");
+    try {
+      await api(`/api/hr/payroll/entries/${entry.id}/`, {method:"PATCH", body:JSON.stringify(entryDrafts[entry.id] || {})});
+      if (selectedPeriod !== null) await openPayrollPeriod(selectedPeriod);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ بند المرتب."); }
+    finally { setBusy(false); }
+  };
   const submit = async (url: string, data: unknown, reset: () => void) => {
     setBusy(true); setError("");
     try { await api(url, { method: "POST", body: JSON.stringify(data) }); reset(); await load(); }
@@ -66,8 +88,9 @@ export default function HROperations() {
         <label>إلى تاريخ<input required type="date" value={periodForm.period_end} onChange={e=>setPeriodForm(v=>({...v,period_end:e.target.value}))}/></label>
         <button className="primary" disabled={busy}>إنشاء وحساب المرتبات الأساسية</button>
       </form>
-      <div className="table-wrap"><table><thead><tr><th>الفترة</th><th>من</th><th>إلى</th><th>الموظفون</th><th>صافي المرتبات</th><th>الحالة</th><th>اعتماد</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{p.period_code}</td><td>{p.period_start}</td><td>{p.period_end}</td><td>{p.employee_count}</td><td>{p.total_net}</td><td>{p.status}</td><td>{p.status==="draft"? <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/payroll/periods/${p.id}/`,"approve")}>اعتماد</button>:p.status==="approved"?<button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/payroll/periods/${p.id}/`,"post")}>ترحيل</button>:"—"}</td></tr>)}</tbody></table></div>
-      <p className="muted">الفترة الحالية تنشئ مسودة بقيمة المرتب الأساسي المحفوظة لكل موظف نشط. الإضافات والخصومات وربط الدفع بالخزينة سيُستكمل قبل اعتماد دورة المرتبات النهائية.</p>
+      <div className="table-wrap"><table><thead><tr><th>الفترة</th><th>من</th><th>إلى</th><th>الموظفون</th><th>صافي المرتبات</th><th>الحالة</th><th>التفاصيل / الاعتماد</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{p.period_code}</td><td>{p.period_start}</td><td>{p.period_end}</td><td>{p.employee_count}</td><td>{p.total_net}</td><td>{p.status}</td><td><button type="button" className="secondary" disabled={busy} onClick={()=>void openPayrollPeriod(p.id)}>تفاصيل البنود</button> {p.status==="draft"? <button type="button" className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/payroll/periods/${p.id}/`,"approve")}>اعتماد</button>:p.status==="approved"?<button type="button" className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/payroll/periods/${p.id}/`,"post")}>ترحيل</button>:"—"}</td></tr>)}</tbody></table></div>
+      {selectedPeriod !== null && <><h3>تفاصيل بنود المرتبات</h3><div className="table-wrap"><table><thead><tr><th>الموظف</th><th>أساسي</th><th>بدلات</th><th>مكافآت</th><th>خصم حضور</th><th>خصم سلفة</th><th>خصم جزاء</th><th>خصومات أخرى</th><th>الصافي</th><th>مدفوع</th><th>حفظ</th></tr></thead><tbody>{payrollEntries.map(entry=>{const draft=entryDrafts[entry.id]||entry;const field=(key:keyof PayrollEntry)=> <input aria-label={key} type="number" min="0" step="0.01" disabled={periods.find(p=>p.id===selectedPeriod)?.status!=="draft" && key!=="paid_amount"} value={String(draft[key]??"0")} onChange={e=>setEntryDrafts(v=>({...v,[entry.id]:{...draft,[key]:e.target.value}}))}/>;return <tr key={entry.id}><td>{entry.employee_no} · {entry.employee_name}</td><td>{entry.base_salary}</td><td>{field("allowances")}</td><td>{field("bonuses")}</td><td>{field("attendance_deduction")}</td><td>{field("advance_deduction")}</td><td>{field("penalty_deduction")}</td><td>{field("other_deductions")}</td><td>{entry.net_salary}</td><td>{periods.find(p=>p.id===selectedPeriod)?.status==="posted"?field("paid_amount"):entry.paid_amount}</td><td><button type="button" disabled={busy} onClick={()=>void savePayrollEntry(entry)}>حفظ</button></td></tr>})}</tbody></table></div><button type="button" className="secondary" onClick={()=>{setSelectedPeriod(null);setPayrollEntries([]);}}>إغلاق التفاصيل</button></>}
+      <p className="muted">يمكن تعديل البدلات والخصومات أثناء المسودة، وتسجيل المدفوع بعد ترحيل الفترة. التسجيل هنا لا ينشئ قيدًا محاسبيًا أو حركة خزينة؛ الربط المحاسبي ما زال منفصلًا وغير مكتمل.</p>
     </>}
     {section==="advances" && <>
       <h3>تسجيل سلفة</h3><form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/advances/",advanceForm,()=>setAdvanceForm({employee_id:"",request_date:localDate(),amount:"",installments:"1",reason:""}));}}>
