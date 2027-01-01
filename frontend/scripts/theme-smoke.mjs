@@ -22,7 +22,7 @@ try{
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
   });
   await page.goto(base);
-  await page.getByText("AHT RMS",{exact:true}).waitFor();
+  await page.getByText("AHT Trading",{exact:true}).waitFor();
   await page.evaluate(()=>localStorage.setItem("aht-rms-ui-theme","sand"));
   await page.reload();
   await page.waitForFunction(()=>document.documentElement.dataset.theme==="sand");
@@ -37,7 +37,7 @@ try{
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
   });
   await setup.goto(base);
-  await setup.getByRole("heading",{name:"الإعداد الأول لبرنامج AHT RMS"}).waitFor();
+  await setup.getByRole("heading",{name:"الإعداد الأول لبرنامج AHT Trading"}).waitFor();
   await setup.getByLabel(/اسم الشركة/).fill("شركة اختبار");
   await setup.getByLabel(/اسم المدير بالكامل/).fill("مدير اختبار");
   await setup.getByLabel(/اسم المستخدم/).fill("setup-test");

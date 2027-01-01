@@ -11,6 +11,8 @@ import Maintenance from "./Maintenance";
 import AIAssistant from "./AIAssistant";
 import UserManagement from "./UserManagement";
 import NetworkSettings from "./NetworkSettings";
+import HREmployees from "./HREmployees";
+import HROperations from "./HROperations";
 import ReturnSettlements from "./ReturnSettlements";
 import { themes, readTheme, applyTheme } from "./themes";
 
@@ -123,6 +125,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (["view_financialaccount", "add_financialaccount", "change_financialaccount"].every(hasPermission)) tabs.add("financial-accounts");
     if (hasPermission("view_stockmovement")) tabs.add("stock");
     if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); tabs.add("maintenance"); }
+    if (["view_hremployee", "view_hrdepartment", "view_hrjobtitle", "view_hrworkshift", "view_hrattendancerecord"].every(hasPermission)) tabs.add("hr-employees");
+    if (["view_hremployee", "view_hradvance", "view_hrpenalty", "view_hrleaverequest", "view_hrpayrollperiod", "view_hrpayrollentry"].every(hasPermission)) tabs.add("hr-operations");
     return tabs;
   }, [permissions, isSuperuser, balanceTypes, settlementTypes]);
   useEffect(() => {
@@ -814,7 +818,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
   return (
     <main className="shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">A</span><div><strong>AHT RMS</strong><small>Returns Management</small></div></div>
+        <div className="brand"><span className="brand-mark">A</span><div><strong>AHT Trading</strong><small>Trading & Management</small></div></div>
         <nav>
           {visibleTabs.has("dashboard") && <button className={tab === "dashboard" ? "nav-active" : ""} onClick={() => { setTab("dashboard"); setSelected(null); }}>▦ لوحة التحكم</button>}
           <button
@@ -838,6 +842,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>التقارير</button>}
             </div>
           )}
+          <div className="nav-section-label">الموارد البشرية</div>
+          {visibleTabs.has("hr-employees") && <button className={tab === "hr-employees" ? "nav-active" : ""} onClick={() => { setTab("hr-employees"); setSelected(null); }}>♙ ملفات الموظفين</button>}
+          {visibleTabs.has("hr-operations") && <button className={tab === "hr-operations" ? "nav-active" : ""} onClick={() => { setTab("hr-operations"); setSelected(null); }}>▤ المرتبات والسلف والإجازات</button>}
           <div className="nav-section-label">التشغيل</div>
           {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
           {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>}
@@ -853,7 +860,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT TRADING</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : tab === "hr-employees" ? "ملفات الموظفين" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
@@ -1139,6 +1146,10 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <PartySettlements allowedTypes={settlementTypes} />
         ) : tab === "financial-accounts" ? (
           <FinancialAccounts />
+         ) : tab === "hr-employees" ? (
+          <HREmployees permissions={permissions} isSuperuser={isSuperuser} />
+        ) : tab === "hr-operations" ? (
+          <HROperations permissions={permissions} isSuperuser={isSuperuser} />
         ) : tab === "users" ? (
           <UserManagement />
         ) : tab === "network-settings" ? (
@@ -1241,7 +1252,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           </section>
         ) : (
           <>
-            <section className="welcome"><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h2>إدارة المرتجعات بوضوح وتحكم كامل</h2><p>تابع طلبات المرتجعات والفحص والمبالغ المستحقة وأرصدة العملاء من مكان واحد.</p></div><div className="welcome-icon">↩</div></section>
+            <section className="welcome"><div><span className="eyebrow">AHT TRADING</span><h2>إدارة المرتجعات بوضوح وتحكم كامل</h2><p>تابع طلبات المرتجعات والفحص والمبالغ المستحقة وأرصدة العملاء من مكان واحد.</p></div><div className="welcome-icon">↩</div></section>
             <div className="section-title"><h3>نظرة عامة</h3><button className="secondary" onClick={() => void refresh()}>تحديث البيانات ↻</button></div>
             <div className="stats">
               <article><span>طلبات مرتجعات جديدة</span><strong>{summary?.received_returns ?? "—"}</strong><small>بانتظار الفحص</small></article>
@@ -1253,7 +1264,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <div className="section-title"><h3>الإجراءات السريعة</h3></div><div className="quick-actions"><button onClick={() => { setTab("returns"); setNewOpen(true); }}>＋ استلام طلب مرتجع</button><button onClick={() => setTab("returns")}>⌕ متابعة طلبات المرتجعات</button></div>
           </>
         )}
-        <footer>© AHT — Ali Hany Technology <span>نسخة محلية مستقلة · البيانات من PostgreSQL</span></footer>
+        <footer>© AHT Trading — Ali Hany Technology <span>نسخة محلية مستقلة · البيانات من PostgreSQL</span></footer>
       </section>
     </main>
   );
@@ -1310,7 +1321,7 @@ function InitialSetupScreen({ onComplete }: { onComplete: () => void }) {
       <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,680px)", maxHeight: "95vh", overflowY: "auto", padding: 30, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 14 }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
-          <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT RMS</h1>
+          <h1 style={{ margin: "8px 0", color: "#14213d", fontSize: 26 }}>الإعداد الأول لبرنامج AHT Trading</h1>
           <p style={{ margin: 0, color: "#64748b" }}>أنشئ بيانات الشركة وحساب مدير النظام للبدء.</p>
         </div>
         <h3 style={{ margin: "8px 0 0", color: "#14213d" }}>بيانات الشركة</h3>
@@ -1396,7 +1407,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
       <form className="auth-card" onSubmit={submit} style={{ width: "min(100%,420px)", padding: 32, borderRadius: 20, background: "#fff", boxShadow: "0 24px 70px #0005", display: "grid", gap: 16 }}>
         <div style={{ textAlign: "center", marginBottom: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, color: "#64748b" }}>ALI HANY TECHNOLOGY</div>
-          <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT RMS</h1>
+          <h1 style={{ margin: "10px 0 6px", color: "#14213d", fontSize: 27 }}>AHT Trading</h1>
           <p style={{ margin: 0, color: "#64748b" }}>سجّل الدخول للمتابعة إلى نظام إدارة المرتجعات</p>
         </div>
         <label style={{ display: "grid", gap: 7, color: "#24324a", fontWeight: 700 }}>
@@ -1422,6 +1433,12 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [isSuperuser, setIsSuperuser] = useState(false);
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [currentUser, setCurrentUser] = useState<{ username: string; first_name?: string; last_name?: string } | null>(null);
+  const [headerNow, setHeaderNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setHeaderNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
     try {
@@ -1436,12 +1453,14 @@ export default function App() {
       }
       const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
       const sessionData = await response.json().catch(() => ({}));
+      setCurrentUser(sessionData.user ? { username: String(sessionData.user.username || ""), first_name: String(sessionData.user.first_name || ""), last_name: String(sessionData.user.last_name || "") } : null);
       setIsSuperuser(Boolean(sessionData.user?.is_superuser));
       setPermissions(Array.isArray(sessionData.user?.permissions) ? sessionData.user.permissions : []);
       setAuthenticated(response.ok);
     } catch {
       setSetupRequired(false);
       setPermissions([]);
+      setCurrentUser(null);
       setIsSuperuser(false);
       setAuthenticated(false);
     }
@@ -1454,11 +1473,16 @@ export default function App() {
   }
   if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setIsSuperuser(true); setPermissions([]); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => { void checkSession(); }} />;
+  const headerUserName = [currentUser?.first_name, currentUser?.last_name].filter(Boolean).join(" ") || currentUser?.username || "مستخدم";
+  const headerDate = new Intl.DateTimeFormat("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(headerNow);
 
   return (
     <>
       <div className="session-bar">
-        <span style={{ fontSize: 13 }}>تم تسجيل الدخول</span>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px 22px", minWidth: 0 }}>
+          <span style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 7 }}><strong>المستخدم:</strong> {headerUserName}</span>
+          <span style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 7 }}><strong>التاريخ:</strong> {headerDate}</span>
+        </div>
         <button onClick={async () => {
           const token = readCsrfToken();
           const response = await fetch("/api/auth/logout/", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": token } });

@@ -431,3 +431,245 @@ class ReturnPieceDetail(TimeStampedModel):
     class Meta:
         managed = False
         db_table = "return_piece_details"
+
+
+class HRDepartment(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_departments"
+        ordering = ["name"]
+
+
+class HRJobTitle(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_job_titles"
+        ordering = ["name"]
+
+
+class HREmployee(models.Model):
+    STATUS_CHOICES = [
+        ("active", "على رأس العمل"), ("on_leave", "إجازة"),
+        ("suspended", "موقوف"), ("terminated", "منتهي الخدمة"),
+    ]
+    CONTRACT_CHOICES = [
+        ("permanent", "دائم"), ("temporary", "مؤقت"),
+        ("daily", "يومية"), ("other", "أخرى"),
+    ]
+    employee_no = models.CharField(max_length=30, unique=True)
+    full_name = models.CharField(max_length=200)
+    national_id = models.CharField(max_length=30, blank=True, null=True, unique=True)
+    phone = models.CharField(max_length=40, blank=True, null=True)
+    email = models.EmailField(max_length=254, blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    hire_date = models.DateField()
+    employment_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
+    department = models.ForeignKey(HRDepartment, on_delete=models.PROTECT, db_column="department_id", blank=True, null=True)
+    job_title = models.ForeignKey(HRJobTitle, on_delete=models.PROTECT, db_column="job_title_id", blank=True, null=True)
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, db_column="branch_id", blank=True, null=True)
+    manager = models.ForeignKey("self", on_delete=models.PROTECT, db_column="manager_id", blank=True, null=True)
+    contract_type = models.CharField(max_length=20, choices=CONTRACT_CHOICES, default="permanent")
+    contract_start = models.DateField(blank=True, null=True)
+    contract_end = models.DateField(blank=True, null=True)
+    basic_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_employees"
+        ordering = ["employee_no"]
+
+
+class HRWorkShift(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    ends_next_day = models.BooleanField(default=False)
+    grace_minutes = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_work_shifts"
+        ordering = ["name"]
+
+    @property
+    def duration_minutes(self):
+        from datetime import datetime, timedelta
+        start = datetime.combine(datetime.today(), self.start_time)
+        end = datetime.combine(datetime.today(), self.end_time)
+        if self.ends_next_day:
+            end += timedelta(days=1)
+        return int((end - start).total_seconds() // 60)
+
+
+class HRAttendanceRecord(models.Model):
+    STATUS_CHOICES = [
+        ("present", "حاضر"), ("absent", "غائب"), ("leave", "إجازة"),
+        ("holiday", "عطلة"), ("incomplete", "بصمة غير مكتملة"),
+    ]
+    SOURCE_CHOICES = [("manual", "يدوي"), ("import", "استيراد"), ("device", "جهاز")]
+    employee = models.ForeignKey(HREmployee, on_delete=models.PROTECT, db_column="employee_id")
+    shift = models.ForeignKey(HRWorkShift, on_delete=models.PROTECT, db_column="shift_id")
+    work_date = models.DateField()
+    check_in_at = models.DateTimeField(blank=True, null=True)
+    check_out_at = models.DateTimeField(blank=True, null=True)
+    attendance_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="present")
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default="manual")
+    notes = models.TextField(blank=True, null=True)
+    reviewed_by_id = models.BigIntegerField(blank=True, null=True)
+    reviewed_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_attendance_records"
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "shift", "work_date"], name="uq_hr_attendance_employee_shift_day"),
+        ]
+
+
+class HRPayrollPeriod(models.Model):
+    STATUS_CHOICES = [("draft", "مسودة"), ("approved", "معتمدة"), ("posted", "مرحّلة"), ("cancelled", "ملغاة")]
+    period_code = models.CharField(max_length=20, unique=True)
+    period_start = models.DateField()
+    period_end = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="draft")
+    notes = models.TextField(blank=True, null=True)
+    created_by_id = models.BigIntegerField(blank=True, null=True)
+    approved_by_id = models.BigIntegerField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
+    posted_by_id = models.BigIntegerField(blank=True, null=True)
+    posted_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_payroll_periods"
+        ordering = ["-period_start"]
+
+
+class HRPayrollEntry(models.Model):
+    PAYMENT_STATUS = [("unpaid", "غير مدفوع"), ("paid", "مدفوع"), ("partially_paid", "مدفوع جزئيًا"), ("cancelled", "ملغي")]
+    period = models.ForeignKey(HRPayrollPeriod, on_delete=models.PROTECT, db_column="period_id", related_name="entries")
+    employee = models.ForeignKey(HREmployee, on_delete=models.PROTECT, db_column="employee_id")
+    base_salary = models.DecimalField(max_digits=14, decimal_places=2)
+    allowances = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    bonuses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    attendance_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    advance_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    penalty_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    other_deductions = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    net_salary = models.DecimalField(max_digits=14, decimal_places=2)
+    payment_status = models.CharField(max_length=16, choices=PAYMENT_STATUS, default="unpaid")
+    paid_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_payroll_entries"
+        constraints = [models.UniqueConstraint(fields=["period", "employee"], name="uq_hr_payroll_period_employee")]
+
+
+class HRAdvance(models.Model):
+    STATUS_CHOICES = [("requested", "مطلوب"), ("approved", "معتمد"), ("paid", "مصروف"), ("rejected", "مرفوض"), ("closed", "مغلق")]
+    employee = models.ForeignKey(HREmployee, on_delete=models.PROTECT, db_column="employee_id")
+    request_date = models.DateField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    reason = models.TextField()
+    installments = models.PositiveSmallIntegerField(default=1)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="requested")
+    approved_by_id = models.BigIntegerField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
+    paid_by_id = models.BigIntegerField(blank=True, null=True)
+    paid_at = models.DateTimeField(blank=True, null=True)
+    repaid_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_advances"
+        ordering = ["-request_date", "-id"]
+
+
+class HRPenalty(models.Model):
+    TYPE_CHOICES = [("warning", "إنذار"), ("deduction", "خصم"), ("suspension", "إيقاف"), ("other", "أخرى")]
+    STATUS_CHOICES = [("pending", "قيد المراجعة"), ("approved", "معتمدة"), ("rejected", "مرفوضة"), ("applied", "مطبقة"), ("cancelled", "ملغاة")]
+    employee = models.ForeignKey(HREmployee, on_delete=models.PROTECT, db_column="employee_id")
+    penalty_date = models.DateField()
+    penalty_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    reason = models.TextField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending")
+    approved_by_id = models.BigIntegerField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
+    applied_period = models.ForeignKey(HRPayrollPeriod, on_delete=models.PROTECT, db_column="applied_period_id", blank=True, null=True)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_penalties"
+        ordering = ["-penalty_date", "-id"]
+
+
+class HRLeaveRequest(models.Model):
+    TYPE_CHOICES = [("annual", "سنوية"), ("sick", "مرضية"), ("unpaid", "بدون أجر"), ("emergency", "عارضة"), ("other", "أخرى")]
+    STATUS_CHOICES = [("requested", "مطلوبة"), ("approved", "معتمدة"), ("rejected", "مرفوضة"), ("cancelled", "ملغاة")]
+    employee = models.ForeignKey(HREmployee, on_delete=models.PROTECT, db_column="employee_id")
+    leave_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    start_date = models.DateField()
+    end_date = models.DateField()
+    paid = models.BooleanField(default=True)
+    reason = models.TextField(blank=True, null=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="requested")
+    approved_by_id = models.BigIntegerField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_leave_requests"
+        ordering = ["-start_date", "-id"]
+
+
+class HRAuditEvent(models.Model):
+    actor_user_id = models.BigIntegerField(blank=True, null=True)
+    entity_type = models.CharField(max_length=40)
+    entity_id = models.BigIntegerField()
+    action = models.CharField(max_length=40)
+    before_data = models.JSONField(blank=True, null=True)
+    after_data = models.JSONField(blank=True, null=True)
+    reason = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = "hr_audit_events"
+        ordering = ["-created_at", "-id"]

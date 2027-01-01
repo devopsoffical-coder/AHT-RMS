@@ -14,7 +14,7 @@ try {
   page.on("pageerror", error => pageErrors.push(String(error)));
 
   await page.goto(base, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "الإعداد الأول لبرنامج AHT RMS" }).waitFor();
+  await page.getByRole("heading", { name: "الإعداد الأول لبرنامج AHT Trading" }).waitFor();
 
   await page.getByLabel("اسم الشركة *").fill("CI Browser Setup Company");
   await page.getByLabel("اسم المدير بالكامل *").fill("CI First Administrator");

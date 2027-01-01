@@ -1,6 +1,9 @@
 from django.urls import path
 from .detailed_reports import DetailedReturnsReportAPIView
 from .views import health
+from .hr_views import HRAttendanceAPIView, HREmployeesAPIView, HREmployeeDetailAPIView, HRLookupsAPIView
+from .hr_operations_views import (HRAdvancesAPIView, HRAdvanceActionAPIView, HRPenaltiesAPIView, HRPenaltyActionAPIView, HRLeavesAPIView, HRLeaveActionAPIView, HRPayrollPeriodsAPIView, HRPayrollPeriodActionAPIView)
+from .hr_payroll_entry_views import HRPayrollEntryAPIView
 from .ai_assistant import ai_chat
 from .maintenance_views import maintenance_backups, maintenance_download, maintenance_job, maintenance_start
 from .auth_views import csrf_cookie, current_user, login_view, logout_view, setup_status, initial_setup
@@ -14,6 +17,19 @@ from .api import (
 
 urlpatterns = [
     path("health/", health, name="health"),
+    path("hr/employees/", HREmployeesAPIView.as_view(), name="hr-employees"),
+    path("hr/attendance/", HRAttendanceAPIView.as_view(), name="hr-attendance"),
+    path("hr/advances/", HRAdvancesAPIView.as_view(), name="hr-advances"),
+    path("hr/advances/<int:advance_id>/action/", HRAdvanceActionAPIView.as_view(), name="hr-advance-action"),
+    path("hr/penalties/", HRPenaltiesAPIView.as_view(), name="hr-penalties"),
+    path("hr/penalties/<int:penalty_id>/action/", HRPenaltyActionAPIView.as_view(), name="hr-penalty-action"),
+    path("hr/leaves/", HRLeavesAPIView.as_view(), name="hr-leaves"),
+    path("hr/leaves/<int:leave_id>/action/", HRLeaveActionAPIView.as_view(), name="hr-leave-action"),
+    path("hr/payroll/periods/", HRPayrollPeriodsAPIView.as_view(), name="hr-payroll-periods"),
+    path("hr/payroll/periods/<int:period_id>/", HRPayrollPeriodActionAPIView.as_view(), name="hr-payroll-period-detail"),
+    path("hr/payroll/entries/<int:entry_id>/", HRPayrollEntryAPIView.as_view(), name="hr-payroll-entry-detail"),
+    path("hr/employees/<int:employee_id>/", HREmployeeDetailAPIView.as_view(), name="hr-employee-detail"),
+    path("hr/lookups/<str:kind>/", HRLookupsAPIView.as_view(), name="hr-lookups"),
     path("ai/chat/", ai_chat, name="ai-chat"),
     path("maintenance/backups/", maintenance_backups, name="maintenance-backups"),
     path("maintenance/backups/<str:backup_id>/download/", maintenance_download, name="maintenance-download"),

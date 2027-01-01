@@ -12,6 +12,12 @@ class RMSRolePermission(BasePermission):
             return True
 
         path = request.path_info
+        # HR APIs enforce their own granular model permissions inside each
+        # view via _hr_access. Let those checks run instead of rejecting the
+        # request here before the HR-specific permission policy is evaluated.
+        if path.startswith("/api/hr/"):
+            return True
+
         method = request.method.upper()
         required = None
 
