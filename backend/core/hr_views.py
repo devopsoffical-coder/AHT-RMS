@@ -9,11 +9,16 @@ from django.db.models import Q
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import HRAttendanceRecord, HRDepartment, HREmployee, HRJobTitle, HRWorkShift
+from .models import HRAttendanceRecord, HRAuditEvent, HRDepartment, HREmployee, HRJobTitle, HRWorkShift
 
 
 def _hr_error(message, status=400):
     return Response({"error": message}, status=status)
+
+
+def _hr_audit(request, entity_type, entity_id, action, before=None, after=None, reason=None):
+    HRAuditEvent.objects.create(actor_user_id=request.user.pk, entity_type=entity_type, entity_id=entity_id,
+        action=action, before_data=before, after_data=after, reason=reason or None)
 
 
 def _hr_access(request):
@@ -89,6 +94,7 @@ class HREmployeesAPIView(APIView):
                 )
                 employee.employee_no = f"EMP-{employee.pk:06d}"
                 employee.save(update_fields=["employee_no"])
+            _hr_audit(request, "employee", employee.pk, "created", after={"employee_no": employee.employee_no, "full_name": employee.full_name, "basic_salary": str(employee.basic_salary)})
             return Response(_employee_payload(employee), status=201)
         except (ValueError, InvalidOperation, TypeError):
             return _hr_error("تحقق من تاريخ التعيين والمرتب والبيانات المدخلة.")
@@ -104,6 +110,7 @@ class HREmployeeDetailAPIView(APIView):
             employee = HREmployee.objects.get(pk=employee_id)
         except HREmployee.DoesNotExist:
             return _hr_error("الموظف غير موجود.", 404)
+        before = {"full_name": employee.full_name, "employment_status": employee.employment_status, "basic_salary": str(employee.basic_salary), "department_id": employee.department_id, "job_title_id": employee.job_title_id}
         data = request.data
         allowed = {
             "full_name": str, "national_id": str, "phone": str, "email": str,
@@ -136,6 +143,7 @@ class HREmployeeDetailAPIView(APIView):
             employee.save()
         except IntegrityError:
             return _hr_error("الرقم القومي مكرر أو توجد بيانات مرتبطة غير صحيحة.")
+        _hr_audit(request, "employee", employee.pk, "updated", before=before, after={"full_name": employee.full_name, "employment_status": employee.employment_status, "basic_salary": str(employee.basic_salary), "department_id": employee.department_id, "job_title_id": employee.job_title_id})
         return Response(_employee_payload(employee))
 
 
@@ -212,6 +220,7 @@ class HRAttendanceAPIView(APIView):
         except IntegrityError:
             return _hr_error("توجد حركة حضور مسجلة بالفعل لهذا الموظف والوردية والتاريخ.", 409)
 
+        _hr_audit(request, "attendance", record.pk, action, after={"employee_id": record.employee_id, "shift_id": record.shift_id, "work_date": record.work_date.isoformat(), "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None, "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None})
         return Response({
             "id": record.id, "employee_id": record.employee_id, "shift_id": record.shift_id,
             "work_date": record.work_date.isoformat(),
