@@ -169,11 +169,47 @@ class HRPenaltyActionAPIView(APIView):
             row.approved_at = timezone.now()
         elif action == "reject" and row.status == "pending":
             row.status = "rejected"
+        elif action == "apply" and row.status == "approved":
+            if row.penalty_type != "deduction" or row.amount <= 0:
+                return _hr_error("لا يمكن ترحيل هذا الجزاء إلى المرتبات لأنه ليس خصمًا ماليًا بقيمة صحيحة.", 409)
+            try:
+                period_id = int(request.data.get("period_id"))
+                period = HRPayrollPeriod.objects.select_for_update().get(pk=period_id)
+            except (TypeError, ValueError):
+                return _hr_error("اختر فترة مرتبات صحيحة.")
+            except HRPayrollPeriod.DoesNotExist:
+                return _hr_error("فترة المرتبات غير موجودة.", 404)
+            if period.status != "draft":
+                return _hr_error("يجب أن تكون فترة المرتبات مسودة قبل إضافة الخصم.", 409)
+            try:
+                entry = HRPayrollEntry.objects.select_for_update().get(
+                    period=period, employee_id=row.employee_id
+                )
+            except HRPayrollEntry.DoesNotExist:
+                return _hr_error("لا يوجد بند مرتب لهذا الموظف في الفترة المحددة.", 404)
+            before_entry = {
+                "penalty_deduction": str(entry.penalty_deduction),
+                "net_salary": str(entry.net_salary),
+            }
+            entry.penalty_deduction = (entry.penalty_deduction + row.amount).quantize(Decimal("0.01"))
+            total = entry.base_salary + entry.allowances + entry.bonuses
+            deductions = entry.attendance_deduction + entry.advance_deduction + entry.penalty_deduction + entry.other_deductions
+            entry.net_salary = (total - deductions).quantize(Decimal("0.01"))
+            if entry.net_salary < 0:
+                return _hr_error("قيمة الجزاء تجعل صافي المرتب سالبًا؛ راجع بند المرتب أولًا.")
+            entry.save(update_fields=["penalty_deduction", "net_salary", "updated_at"])
+            row.status = "applied"
+            row.applied_period = period
+            row.save(update_fields=["status", "applied_period", "updated_at"])
+            _audit(request, entry, "penalty_applied", before=before_entry, after={
+                "penalty_deduction": str(entry.penalty_deduction),
+                "net_salary": str(entry.net_salary), "penalty_id": row.pk,
+            }, reason=row.reason)
         else:
             return _hr_error("الإجراء غير متاح في الحالة الحالية.", 409)
         row.save()
-        _audit(request, row, action, after={"status": row.status})
-        return Response({"id": row.pk, "status": row.status})
+        _audit(request, row, action, after={"status": row.status, "applied_period_id": row.applied_period_id})
+        return Response({"id": row.pk, "status": row.status, "applied_period_id": row.applied_period_id})
 
 
 class HRLeavesAPIView(APIView):
