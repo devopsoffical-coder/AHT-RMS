@@ -226,6 +226,7 @@ class HRAttendanceAPIView(APIView):
             "notes": row.notes or "",
         } for row in rows[:1000]])
 
+    @transaction.atomic
     def post(self, request):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
@@ -302,7 +303,7 @@ class HRAttendanceAPIView(APIView):
                     record.attendance_status = "present"
                     record.save(update_fields=["check_in_at", "attendance_status", "updated_at"])
             else:
-                record = HRAttendanceRecord.objects.filter(
+                record = HRAttendanceRecord.objects.select_for_update().filter(
                     employee=employee, shift=shift, work_date=work_date
                 ).first()
                 if not record or not record.check_in_at:
