@@ -10,7 +10,9 @@ type Employee = {
 };
 type Lookup = { id: number; code: string; name: string };
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+
+function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", ...init, headers: {
     "Content-Type": "application/json", ...(init?.headers || {}),
   }});
@@ -28,7 +30,7 @@ export default function HREmployees() {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const blank = { full_name: "", national_id: "", phone: "", email: "", address: "",
-    hire_date: new Date().toISOString().slice(0, 10), employment_status: "active",
+    hire_date: localDate(), employment_status: "active",
     department_id: "", job_title_id: "", contract_type: "permanent",
     contract_start: "", contract_end: "", basic_salary: "0", notes: "" };
   const [form, setForm] = useState(blank);
