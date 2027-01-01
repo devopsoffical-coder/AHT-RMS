@@ -325,4 +325,3 @@ class HRPayrollPeriodActionAPIView(APIView):
         period.save()
         _audit(request, period, action, after={"status": period.status})
         return Response({"id": period.pk, "status": period.status})
-￿￿
