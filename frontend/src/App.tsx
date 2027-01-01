@@ -11,6 +11,7 @@ import Maintenance from "./Maintenance";
 import AIAssistant from "./AIAssistant";
 import UserManagement from "./UserManagement";
 import NetworkSettings from "./NetworkSettings";
+import HREmployees from "./HREmployees";
 import ReturnSettlements from "./ReturnSettlements";
 import { themes, readTheme, applyTheme } from "./themes";
 
@@ -122,7 +123,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (["view_itemconsumptionrule", "view_item", "add_itemconsumptionrule", "change_itemconsumptionrule"].every(hasPermission)) tabs.add("policies");
     if (["view_financialaccount", "add_financialaccount", "change_financialaccount"].every(hasPermission)) tabs.add("financial-accounts");
     if (hasPermission("view_stockmovement")) tabs.add("stock");
-    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); tabs.add("maintenance"); }
+    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); tabs.add("maintenance"); tabs.add("hr-employees"); }
     return tabs;
   }, [permissions, isSuperuser, balanceTypes, settlementTypes]);
   useEffect(() => {
@@ -838,6 +839,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
               {visibleTabs.has("reports") && <button className={tab === "reports" ? "nav-active" : ""} onClick={() => { setTab("reports"); setSelected(null); }}>التقارير</button>}
             </div>
           )}
+          <div className="nav-section-label">الموارد البشرية</div>
+          {visibleTabs.has("hr-employees") && <button className={tab === "hr-employees" ? "nav-active" : ""} onClick={() => { setTab("hr-employees"); setSelected(null); }}>♙ ملفات الموظفين</button>}
           <div className="nav-section-label">التشغيل</div>
           {visibleTabs.has("invoices") && <button className={tab === "invoices" ? "nav-active" : ""} onClick={() => { setTab("invoices"); setSelected(null); }}>▤ فواتير المبيعات والمشتريات</button>}
           {visibleTabs.has("master") && <button className={tab === "master" ? "nav-active" : ""} onClick={() => { setTab("master"); setSelected(null); }}>▦ البيانات الأساسية</button>}
@@ -853,7 +856,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         <div className="offline"><i /> يعمل محلياً — Offline</div>
       </aside>
       <section className="workspace">
-        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
+        <header><div><span className="eyebrow">AHT RETURNS MANAGEMENT</span><h1>{selected ? `المرتجع ${selected.return_no}` : tab === "returns" ? "طلبات المرتجعات" : tab === "return-settlements" ? "تسوية مستحقات المرتجعات" : tab === "invoices" ? "فواتير المبيعات والمشتريات" : tab === "inspection" ? "قائمة فحص المرتجعات" : tab === "settlements" ? "سندات القبض والصرف" : tab === "party-balances" ? "كشف أرصدة الفواتير" : tab === "supplier-credit" ? "أرصدة الموردين" : tab === "credit" ? "أرصدة العملاء" : tab === "policies" ? "سياسات الاستهلاك" : tab === "master" ? "إدارة البيانات الأساسية" : tab === "settings" ? "إعدادات النظام" : tab === "maintenance" ? "النسخ الاحتياطي والاستعادة" : tab === "financial-accounts" ? "الخزائن والحسابات البنكية" : tab === "users" ? "إدارة المستخدمين والصلاحيات" : tab === "network-settings" ? "إعدادات الشبكة" : tab === "stock" ? "استعلام المخزون" : tab === "reports" ? "تقارير المرتجعات" : tab === "hr-employees" ? "ملفات الموظفين" : "لوحة التحكم"}</h1></div><div className="header-meta"><span>العملة: EGP</span><b>مشغل النظام</b></div></header>
         {error && <div className="alert"><span>{error}</span><button onClick={() => setError("")}>إغلاق</button></div>}
         {selected ? (
           <section className="panel">
@@ -1139,6 +1142,8 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
           <PartySettlements allowedTypes={settlementTypes} />
         ) : tab === "financial-accounts" ? (
           <FinancialAccounts />
+         ) : tab === "hr-employees" ? (
+          <HREmployees />
         ) : tab === "users" ? (
           <UserManagement />
         ) : tab === "network-settings" ? (
