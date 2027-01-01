@@ -57,3 +57,29 @@ CREATE TABLE hr_work_shifts (
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK ((ends_next_day AND end_time <= start_time) OR (NOT ends_next_day AND end_time > start_time))
 );
+
+-- work_date is the business/workday date (the date on which the shift starts).
+-- check_out_at is an absolute timestamp and may fall on the following calendar date.
+CREATE TABLE hr_attendance_records (
+ id bigserial PRIMARY KEY,
+ employee_id bigint NOT NULL REFERENCES hr_employees(id) ON DELETE RESTRICT,
+ shift_id bigint NOT NULL REFERENCES hr_work_shifts(id) ON DELETE RESTRICT,
+ work_date date NOT NULL,
+ check_in_at timestamptz,
+ check_out_at timestamptz,
+ attendance_status varchar(20) NOT NULL DEFAULT 'present'
+   CHECK (attendance_status IN ('present','absent','leave','holiday','incomplete')),
+ source varchar(20) NOT NULL DEFAULT 'manual'
+   CHECK (source IN ('manual','import','device')),
+ notes text,
+ reviewed_by_id bigint REFERENCES auth_user(id) ON DELETE RESTRICT,
+ reviewed_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(employee_id, shift_id, work_date),
+ CHECK (check_in_at IS NULL OR check_out_at IS NULL OR check_out_at > check_in_at),
+ CHECK ((attendance_status = 'present' AND (check_in_at IS NOT NULL OR check_out_at IS NOT NULL))
+     OR attendance_status <> 'present')
+);
+CREATE INDEX ix_hr_attendance_work_date ON hr_attendance_records(work_date);
+CREATE INDEX ix_hr_attendance_employee_date ON hr_attendance_records(employee_id, work_date);
