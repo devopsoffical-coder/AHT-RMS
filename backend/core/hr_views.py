@@ -288,4 +288,3 @@ class HRLookupsAPIView(APIView):
             return _hr_error("صيغة الوقت أو فترة السماح غير صحيحة.")
         except IntegrityError:
             return _hr_error("الكود مستخدم بالفعل.")
-￿￿
