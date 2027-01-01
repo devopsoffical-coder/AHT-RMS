@@ -665,6 +665,19 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     finally { setBusy(false); }
   };
 
+  const deletePolicy = async (policy: Policy) => {
+    if (policy.is_active) return;
+    if (!window.confirm(`تأكيد حذف سياسة الصنف ${policy.item_code} · ${policy.item_name} بتاريخ ${policy.effective_from}؟ لا يمكن التراجع عن حذفها.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/api/consumption-policies/${policy.id}/`, { method: "DELETE" });
+      setPolicies(await api<Policy[]>("/api/consumption-policies/"));
+      if (policyEditId === policy.id) selectPolicyItem(String(policy.item_id));
+      setNotice("تم حذف السياسة التاريخية وسجل تعديلاتها.");
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حذف السياسة القديمة."); }
+    finally { setBusy(false); }
+  };
+
   const loadCustomerCredit = async (id: string) => {
     setCreditCustomerId(id); setCreditBalance(null); setCreditOpeningBalance(null); setCreditTransactions([]);
     setCustomerFinancialAccountId("");
@@ -1108,7 +1121,7 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
             <button className="primary" disabled={busy || !policyItemId} onClick={() => void savePolicy()}>{policyEditId ? "حفظ التعديلات" : "حفظ سياسة الاستهلاك"}</button>
             <h3>سجل السياسات</h3>
             <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>من تاريخ</th><th>حتى تاريخ</th><th>الحالة</th><th>الشرائح</th><th>آخر تعديل</th><th>المستخدم</th><th>الإجراء</th></tr></thead><tbody>
-              {policies.map(p => <tr key={p.id}><td>{p.item_code} · {p.item_name}</td><td>{p.effective_from}</td><td>{p.effective_to || "مفتوحة"}</td><td><span className="status">{p.is_active ? "الأحدث" : "تاريخية"}</span></td><td>{p.tiers.length}/12</td><td>{p.history?.[0]?.at ? new Date(p.history[0].at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" }) : "غير مسجل"}</td><td>{p.history?.[0]?.user || "غير مسجل"}</td><td><button type="button" onClick={() => editPolicy(p)}>تعديل</button><details><summary>سجل التعديلات</summary>{p.history?.map((h, i) => <div key={i}><div>{new Date(h.at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })} — {h.user || "غير مسجل"}</div><pre>{JSON.stringify({ before: h.before, after: h.after }, null, 2)}</pre></div>)}</details></td></tr>)}
+              {policies.map(p => <tr key={p.id}><td>{p.item_code} · {p.item_name}{p.item_model ? ` · ${p.item_model}` : ""}</td><td>{p.effective_from}</td><td>{p.effective_to || "مفتوحة"}</td><td><span className="status">{p.is_active ? "الحالية" : "تاريخية"}</span></td><td>{p.tiers.length}/12</td><td>{p.history?.[0]?.at ? new Date(p.history[0].at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" }) : "غير مسجل"}</td><td>{p.history?.[0]?.user || "غير مسجل"}</td><td className="policy-actions"><button type="button" onClick={() => editPolicy(p)}>تعديل</button><details><summary>عرض سجل التعديلات ({p.history?.length || 0})</summary><div className="policy-history-list">{p.history?.length ? p.history.map((h, i) => { const before = h.before as { effective_from?: string; effective_to?: string | null; tiers?: PolicyTier[] } | null; const after = h.after as { effective_from?: string; effective_to?: string | null; tiers?: PolicyTier[] } | null; return <article className="policy-history-entry" key={i}><div className="policy-history-meta"><b>{new Date(h.at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}</b><span>بواسطة: {h.user || "غير مسجل"}</span></div><div className="policy-history-columns"><section><h4>قبل التعديل</h4><p>من {before?.effective_from || "—"} إلى {before?.effective_to || "مفتوحة"}</p>{before?.tiers?.length ? <ul>{before.tiers.map(t => <li key={t.month_number}>الشهر {t.month_number}: {t.value_type === "percent" ? `${t.value}%` : `${t.value} جنيه`}</li>)}</ul> : <p>لا توجد بيانات سابقة.</p>}</section><section><h4>بعد التعديل</h4><p>من {after?.effective_from || "—"} إلى {after?.effective_to || "مفتوحة"}</p>{after?.tiers?.length ? <ul>{after.tiers.map(t => <li key={t.month_number}>الشهر {t.month_number}: {t.value_type === "percent" ? `${t.value}%` : `${t.value} جنيه`}</li>)}</ul> : <p>لا توجد بيانات لاحقة.</p>}</section></div></article>; }) : <p>لا توجد تعديلات مسجلة.</p>}</div></details>{!p.is_active && <button type="button" className="danger" disabled={busy} onClick={() => void deletePolicy(p)}>حذف السياسة القديمة</button>}</td></tr>)}
               {!policies.length && <tr><td colSpan={8} className="empty">لا توجد سياسات استهلاك مسجلة.</td></tr>}
             </tbody></table></div>
           </section>
