@@ -186,6 +186,7 @@ class HRAttendanceAPIView(APIView):
             return _hr_error("الموظف أو الوردية غير موجودة أو غير نشطة.", 404)
 
         now = timezone.now()
+        created = False
         try:
             if action == "check_in":
                 record, created = HRAttendanceRecord.objects.get_or_create(
@@ -217,7 +218,7 @@ class HRAttendanceAPIView(APIView):
             "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None,
             "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None,
             "attendance_status": record.attendance_status,
-        }, status=201 if action == "check_in" and record.created_at == record.updated_at else 200)
+        }, status=201 if created else 200)
 
 
 class HRLookupsAPIView(APIView):
