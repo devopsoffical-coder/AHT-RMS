@@ -61,6 +61,10 @@ class HREmployeesAPIView(APIView):
             return _hr_error("اسم الموظف مطلوب.")
         try:
             hire_date = date.fromisoformat(str(data.get("hire_date", "")))
+            contract_start = date.fromisoformat(str(data["contract_start"])) if data.get("contract_start") else None
+            contract_end = date.fromisoformat(str(data["contract_end"])) if data.get("contract_end") else None
+            if contract_start and contract_end and contract_end < contract_start:
+                return _hr_error("تاريخ نهاية العقد لا يمكن أن يسبق تاريخ بدايته.")
             salary = Decimal(str(data.get("basic_salary", "0")))
             if not salary.is_finite() or salary < 0:
                 raise ValueError
@@ -78,8 +82,8 @@ class HREmployeesAPIView(APIView):
                     branch_id=data.get("branch_id") or None,
                     manager_id=data.get("manager_id") or None,
                     contract_type=data.get("contract_type", "permanent"),
-                    contract_start=data.get("contract_start") or None,
-                    contract_end=data.get("contract_end") or None,
+                    contract_start=contract_start,
+                    contract_end=contract_end,
                     basic_salary=salary, notes=str(data.get("notes", "")).strip(),
                 )
                 employee.employee_no = f"EMP-{employee.pk:06d}"
