@@ -518,3 +518,30 @@ class HRWorkShift(models.Model):
         if self.ends_next_day:
             end += timedelta(days=1)
         return int((end - start).total_seconds() // 60)
+
+
+class HRAttendanceRecord(models.Model):
+    STATUS_CHOICES = [
+        ("present", "حاضر"), ("absent", "غائب"), ("leave", "إجازة"),
+        ("holiday", "عطلة"), ("incomplete", "بصمة غير مكتملة"),
+    ]
+    SOURCE_CHOICES = [("manual", "يدوي"), ("import", "استيراد"), ("device", "جهاز")]
+    employee = models.ForeignKey(HREmployee, on_delete=models.PROTECT, db_column="employee_id")
+    shift = models.ForeignKey(HRWorkShift, on_delete=models.PROTECT, db_column="shift_id")
+    work_date = models.DateField()
+    check_in_at = models.DateTimeField(blank=True, null=True)
+    check_out_at = models.DateTimeField(blank=True, null=True)
+    attendance_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="present")
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default="manual")
+    notes = models.TextField(blank=True, null=True)
+    reviewed_by_id = models.BigIntegerField(blank=True, null=True)
+    reviewed_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "hr_attendance_records"
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "shift", "work_date"], name="uq_hr_attendance_employee_shift_day"),
+        ]
