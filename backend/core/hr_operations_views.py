@@ -163,6 +163,7 @@ class HRPenaltyActionAPIView(APIView):
         except HRPenalty.DoesNotExist:
             return _hr_error("الجزاء غير موجود.", 404)
         action = request.data.get("action")
+        before = {"status": row.status, "applied_period_id": row.applied_period_id}
         if action == "approve" and row.status == "pending":
             row.status = "approved"
             row.approved_by_id = request.user.pk
@@ -208,7 +209,7 @@ class HRPenaltyActionAPIView(APIView):
         else:
             return _hr_error("الإجراء غير متاح في الحالة الحالية.", 409)
         row.save()
-        _audit(request, row, action, after={"status": row.status, "applied_period_id": row.applied_period_id})
+        _audit(request, row, action, before=before, after={"status": row.status, "applied_period_id": row.applied_period_id})
         return Response({"id": row.pk, "status": row.status, "applied_period_id": row.applied_period_id})
 
 
