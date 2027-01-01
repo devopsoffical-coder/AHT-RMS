@@ -9,6 +9,7 @@ type Employee = {
   basic_salary: string; notes: string;
 };
 type Lookup = { id: number; code: string; name: string };
+type Shift = Lookup & { start_time: string; end_time: string; ends_next_day: boolean; duration_minutes: number; grace_minutes: number };
 
 async function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
@@ -25,6 +26,11 @@ export default function HREmployees() {
   const [rows, setRows] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Lookup[]>([]);
   const [jobs, setJobs] = useState<Lookup[]>([]);
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [departmentDraft, setDepartmentDraft] = useState({ code: "", name: "" });
+  const [jobDraft, setJobDraft] = useState({ code: "", name: "" });
+  const [shiftDraft, setShiftDraft] = useState({ code: "", name: "", start_time: "08:00", end_time: "16:00", ends_next_day: false, grace_minutes: "10" });
+  const [lookupBusy, setLookupBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,11 +45,24 @@ export default function HREmployees() {
       request<Employee[]>("/api/hr/employees/"),
       request<Lookup[]>("/api/hr/lookups/departments/"),
       request<Lookup[]>("/api/hr/lookups/job-titles/"),
+      request<Shift[]>("/api/hr/lookups/shifts/"),
     ]);
-    setRows(employees); setDepartments(depts); setJobs(titles);
+    setRows(employees); setDepartments(depts); setJobs(titles); setShifts(shiftRows);
   }, []);
   useEffect(() => { void load().catch(e => setError(e.message)); }, [load]);
   const change = (key: keyof typeof blank, value: string) => setForm(old => ({ ...old, [key]: value }));
+  const saveLookup = async (kind: "departments" | "job-titles", draft: { code: string; name: string }, reset: () => void) => {
+    setLookupBusy(true); setError("");
+    try { await request(`/api/hr/lookups/${kind}/`, { method: "POST", body: JSON.stringify(draft) }); reset(); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ البيانات."); }
+    finally { setLookupBusy(false); }
+  };
+  const saveShift = async (event: React.FormEvent) => {
+    event.preventDefault(); setLookupBusy(true); setError("");
+    try { await request("/api/hr/lookups/shifts/", { method: "POST", body: JSON.stringify({ ...shiftDraft, grace_minutes: Number(shiftDraft.grace_minutes) }) }); setShiftDraft({ code: "", name: "", start_time: "08:00", end_time: "16:00", ends_next_day: false, grace_minutes: "10" }); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الوردية."); }
+    finally { setLookupBusy(false); }
+  };
   const startEdit = (row: Employee) => {
     setEditing(row.id);
     setForm({ full_name: row.full_name, national_id: row.national_id, phone: row.phone,
@@ -86,6 +105,20 @@ export default function HREmployees() {
       <label style={{gridColumn:"1 / -1"}}>ملاحظات<textarea value={form.notes} onChange={e => change("notes", e.target.value)}/></label>
       <div style={{gridColumn:"1 / -1",display:"flex",gap:8}}><button className="primary" disabled={busy}>{busy ? "جارٍ الحفظ..." : editing ? "حفظ التعديلات" : "إضافة الموظف"}</button>{editing && <button className="secondary" type="button" onClick={() => {setEditing(null);setForm(blank);}}>إلغاء</button>}</div>
     </form>
+    <section style={{marginTop:28}}><div className="panel-head"><div><h3>إعدادات شؤون الموظفين</h3><p>إدارة الإدارات والوظائف وتعريف الورديات قبل تشغيل الحضور والانصراف.</p></div></div>
+      <div className="form-grid">
+        <form onSubmit={e => { e.preventDefault(); void saveLookup("departments", departmentDraft, () => setDepartmentDraft({code:"",name:""})); }}>
+          <h4>إضافة إدارة</h4><label>كود الإدارة<input required value={departmentDraft.code} onChange={e=>setDepartmentDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الإدارة<input required value={departmentDraft.name} onChange={e=>setDepartmentDraft(v=>({...v,name:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الإدارة</button>
+        </form>
+        <form onSubmit={e => { e.preventDefault(); void saveLookup("job-titles", jobDraft, () => setJobDraft({code:"",name:""})); }}>
+          <h4>إضافة وظيفة</h4><label>كود الوظيفة<input required value={jobDraft.code} onChange={e=>setJobDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الوظيفة<input required value={jobDraft.name} onChange={e=>setJobDraft(v=>({...v,name:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الوظيفة</button>
+        </form>
+        <form onSubmit={saveShift}>
+          <h4>إضافة وردية</h4><label>كود الوردية<input required value={shiftDraft.code} onChange={e=>setShiftDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الوردية<input required value={shiftDraft.name} onChange={e=>setShiftDraft(v=>({...v,name:e.target.value}))}/></label><label>من<input required type="time" value={shiftDraft.start_time} onChange={e=>setShiftDraft(v=>({...v,start_time:e.target.value}))}/></label><label>إلى<input required type="time" value={shiftDraft.end_time} onChange={e=>setShiftDraft(v=>({...v,end_time:e.target.value}))}/></label><label><input type="checkbox" checked={shiftDraft.ends_next_day} onChange={e=>setShiftDraft(v=>({...v,ends_next_day:e.target.checked}))}/> الوردية تنتهي في اليوم التالي</label><label>السماح بالتأخير (دقيقة)<input type="number" min="0" max="360" value={shiftDraft.grace_minutes} onChange={e=>setShiftDraft(v=>({...v,grace_minutes:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الوردية</button>
+        </form>
+      </div>
+      <div className="table-wrap"><table><thead><tr><th>الوردية</th><th>من</th><th>إلى</th><th>المدة</th><th>السماح</th></tr></thead><tbody>{shifts.map(s=><tr key={s.id}><td>{s.name} · {s.code}</td><td>{s.start_time}</td><td>{s.end_time}{s.ends_next_day ? " (اليوم التالي)" : ""}</td><td>{Math.floor(s.duration_minutes/60)} ساعة و{s.duration_minutes%60} دقيقة</td><td>{s.grace_minutes} دقيقة</td></tr>)}{!shifts.length && <tr><td colSpan={5} className="empty">لا توجد ورديات معرفة.</td></tr>}</tbody></table></div>
+    </section>
     <div className="panel-head" style={{marginTop:24}}><h3>سجل الموظفين ({filtered.length})</h3><input placeholder="بحث بالاسم أو الكود أو الهاتف" value={query} onChange={e => setQuery(e.target.value)} /></div>
     <div className="table-wrap"><table><thead><tr><th>كود الموظف</th><th>الاسم</th><th>الإدارة / الوظيفة</th><th>تاريخ التعيين</th><th>الحالة</th><th>المرتب الأساسي</th><th>إجراء</th></tr></thead><tbody>
       {filtered.map(row => <tr key={row.id}><td>{row.employee_no}</td><td>{row.full_name}<small>{row.phone}</small></td><td>{row.department_name || "—"}<small>{row.job_title_name}</small></td><td>{row.hire_date}</td><td>{({active:"على رأس العمل",on_leave:"إجازة",suspended:"موقوف",terminated:"منتهي الخدمة"} as Record<string,string>)[row.employment_status] || row.employment_status}</td><td>{Number(row.basic_salary).toLocaleString("ar-EG",{style:"currency",currency:"EGP"})}</td><td><button className="secondary" type="button" onClick={() => startEdit(row)}>تعديل</button></td></tr>)}
