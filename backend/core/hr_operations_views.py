@@ -2,7 +2,7 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -270,6 +270,15 @@ class HRPayrollPeriodsAPIView(APIView):
             if not code or end < start:
                 raise ValueError
             with transaction.atomic():
+                # Serialize period creation even when the table is empty, then reject
+                # overlapping non-cancelled payroll windows.
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_xact_lock(6812345101)")
+                overlap = HRPayrollPeriod.objects.filter(
+                    period_start__lte=end, period_end__gte=start
+                ).exclude(status="cancelled").exists()
+                if overlap:
+                    return _hr_error("توجد فترة مرتبات أخرى تتداخل مع التواريخ المحددة.", 409)
                 period = HRPayrollPeriod.objects.create(period_code=code, period_start=start,
                     period_end=end, created_by_id=request.user.pk, notes=str(data.get("notes", "")).strip() or None)
                 employees = HREmployee.objects.filter(employment_status="active").order_by("id")
