@@ -591,6 +591,12 @@ class HRFoundationApiTests(APITestCase):
                 "shift_id": shift.data["id"], "work_date": day,
             }, format="json")
             self.assertEqual(conflict.status_code, 409, conflict.data)
+            absence_conflict = self.client.post("/api/hr/attendance/", {
+                "action": "mark_absent", "employee_id": employee.data["id"],
+                "shift_id": shift.data["id"], "work_date": day,
+                "reason": "محاولة تسجيل غياب فوق إجازة أو عطلة",
+            }, format="json")
+            self.assertEqual(absence_conflict.status_code, 409, absence_conflict.data)
 
     def test_manual_absence_requires_reason_and_prevents_duplicate_record(self):
         employee = self.client.post("/api/hr/employees/", {
