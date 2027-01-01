@@ -415,3 +415,36 @@ class HRFoundationApiTests(APITestCase):
             "allowances": "900.00",
         }, format="json")
         self.assertEqual(locked.status_code, 409, locked.data)
+
+    def test_leave_requests_reject_paid_unpaid_type_and_prevent_overlapping_approvals(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف اختبار الإجازات", "hire_date": "2026-12-01",
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        unpaid_mismatch = self.client.post("/api/hr/leaves/", {
+            "employee_id": employee.data["id"], "leave_type": "unpaid",
+            "start_date": "2027-04-01", "end_date": "2027-04-03",
+            "paid": True,
+        }, format="json")
+        self.assertEqual(unpaid_mismatch.status_code, 400, unpaid_mismatch.data)
+
+        first = self.client.post("/api/hr/leaves/", {
+            "employee_id": employee.data["id"], "leave_type": "annual",
+            "start_date": "2027-04-01", "end_date": "2027-04-05",
+            "paid": True,
+        }, format="json")
+        second = self.client.post("/api/hr/leaves/", {
+            "employee_id": employee.data["id"], "leave_type": "sick",
+            "start_date": "2027-04-04", "end_date": "2027-04-07",
+            "paid": True,
+        }, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(second.status_code, 201, second.data)
+        approved = self.client.post(f"/api/hr/leaves/{first.data['id']}/action/", {
+            "action": "approve",
+        }, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        conflict = self.client.post(f"/api/hr/leaves/{second.data['id']}/action/", {
+            "action": "approve",
+        }, format="json")
+        self.assertEqual(conflict.status_code, 409, conflict.data)
