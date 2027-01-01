@@ -455,6 +455,43 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(locked.status_code, 409, locked.data)
 
+    def test_approved_financial_penalty_applies_once_to_draft_payroll(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف خصم المرتب", "hire_date": "2026-12-01",
+            "basic_salary": "5000.00",
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        period = self.client.post("/api/hr/payroll/periods/", {
+            "period_code": f"PEN-{uuid4().hex[:8]}",
+            "period_start": "2027-06-01", "period_end": "2027-06-30",
+        }, format="json")
+        self.assertEqual(period.status_code, 201, period.data)
+        penalty = self.client.post("/api/hr/penalties/", {
+            "employee_id": employee.data["id"], "penalty_date": "2027-06-10",
+            "penalty_type": "deduction", "amount": "250.00",
+            "reason": "جزاء معتمد للاختبار",
+        }, format="json")
+        self.assertEqual(penalty.status_code, 201, penalty.data)
+        approved = self.client.post(f"/api/hr/penalties/{penalty.data['id']}/action/", {
+            "action": "approve",
+        }, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+
+        applied = self.client.post(f"/api/hr/penalties/{penalty.data['id']}/action/", {
+            "action": "apply", "period_id": period.data["id"],
+        }, format="json")
+        self.assertEqual(applied.status_code, 200, applied.data)
+        self.assertEqual(applied.data["status"], "applied")
+        entry = self.client.get(f"/api/hr/payroll/periods/{period.data['id']}/")
+        self.assertEqual(entry.status_code, 200, entry.data)
+        self.assertEqual(entry.data["entries"][0]["penalty_deduction"], "250.00")
+        self.assertEqual(entry.data["entries"][0]["net_salary"], "4750.00")
+
+        duplicate = self.client.post(f"/api/hr/penalties/{penalty.data['id']}/action/", {
+            "action": "apply", "period_id": period.data["id"],
+        }, format="json")
+        self.assertEqual(duplicate.status_code, 409, duplicate.data)
+
     def test_leave_requests_reject_paid_unpaid_type_and_prevent_overlapping_approvals(self):
         employee = self.client.post("/api/hr/employees/", {
             "full_name": "موظف اختبار الإجازات", "hire_date": "2026-12-01",
