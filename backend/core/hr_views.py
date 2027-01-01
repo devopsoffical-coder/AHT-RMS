@@ -301,6 +301,7 @@ class HRLookupsAPIView(APIView):
             } for row in rows])
         return Response([{"id": row.id, "code": row.code, "name": row.name} for row in rows])
 
+    @transaction.atomic
     def patch(self, request, kind):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية تعديل بيانات الموارد البشرية.", 403)
