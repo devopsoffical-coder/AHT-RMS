@@ -208,6 +208,11 @@ class HRFoundationApiTests(APITestCase):
             content_type__app_label="core", codename="view_hremployee"
         )
         user.user_permissions.add(view_permission)
+        # DRF's first denied request populates Django's permission cache.
+        # Reload the user after changing permissions so the next request sees
+        # the persisted grants rather than the stale cached permission set.
+        user = get_user_model().objects.get(pk=user.pk)
+        client.force_authenticate(user=user)
         self.assertEqual(client.get("/api/hr/employees/").status_code, 200)
         self.assertEqual(client.post("/api/hr/employees/", {
             "full_name": "موظف بصلاحية عرض فقط",
@@ -219,6 +224,8 @@ class HRFoundationApiTests(APITestCase):
             content_type__app_label="core", codename="add_hremployee"
         )
         user.user_permissions.add(add_permission)
+        user = get_user_model().objects.get(pk=user.pk)
+        client.force_authenticate(user=user)
         created = client.post("/api/hr/employees/", {
             "full_name": "موظف بصلاحية إضافة",
             "hire_date": "2027-01-01",
