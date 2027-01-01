@@ -78,6 +78,7 @@ class HRAdvancesAPIView(APIView):
 
 
 class HRAdvanceActionAPIView(APIView):
+    @transaction.atomic
     def post(self, request, advance_id):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
