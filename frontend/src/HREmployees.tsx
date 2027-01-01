@@ -54,6 +54,7 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
   const [attendanceEmployeeId, setAttendanceEmployeeId] = useState("");
   const [attendanceShiftId, setAttendanceShiftId] = useState("");
   const [attendanceBusy, setAttendanceBusy] = useState(false);
+  const [absenceReason, setAbsenceReason] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -122,6 +123,21 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعطيل السجل."); }
     finally { setLookupBusy(false); }
+  };
+  const markAbsent = async () => {
+    if (!attendanceEmployeeId || !attendanceShiftId || !absenceReason.trim()) {
+      setError("اختر الموظف والوردية واكتب سبب تسجيل الغياب.");
+      return;
+    }
+    setAttendanceBusy(true); setError("");
+    try {
+      await request("/api/hr/attendance/", { method: "POST", body: JSON.stringify({
+        action: "mark_absent", employee_id: Number(attendanceEmployeeId),
+        shift_id: Number(attendanceShiftId), work_date: attendanceDate, reason: absenceReason.trim(),
+      }) });
+      setAbsenceReason(""); await loadAttendance();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تسجيل الغياب."); }
+    finally { setAttendanceBusy(false); }
   };
   const beginAttendanceCorrection = (row: Attendance) => {
     setCorrectionId(row.id);
@@ -213,7 +229,7 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
     </section>
     <section style={{marginTop:28}}><div className="panel-head"><div><h3>الحضور والانصراف</h3><p>تاريخ العمل هو تاريخ بداية الوردية، حتى لو تم الانصراف بعد منتصف الليل.</p></div></div>
       <div className="form-grid"><label>تاريخ العمل<input type="date" value={attendanceDate} onChange={e=>setAttendanceDate(e.target.value)}/></label><label>الموظف<select value={attendanceEmployeeId} onChange={e=>setAttendanceEmployeeId(e.target.value)}><option value="">اختر الموظف</option>{rows.filter(x=>x.employment_status==="active").map(x=><option key={x.id} value={x.id}>{x.employee_no} · {x.full_name}</option>)}</select></label><label>الوردية<select value={attendanceShiftId} onChange={e=>setAttendanceShiftId(e.target.value)}><option value="">اختر الوردية</option>{shifts.map(x=><option key={x.id} value={x.id}>{x.name} ({x.start_time} - {x.end_time}{x.ends_next_day ? " اليوم التالي" : ""})</option>)}</select></label></div>
-      <div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}>{canAddAttendance && <button className="primary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_in")}>تسجيل حضور</button>}{canChangeAttendance && <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out")}>تسجيل انصراف</button>}<button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void loadAttendance().catch(e=>setError(e.message))}>عرض سجل اليوم</button></div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}>{canAddAttendance && <button className="primary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_in")}>تسجيل حضور</button>}{canChangeAttendance && <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out")}>تسجيل انصراف</button>}{canChangeAttendance && <><input aria-label="سبب الغياب" placeholder="سبب تسجيل الغياب" value={absenceReason} onChange={e=>setAbsenceReason(e.target.value)}/><button className="secondary" type="button" disabled={attendanceBusy||!absenceReason.trim()} onClick={()=>void markAbsent()}>تسجيل غياب</button></>}<button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void loadAttendance().catch(e=>setError(e.message))}>عرض سجل اليوم</button></div>
       {correctionId !== null && canChangeAttendance && <form className="form-grid" onSubmit={e=>{e.preventDefault();const row=attendanceRows.find(x=>x.id===correctionId);if(row)void saveAttendanceCorrection(row);}}><h4 style={{gridColumn:"1/-1"}}>تصحيح سجل الحضور</h4><label>وقت الحضور<input type="datetime-local" value={correctionDraft.check_in_at} onChange={e=>setCorrectionDraft(v=>({...v,check_in_at:e.target.value}))}/></label><label>وقت الانصراف<input type="datetime-local" value={correctionDraft.check_out_at} onChange={e=>setCorrectionDraft(v=>({...v,check_out_at:e.target.value}))}/></label><label style={{gridColumn:"1/-1"}}>سبب التصحيح<input required value={correctionDraft.reason} onChange={e=>setCorrectionDraft(v=>({...v,reason:e.target.value}))}/></label><div style={{gridColumn:"1/-1",display:"flex",gap:8}}><button className="primary" disabled={attendanceBusy}>حفظ التصحيح</button><button type="button" className="secondary" onClick={()=>setCorrectionId(null)}>إلغاء</button></div></form>}
       <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الحضور</th><th>الانصراف</th><th>إجراء</th></tr></thead><tbody>{attendanceRows.map(a=><tr key={a.id}><td>{a.employee_no} · {a.employee_name}</td><td>{a.shift_name}</td><td>{a.check_in_at ? new Date(a.check_in_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_out_at ? new Date(a.check_out_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_in_at && !a.check_out_at && canChangeAttendance ? <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out",a)}>تسجيل الانصراف</button> : "—"} {canChangeAttendance && <button className="secondary" type="button" onClick={()=>beginAttendanceCorrection(a)}>تصحيح</button>}</td></tr>)}{!attendanceRows.length && <tr><td colSpan={5} className="empty">لم يتم تحميل سجلات لهذا اليوم. اضغط عرض سجل اليوم.</td></tr>}</tbody></table></div>
     </section>
