@@ -37,6 +37,17 @@ class HRFoundationApiTests(APITestCase):
         self.assertEqual(employee.employment_status, "on_leave")
         self.assertEqual(str(employee.basic_salary), "9000.00")
 
+    def test_employee_creation_rejects_reversed_contract_dates(self):
+        response = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف عقد غير صحيح",
+            "hire_date": "2026-12-01",
+            "contract_start": "2027-01-01",
+            "contract_end": "2026-12-31",
+            "basic_salary": "5000",
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(HREmployee.objects.filter(full_name="موظف عقد غير صحيح").exists())
+
     def test_invalid_negative_salary_is_rejected(self):
         response = self.client.post("/api/hr/employees/", {
             "full_name": "موظف مرتب سالب",
