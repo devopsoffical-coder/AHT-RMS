@@ -128,10 +128,10 @@ export default function HROperations({ permissions, isSuperuser }: { permissions
     {section==="leaves" && <>
       {canAddLeave && <><h3>طلب إجازة</h3><form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/leaves/",leaveForm,()=>setLeaveForm({employee_id:"",leave_type:"annual",start_date:localDate(),end_date:localDate(),paid:true,reason:""}));}}>
         <label>الموظف{employeeSelect(leaveForm.employee_id,v=>setLeaveForm(x=>({...x,employee_id:v})))}</label>
-        <label>نوع الإجازة<select value={leaveForm.leave_type} onChange={e=>setLeaveForm(v=>({...v,leave_type:e.target.value}))}><option value="annual">سنوية</option><option value="sick">مرضية</option><option value="unpaid">بدون أجر</option><option value="emergency">عارضة</option><option value="other">أخرى</option></select></label>
+        <label>نوع الإجازة<select value={leaveForm.leave_type} onChange={e=>setLeaveForm(v=>({...v,leave_type:e.target.value,paid:e.target.value==="unpaid"?false:v.paid}))}><option value="annual">سنوية</option><option value="sick">مرضية</option><option value="unpaid">بدون أجر</option><option value="emergency">عارضة</option><option value="other">أخرى</option></select></label>
         <label>من<input required type="date" value={leaveForm.start_date} onChange={e=>setLeaveForm(v=>({...v,start_date:e.target.value}))}/></label>
         <label>إلى<input required type="date" value={leaveForm.end_date} onChange={e=>setLeaveForm(v=>({...v,end_date:e.target.value}))}/></label>
-        <label><input type="checkbox" checked={leaveForm.paid} onChange={e=>setLeaveForm(v=>({...v,paid:e.target.checked}))}/> إجازة مدفوعة</label>
+        <label><input type="checkbox" disabled={leaveForm.leave_type==="unpaid"} checked={leaveForm.paid} onChange={e=>setLeaveForm(v=>({...v,paid:e.target.checked}))}/> إجازة مدفوعة</label>
         <label style={{gridColumn:"1/-1"}}>السبب<input value={leaveForm.reason} onChange={e=>setLeaveForm(v=>({...v,reason:e.target.value}))}/></label>
         <button className="primary" disabled={busy}>حفظ طلب الإجازة</button>
       </form></>}
