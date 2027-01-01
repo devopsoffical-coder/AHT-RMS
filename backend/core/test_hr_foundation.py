@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.utils import timezone as django_timezone
 from rest_framework.test import APITestCase
 
 from .models import HRAuditEvent, HRDepartment, HREmployee, HRWorkShift
@@ -172,6 +173,39 @@ class HRFoundationApiTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertTrue(response.data["ends_next_day"])
         self.assertEqual(response.data["duration_minutes"], 480)
+
+    def test_overnight_checkout_after_midnight_uses_previous_shift_work_date(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف الوردية الليلية", "hire_date": "2026-12-01",
+        }, format="json")
+        shift = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"N-{uuid4().hex[:8]}", "name": "وردية تنتهي بعد منتصف الليل",
+            "start_time": "18:00", "end_time": "02:00", "ends_next_day": True,
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        self.assertEqual(shift.status_code, 201, shift.data)
+
+        check_in_time = django_timezone.make_aware(
+            datetime(2027, 5, 1, 18, 0), django_timezone.get_current_timezone()
+        )
+        check_out_time = django_timezone.make_aware(
+            datetime(2027, 5, 2, 1, 30), django_timezone.get_current_timezone()
+        )
+        with patch("core.hr_views.timezone.now", return_value=check_in_time):
+            checked_in = self.client.post("/api/hr/attendance/", {
+                "action": "check_in", "employee_id": employee.data["id"],
+                "shift_id": shift.data["id"], "work_date": "2027-05-01",
+            }, format="json")
+        self.assertEqual(checked_in.status_code, 201, checked_in.data)
+
+        with patch("core.hr_views.timezone.now", return_value=check_out_time):
+            checked_out = self.client.post("/api/hr/attendance/", {
+                "action": "check_out", "employee_id": employee.data["id"],
+                "shift_id": shift.data["id"], "work_date": "2027-05-02",
+            }, format="json")
+        self.assertEqual(checked_out.status_code, 200, checked_out.data)
+        self.assertEqual(checked_out.data["work_date"], "2027-05-01")
+        self.assertIsNotNone(checked_out.data["check_out_at"])
 
     def test_overnight_shift_cannot_be_implicitly_inferred(self):
         response = self.client.post("/api/hr/lookups/shifts/", {
