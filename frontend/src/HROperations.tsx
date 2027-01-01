@@ -40,6 +40,7 @@ export default function HROperations({ permissions, isSuperuser }: { permissions
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [advanceForm, setAdvanceForm] = useState({ employee_id: "", request_date: localDate(), amount: "", installments: "1", reason: "" });
+  const [advanceRepayDrafts, setAdvanceRepayDrafts] = useState<Record<number, string>>({});
   const [penaltyForm, setPenaltyForm] = useState({ employee_id: "", penalty_date: localDate(), penalty_type: "warning", amount: "0", reason: "" });
   const [leaveForm, setLeaveForm] = useState({ employee_id: "", leave_type: "annual", start_date: localDate(), end_date: localDate(), paid: true, reason: "" });
   const [periodForm, setPeriodForm] = useState({ period_code: "", period_start: localDate().slice(0,7)+"-01", period_end: localDate() });
@@ -78,9 +79,9 @@ export default function HROperations({ permissions, isSuperuser }: { permissions
     catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ العملية."); }
     finally { setBusy(false); }
   };
-  const action = async (url: string, actionName: string) => {
+  const action = async (url: string, actionName: string, extra: Record<string, unknown> = {}) => {
     setBusy(true); setError("");
-    try { await api(url, { method: "POST", body: JSON.stringify({ action: actionName }) }); await load(); }
+    try { await api(url, { method: "POST", body: JSON.stringify({ action: actionName, ...extra }) }); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
     finally { setBusy(false); }
   };
@@ -111,7 +112,7 @@ export default function HROperations({ permissions, isSuperuser }: { permissions
         <label style={{gridColumn:"1/-1"}}>السبب<input required value={advanceForm.reason} onChange={e=>setAdvanceForm(v=>({...v,reason:e.target.value}))}/></label>
         <button className="primary" disabled={busy}>حفظ طلب السلفة</button>
       </form></>}
-      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>المبلغ</th><th>الأقساط</th><th>المسدد</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>{advances.map(a=><tr key={a.id}><td>{a.employee_name}</td><td>{a.request_date}</td><td>{a.amount}</td><td>{a.installments}</td><td>{a.repaid_amount}</td><td>{a.status}</td><td>{canChangeAdvance && (a.status==="requested"? <><button disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"reject")}>رفض</button></>:a.status==="approved"?<button disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"pay")}>تأكيد الصرف</button>:"—")}</td></tr>)}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>المبلغ</th><th>الأقساط</th><th>المسدد</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>{advances.map(a=><tr key={a.id}><td>{a.employee_name}</td><td>{a.request_date}</td><td>{a.amount}</td><td>{a.installments}</td><td>{a.repaid_amount}</td><td>{a.status}</td><td>{canChangeAdvance && (a.status==="requested"? <><button disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"reject")}>رفض</button></>:a.status==="approved"?<button disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"pay")}>تأكيد الصرف</button>:a.status==="paid"?<div style={{display:"flex",gap:6,alignItems:"center"}}><input aria-label="مبلغ السداد" type="number" min="0.01" step="0.01" style={{width:100}} placeholder="مبلغ السداد" value={advanceRepayDrafts[a.id]||""} onChange={e=>setAdvanceRepayDrafts(v=>({...v,[a.id]:e.target.value}))}/><button disabled={busy||!advanceRepayDrafts[a.id]} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"repay",{amount:advanceRepayDrafts[a.id]}).then(()=>setAdvanceRepayDrafts(v=>({...v,[a.id]:""})))}>تسجيل سداد</button></div>:"—")}</td></tr>)}</tbody></table></div>
     </>}
     {section==="penalties" && <>
       {canAddPenalty && <><h3>تسجيل جزاء</h3><form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/penalties/",penaltyForm,()=>setPenaltyForm({employee_id:"",penalty_date:localDate(),penalty_type:"warning",amount:"0",reason:""}));}}>
@@ -134,7 +135,7 @@ export default function HROperations({ permissions, isSuperuser }: { permissions
         <label style={{gridColumn:"1/-1"}}>السبب<input value={leaveForm.reason} onChange={e=>setLeaveForm(v=>({...v,reason:e.target.value}))}/></label>
         <button className="primary" disabled={busy}>حفظ طلب الإجازة</button>
       </form></>}
-      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>النوع</th><th>من</th><th>إلى</th><th>الأجر</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>{leaves.map(l=><tr key={l.id}><td>{l.employee_name}</td><td>{l.leave_type}</td><td>{l.start_date}</td><td>{l.end_date}</td><td>{l.paid?"مدفوعة":"بدون أجر"}</td><td>{l.status}</td><td>{canChangeLeave && (l.status==="requested"?<><button disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"reject")}>رفض</button></>:"—")}</td></tr>)}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>النوع</th><th>من</th><th>إلى</th><th>الأجر</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>{leaves.map(l=><tr key={l.id}><td>{l.employee_name}</td><td>{l.leave_type}</td><td>{l.start_date}</td><td>{l.end_date}</td><td>{l.paid?"مدفوعة":"بدون أجر"}</td><td>{l.status}</td><td>{canChangeLeave && (l.status==="requested"?<><button disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"reject")}>رفض</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"cancel")}>إلغاء الطلب</button></>:l.status==="approved"?<button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"cancel")}>إلغاء الإجازة</button>:"—")}</td></tr>)}</tbody></table></div>
     </>}
   </section>;
 }
