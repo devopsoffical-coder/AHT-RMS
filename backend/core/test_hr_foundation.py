@@ -448,3 +448,31 @@ class HRFoundationApiTests(APITestCase):
             "action": "approve",
         }, format="json")
         self.assertEqual(conflict.status_code, 409, conflict.data)
+
+    def test_manual_absence_requires_reason_and_prevents_duplicate_record(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف تسجيل غياب", "hire_date": "2026-12-01",
+        }, format="json")
+        shift = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"ABS-{uuid4().hex[:8]}", "name": "وردية الغياب",
+            "start_time": "08:00", "end_time": "16:00", "ends_next_day": False,
+        }, format="json")
+        payload = {
+            "action": "mark_absent", "employee_id": employee.data["id"],
+            "shift_id": shift.data["id"], "work_date": "2027-05-01",
+        }
+        missing_reason = self.client.post("/api/hr/attendance/", payload, format="json")
+        self.assertEqual(missing_reason.status_code, 400)
+        marked = self.client.post("/api/hr/attendance/", {
+            **payload, "reason": "لم يحضر الموظف الوردية",
+        }, format="json")
+        self.assertEqual(marked.status_code, 201, marked.data)
+        self.assertEqual(marked.data["attendance_status"], "absent")
+        duplicate = self.client.post("/api/hr/attendance/", {
+            **payload, "reason": "محاولة تسجيل مكررة",
+        }, format="json")
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertTrue(HRAuditEvent.objects.filter(
+            entity_type="attendance", entity_id=marked.data["id"],
+            action="mark_absent", reason="لم يحضر الموظف الوردية",
+        ).exists())
