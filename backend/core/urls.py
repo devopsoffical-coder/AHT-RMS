@@ -3,6 +3,7 @@ from .detailed_reports import DetailedReturnsReportAPIView
 from .views import health
 from .hr_views import HRAttendanceAPIView, HREmployeesAPIView, HREmployeeDetailAPIView, HRLookupsAPIView
 from .hr_operations_views import (HRAdvancesAPIView, HRAdvanceActionAPIView, HRPenaltiesAPIView, HRPenaltyActionAPIView, HRLeavesAPIView, HRLeaveActionAPIView, HRPayrollPeriodsAPIView, HRPayrollPeriodActionAPIView)
+from .hr_payroll_entry_views import HRPayrollEntryAPIView
 from .ai_assistant import ai_chat
 from .maintenance_views import maintenance_backups, maintenance_download, maintenance_job, maintenance_start
 from .auth_views import csrf_cookie, current_user, login_view, logout_view, setup_status, initial_setup
@@ -26,6 +27,7 @@ urlpatterns = [
     path("hr/leaves/<int:leave_id>/action/", HRLeaveActionAPIView.as_view(), name="hr-leave-action"),
     path("hr/payroll/periods/", HRPayrollPeriodsAPIView.as_view(), name="hr-payroll-periods"),
     path("hr/payroll/periods/<int:period_id>/", HRPayrollPeriodActionAPIView.as_view(), name="hr-payroll-period-detail"),
+    path("hr/payroll/entries/<int:entry_id>/", HRPayrollEntryAPIView.as_view(), name="hr-payroll-entry-detail"),
     path("hr/employees/<int:employee_id>/", HREmployeeDetailAPIView.as_view(), name="hr-employee-detail"),
     path("hr/lookups/<str:kind>/", HRLookupsAPIView.as_view(), name="hr-lookups"),
     path("ai/chat/", ai_chat, name="ai-chat"),
