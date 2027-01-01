@@ -275,7 +275,7 @@ class HRAttendanceAPIView(APIView):
             except HRAttendanceRecord.DoesNotExist:
                 return _hr_error("سجل الحضور غير موجود.", 404)
 
-        if action not in {"check_in", "check_out"}:
+        if action not in {"check_in", "check_out", "mark_absent"}:
             return _hr_error("نوع حركة الحضور غير صحيح.")
         try:
             employee_id = int(data.get("employee_id"))
@@ -291,7 +291,21 @@ class HRAttendanceAPIView(APIView):
         now = timezone.now()
         created = False
         try:
-            if action == "check_in":
+            if action == "mark_absent":
+                reason = str(data.get("reason", "")).strip()
+                if not reason:
+                    return _hr_error("سبب تسجيل الغياب مطلوب.")
+                record, created = HRAttendanceRecord.objects.get_or_create(
+                    employee=employee, shift=shift, work_date=work_date,
+                    defaults={"attendance_status": "absent", "source": "manual", "notes": reason},
+                )
+                if not created:
+                    if record.check_in_at or record.check_out_at or record.attendance_status == "absent":
+                        return _hr_error("يوجد سجل حضور أو غياب مسجل بالفعل لهذه الوردية.", 409)
+                    record.attendance_status = "absent"
+                    record.notes = reason
+                    record.save(update_fields=["attendance_status", "notes", "updated_at"])
+            elif action == "check_in":
                 record, created = HRAttendanceRecord.objects.get_or_create(
                     employee=employee, shift=shift, work_date=work_date,
                     defaults={"check_in_at": now, "attendance_status": "present", "source": "manual"},
@@ -315,7 +329,7 @@ class HRAttendanceAPIView(APIView):
         except IntegrityError:
             return _hr_error("توجد حركة حضور مسجلة بالفعل لهذا الموظف والوردية والتاريخ.", 409)
 
-        _hr_audit(request, "attendance", record.pk, action, after={"employee_id": record.employee_id, "shift_id": record.shift_id, "work_date": record.work_date.isoformat(), "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None, "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None})
+        _hr_audit(request, "attendance", record.pk, action, after={"employee_id": record.employee_id, "shift_id": record.shift_id, "work_date": record.work_date.isoformat(), "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None, "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None, "attendance_status": record.attendance_status}, reason=str(data.get("reason", "")).strip() or None)
         return Response({
             "id": record.id, "employee_id": record.employee_id, "shift_id": record.shift_id,
             "work_date": record.work_date.isoformat(),
