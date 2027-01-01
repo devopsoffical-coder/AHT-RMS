@@ -22,9 +22,60 @@ def _hr_audit(request, entity_type, entity_id, action, before=None, after=None, 
 
 
 def _hr_access(request):
-    # HR master-data access is restricted to administrators until granular HR roles
-    # are introduced with the complete attendance/payroll workflows.
-    return bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+    """Use Django model permissions for each HR area and operation."""
+    user = request.user
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+
+    path = request.path_info.rstrip("/") or "/"
+    method = request.method.upper()
+    model = ""
+    action = "view" if method == "GET" else "change"
+
+    if path == "/api/hr/employees":
+        model = "hremployee"
+        action = {"GET": "view", "POST": "add"}.get(method, "change")
+    elif path.startswith("/api/hr/employees/"):
+        model = "hremployee"
+    elif path.startswith("/api/hr/lookups/"):
+        kind = path.split("/")[4] if len(path.split("/")) > 4 else ""
+        model = {"departments": "hrdepartment", "job-titles": "hrjobtitle", "shifts": "hrworkshift"}.get(kind, "")
+        if method == "POST":
+            action = "add"
+    elif path == "/api/hr/attendance":
+        model = "hrattendancerecord"
+        if method == "POST":
+            action = "add" if request.data.get("action") == "check_in" else "change"
+    elif path == "/api/hr/advances":
+        model = "hradvance"
+        if method == "POST":
+            action = "add"
+    elif path.startswith("/api/hr/advances/"):
+        model = "hradvance"
+    elif path == "/api/hr/penalties":
+        model = "hrpenalty"
+        if method == "POST":
+            action = "add"
+    elif path.startswith("/api/hr/penalties/"):
+        model = "hrpenalty"
+    elif path == "/api/hr/leaves":
+        model = "hrleaverequest"
+        if method == "POST":
+            action = "add"
+    elif path.startswith("/api/hr/leaves/"):
+        model = "hrleaverequest"
+    elif path == "/api/hr/payroll/periods":
+        model = "hrpayrollperiod"
+        if method == "POST":
+            action = "add"
+    elif path.startswith("/api/hr/payroll/periods/"):
+        model = "hrpayrollperiod"
+    elif path.startswith("/api/hr/payroll/entries/"):
+        model = "hrpayrollentry"
+
+    return bool(model and user.has_perm(f"core.{action}_{model}"))
 
 
 def _employee_payload(employee):
