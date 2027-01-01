@@ -437,8 +437,8 @@ class HRDepartment(models.Model):
     code = models.CharField(max_length=30, unique=True)
     name = models.CharField(max_length=160)
     is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField()
-    updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         managed = False
