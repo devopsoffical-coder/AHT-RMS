@@ -9,6 +9,7 @@ type Employee = {
   basic_salary: string; notes: string;
 };
 type Lookup = { id: number; code: string; name: string };
+type LookupEdit = { kind: "departments" | "job-titles" | "shifts"; id: number; code: string; name: string; start_time?: string; end_time?: string; ends_next_day?: boolean; grace_minutes?: string };
 type Shift = Lookup & { start_time: string; end_time: string; ends_next_day: boolean; duration_minutes: number; grace_minutes: number };
 type Attendance = { id: number; employee_id: number; employee_no: string; employee_name: string; shift_id: number; shift_name: string; work_date: string; check_in_at: string | null; check_out_at: string | null; attendance_status: string; source: string; notes: string };
 
@@ -30,6 +31,9 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
   const canAddDepartment = hasPermission("add_hrdepartment");
   const canAddJobTitle = hasPermission("add_hrjobtitle");
   const canAddShift = hasPermission("add_hrworkshift");
+  const canChangeDepartment = hasPermission("change_hrdepartment");
+  const canChangeJobTitle = hasPermission("change_hrjobtitle");
+  const canChangeShift = hasPermission("change_hrworkshift");
   const canAddAttendance = hasPermission("add_hrattendancerecord");
   const canChangeAttendance = hasPermission("change_hrattendancerecord");
   const [rows, setRows] = useState<Employee[]>([]);
@@ -40,6 +44,10 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
   const [jobDraft, setJobDraft] = useState({ code: "", name: "" });
   const [shiftDraft, setShiftDraft] = useState({ code: "", name: "", start_time: "08:00", end_time: "16:00", ends_next_day: false, grace_minutes: "10" });
   const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupEdit, setLookupEdit] = useState<LookupEdit | null>(null);
+  const [lookupReason, setLookupReason] = useState("");
+  const [correctionId, setCorrectionId] = useState<number | null>(null);
+  const [correctionDraft, setCorrectionDraft] = useState({ check_in_at: "", check_out_at: "", reason: "" });
   const [attendanceRows, setAttendanceRows] = useState<Attendance[]>([]);
   const [attendanceDate, setAttendanceDate] = useState(localDate());
   const [attendanceEmployeeId, setAttendanceEmployeeId] = useState("");
@@ -86,6 +94,54 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
     try { await request("/api/hr/lookups/shifts/", { method: "POST", body: JSON.stringify({ ...shiftDraft, grace_minutes: Number(shiftDraft.grace_minutes) }) }); setShiftDraft({ code: "", name: "", start_time: "08:00", end_time: "16:00", ends_next_day: false, grace_minutes: "10" }); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الوردية."); }
     finally { setLookupBusy(false); }
+  };
+  const beginLookupEdit = (kind: LookupEdit["kind"], row: Lookup | Shift) => {
+    setLookupEdit({ kind, id: row.id, code: row.code, name: row.name,
+      ...(kind === "shifts" ? { start_time: (row as Shift).start_time, end_time: (row as Shift).end_time,
+        ends_next_day: (row as Shift).ends_next_day, grace_minutes: String((row as Shift).grace_minutes) } : {}) });
+    setLookupReason("");
+  };
+  const saveLookupEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!lookupEdit) return;
+    setLookupBusy(true); setError("");
+    try {
+      const payload = { ...lookupEdit, grace_minutes: lookupEdit.grace_minutes === undefined ? undefined : Number(lookupEdit.grace_minutes), reason: lookupReason };
+      await request(`/api/hr/lookups/${lookupEdit.kind}/`, { method: "PATCH", body: JSON.stringify(payload) });
+      setLookupEdit(null); setLookupReason(""); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعديل البيانات."); }
+    finally { setLookupBusy(false); }
+  };
+  const deactivateLookup = async (kind: LookupEdit["kind"], row: Lookup | Shift) => {
+    if (!window.confirm(`تأكيد تعطيل «${row.name}»؟ لن يتم حذف السجلات المرتبطة.`)) return;
+    setLookupBusy(true); setError("");
+    try {
+      await request(`/api/hr/lookups/${kind}/`, { method: "PATCH", body: JSON.stringify({ id: row.id, is_active: false, reason: "تعطيل من شاشة إعدادات الموارد البشرية" }) });
+      if (lookupEdit?.id === row.id) setLookupEdit(null);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعطيل السجل."); }
+    finally { setLookupBusy(false); }
+  };
+  const beginAttendanceCorrection = (row: Attendance) => {
+    setCorrectionId(row.id);
+    setCorrectionDraft({
+      check_in_at: row.check_in_at ? new Date(row.check_in_at).toISOString().slice(0,16) : "",
+      check_out_at: row.check_out_at ? new Date(row.check_out_at).toISOString().slice(0,16) : "",
+      reason: "",
+    });
+  };
+  const saveAttendanceCorrection = async (row: Attendance) => {
+    setAttendanceBusy(true); setError("");
+    try {
+      await request("/api/hr/attendance/", { method: "POST", body: JSON.stringify({
+        action: "correct", attendance_id: row.id,
+        check_in_at: correctionDraft.check_in_at || null,
+        check_out_at: correctionDraft.check_out_at || null,
+        reason: correctionDraft.reason,
+      }) });
+      setCorrectionId(null); await loadAttendance();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تصحيح سجل الحضور."); }
+    finally { setAttendanceBusy(false); }
   };
   const startEdit = (row: Employee) => {
     setEditing(row.id);
@@ -141,12 +197,24 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
           <h4>إضافة وردية</h4><label>كود الوردية<input required value={shiftDraft.code} onChange={e=>setShiftDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الوردية<input required value={shiftDraft.name} onChange={e=>setShiftDraft(v=>({...v,name:e.target.value}))}/></label><label>من<input required type="time" value={shiftDraft.start_time} onChange={e=>setShiftDraft(v=>({...v,start_time:e.target.value}))}/></label><label>إلى<input required type="time" value={shiftDraft.end_time} onChange={e=>setShiftDraft(v=>({...v,end_time:e.target.value}))}/></label><label><input type="checkbox" checked={shiftDraft.ends_next_day} onChange={e=>setShiftDraft(v=>({...v,ends_next_day:e.target.checked}))}/> الوردية تنتهي في اليوم التالي</label><label>السماح بالتأخير (دقيقة)<input type="number" min="0" max="360" value={shiftDraft.grace_minutes} onChange={e=>setShiftDraft(v=>({...v,grace_minutes:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الوردية</button>
         </form>}
       </div>
-      <div className="table-wrap"><table><thead><tr><th>الوردية</th><th>من</th><th>إلى</th><th>المدة</th><th>السماح</th></tr></thead><tbody>{shifts.map(s=><tr key={s.id}><td>{s.name} · {s.code}</td><td>{s.start_time}</td><td>{s.end_time}{s.ends_next_day ? " (اليوم التالي)" : ""}</td><td>{Math.floor(s.duration_minutes/60)} ساعة و{s.duration_minutes%60} دقيقة</td><td>{s.grace_minutes} دقيقة</td></tr>)}{!shifts.length && <tr><td colSpan={5} className="empty">لا توجد ورديات معرفة.</td></tr>}</tbody></table></div>
+      {(canChangeDepartment || canChangeJobTitle) && <div className="form-grid">
+        {canChangeDepartment && <div><h4>الإدارات</h4><div className="table-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>إجراء</th></tr></thead><tbody>{departments.map(row=><tr key={row.id}><td>{row.code}</td><td>{row.name}</td><td><button type="button" className="secondary" onClick={()=>beginLookupEdit("departments",row)}>تعديل</button> <button type="button" className="secondary" disabled={lookupBusy} onClick={()=>void deactivateLookup("departments",row)}>تعطيل</button></td></tr>)}</tbody></table></div></div>}
+        {canChangeJobTitle && <div><h4>الوظائف</h4><div className="table-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>إجراء</th></tr></thead><tbody>{jobs.map(row=><tr key={row.id}><td>{row.code}</td><td>{row.name}</td><td><button type="button" className="secondary" onClick={()=>beginLookupEdit("job-titles",row)}>تعديل</button> <button type="button" className="secondary" disabled={lookupBusy} onClick={()=>void deactivateLookup("job-titles",row)}>تعطيل</button></td></tr>)}</tbody></table></div></div>}
+      </div>}
+      <div className="table-wrap"><table><thead><tr><th>الوردية</th><th>من</th><th>إلى</th><th>المدة</th><th>السماح</th><th>إجراء</th></tr></thead><tbody>{shifts.map(s=><tr key={s.id}><td>{s.name} · {s.code}</td><td>{s.start_time}</td><td>{s.end_time}{s.ends_next_day ? " (اليوم التالي)" : ""}</td><td>{Math.floor(s.duration_minutes/60)} ساعة و{s.duration_minutes%60} دقيقة</td><td>{s.grace_minutes} دقيقة</td><td>{canChangeShift && <><button type="button" className="secondary" onClick={()=>beginLookupEdit("shifts",s)}>تعديل</button> <button type="button" className="secondary" disabled={lookupBusy} onClick={()=>void deactivateLookup("shifts",s)}>تعطيل</button></>}</td></tr>)}{!shifts.length && <tr><td colSpan={6} className="empty">لا توجد ورديات معرفة.</td></tr>}</tbody></table></div>
+      {lookupEdit && <form className="form-grid" onSubmit={saveLookupEdit}><h4 style={{gridColumn:"1/-1"}}>تعديل {lookupEdit.kind==="departments"?"الإدارة":lookupEdit.kind==="job-titles"?"الوظيفة":"الوردية"}</h4>
+        <label>الكود<input required value={lookupEdit.code} onChange={e=>setLookupEdit(v=>v?({...v,code:e.target.value}):v)}/></label>
+        <label>الاسم<input required value={lookupEdit.name} onChange={e=>setLookupEdit(v=>v?({...v,name:e.target.value}):v)}/></label>
+        {lookupEdit.kind==="shifts" && <><label>من<input required type="time" value={lookupEdit.start_time||""} onChange={e=>setLookupEdit(v=>v?({...v,start_time:e.target.value}):v)}/></label><label>إلى<input required type="time" value={lookupEdit.end_time||""} onChange={e=>setLookupEdit(v=>v?({...v,end_time:e.target.value}):v)}/></label><label><input type="checkbox" checked={!!lookupEdit.ends_next_day} onChange={e=>setLookupEdit(v=>v?({...v,ends_next_day:e.target.checked}):v)}/> تنتهي في اليوم التالي</label><label>السماح بالتأخير<input type="number" min="0" max="360" value={lookupEdit.grace_minutes||"0"} onChange={e=>setLookupEdit(v=>v?({...v,grace_minutes:e.target.value}):v)}/></label></>}
+        <label style={{gridColumn:"1/-1"}}>سبب التعديل<input value={lookupReason} onChange={e=>setLookupReason(e.target.value)}/></label>
+        <div style={{gridColumn:"1/-1",display:"flex",gap:8}}><button className="primary" disabled={lookupBusy}>حفظ التعديل</button><button type="button" className="secondary" onClick={()=>setLookupEdit(null)}>إلغاء</button></div>
+      </form>}
     </section>
     <section style={{marginTop:28}}><div className="panel-head"><div><h3>الحضور والانصراف</h3><p>تاريخ العمل هو تاريخ بداية الوردية، حتى لو تم الانصراف بعد منتصف الليل.</p></div></div>
       <div className="form-grid"><label>تاريخ العمل<input type="date" value={attendanceDate} onChange={e=>setAttendanceDate(e.target.value)}/></label><label>الموظف<select value={attendanceEmployeeId} onChange={e=>setAttendanceEmployeeId(e.target.value)}><option value="">اختر الموظف</option>{rows.filter(x=>x.employment_status==="active").map(x=><option key={x.id} value={x.id}>{x.employee_no} · {x.full_name}</option>)}</select></label><label>الوردية<select value={attendanceShiftId} onChange={e=>setAttendanceShiftId(e.target.value)}><option value="">اختر الوردية</option>{shifts.map(x=><option key={x.id} value={x.id}>{x.name} ({x.start_time} - {x.end_time}{x.ends_next_day ? " اليوم التالي" : ""})</option>)}</select></label></div>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}>{canAddAttendance && <button className="primary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_in")}>تسجيل حضور</button>}{canChangeAttendance && <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out")}>تسجيل انصراف</button>}<button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void loadAttendance().catch(e=>setError(e.message))}>عرض سجل اليوم</button></div>
-      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الحضور</th><th>الانصراف</th><th>إجراء</th></tr></thead><tbody>{attendanceRows.map(a=><tr key={a.id}><td>{a.employee_no} · {a.employee_name}</td><td>{a.shift_name}</td><td>{a.check_in_at ? new Date(a.check_in_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_out_at ? new Date(a.check_out_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_in_at && !a.check_out_at && canChangeAttendance ? <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out",a)}>تسجيل الانصراف</button> : "—"}</td></tr>)}{!attendanceRows.length && <tr><td colSpan={5} className="empty">لم يتم تحميل سجلات لهذا اليوم. اضغط عرض سجل اليوم.</td></tr>}</tbody></table></div>
+      {correctionId !== null && canChangeAttendance && <form className="form-grid" onSubmit={e=>{e.preventDefault();const row=attendanceRows.find(x=>x.id===correctionId);if(row)void saveAttendanceCorrection(row);}}><h4 style={{gridColumn:"1/-1"}}>تصحيح سجل الحضور</h4><label>وقت الحضور<input type="datetime-local" value={correctionDraft.check_in_at} onChange={e=>setCorrectionDraft(v=>({...v,check_in_at:e.target.value}))}/></label><label>وقت الانصراف<input type="datetime-local" value={correctionDraft.check_out_at} onChange={e=>setCorrectionDraft(v=>({...v,check_out_at:e.target.value}))}/></label><label style={{gridColumn:"1/-1"}}>سبب التصحيح<input required value={correctionDraft.reason} onChange={e=>setCorrectionDraft(v=>({...v,reason:e.target.value}))}/></label><div style={{gridColumn:"1/-1",display:"flex",gap:8}}><button className="primary" disabled={attendanceBusy}>حفظ التصحيح</button><button type="button" className="secondary" onClick={()=>setCorrectionId(null)}>إلغاء</button></div></form>}
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الحضور</th><th>الانصراف</th><th>إجراء</th></tr></thead><tbody>{attendanceRows.map(a=><tr key={a.id}><td>{a.employee_no} · {a.employee_name}</td><td>{a.shift_name}</td><td>{a.check_in_at ? new Date(a.check_in_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_out_at ? new Date(a.check_out_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_in_at && !a.check_out_at && canChangeAttendance ? <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out",a)}>تسجيل الانصراف</button> : "—"} {canChangeAttendance && <button className="secondary" type="button" onClick={()=>beginAttendanceCorrection(a)}>تصحيح</button>}</td></tr>)}{!attendanceRows.length && <tr><td colSpan={5} className="empty">لم يتم تحميل سجلات لهذا اليوم. اضغط عرض سجل اليوم.</td></tr>}</tbody></table></div>
     </section>
     <div className="panel-head" style={{marginTop:24}}><h3>سجل الموظفين ({filtered.length})</h3><input placeholder="بحث بالاسم أو الكود أو الهاتف" value={query} onChange={e => setQuery(e.target.value)} /></div>
     <div className="table-wrap"><table><thead><tr><th>كود الموظف</th><th>الاسم</th><th>الإدارة / الوظيفة</th><th>تاريخ التعيين</th><th>الحالة</th><th>المرتب الأساسي</th><th>إجراء</th></tr></thead><tbody>
