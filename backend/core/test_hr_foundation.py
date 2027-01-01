@@ -355,3 +355,63 @@ class HRFoundationApiTests(APITestCase):
             "reason": "اختبار ترتيب الأوقات",
         }, format="json")
         self.assertEqual(invalid.status_code, 400)
+
+    def test_payroll_periods_reject_overlapping_date_ranges(self):
+        first = self.client.post("/api/hr/payroll/periods/", {
+            "period_code": f"PAY-{uuid4().hex[:8]}",
+            "period_start": "2027-01-01", "period_end": "2027-01-31",
+        }, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        overlap = self.client.post("/api/hr/payroll/periods/", {
+            "period_code": f"PAY-{uuid4().hex[:8]}",
+            "period_start": "2027-01-20", "period_end": "2027-02-19",
+        }, format="json")
+        self.assertEqual(overlap.status_code, 409, overlap.data)
+        adjacent = self.client.post("/api/hr/payroll/periods/", {
+            "period_code": f"PAY-{uuid4().hex[:8]}",
+            "period_start": "2027-02-01", "period_end": "2027-02-28",
+        }, format="json")
+        self.assertEqual(adjacent.status_code, 201, adjacent.data)
+
+    def test_payroll_entry_recalculates_net_and_tracks_partial_payment(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف اختبار كشف المرتب", "hire_date": "2026-12-01",
+            "basic_salary": "5000.00",
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        period = self.client.post("/api/hr/payroll/periods/", {
+            "period_code": f"PAY-{uuid4().hex[:8]}",
+            "period_start": "2027-03-01", "period_end": "2027-03-31",
+        }, format="json")
+        self.assertEqual(period.status_code, 201, period.data)
+        detail = self.client.get(f"/api/hr/payroll/periods/{period.data['id']}/")
+        self.assertEqual(detail.status_code, 200, detail.data)
+        entry_id = detail.data["entries"][0]["id"]
+
+        changed = self.client.patch(f"/api/hr/payroll/entries/{entry_id}/", {
+            "allowances": "500.00", "bonuses": "100.00",
+            "attendance_deduction": "50.00", "advance_deduction": "200.00",
+        }, format="json")
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(changed.data["net_salary"], "5350.00")
+
+        approved = self.client.post(f"/api/hr/payroll/periods/{period.data['id']}/", {
+            "action": "approve",
+        }, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        posted = self.client.post(f"/api/hr/payroll/periods/{period.data['id']}/", {
+            "action": "post",
+        }, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+
+        paid = self.client.patch(f"/api/hr/payroll/entries/{entry_id}/", {
+            "paid_amount": "2000.00",
+        }, format="json")
+        self.assertEqual(paid.status_code, 200, paid.data)
+        self.assertEqual(paid.data["payment_status"], "partially_paid")
+        self.assertEqual(paid.data["paid_amount"], "2000.00")
+
+        locked = self.client.patch(f"/api/hr/payroll/entries/{entry_id}/", {
+            "allowances": "900.00",
+        }, format="json")
+        self.assertEqual(locked.status_code, 409, locked.data)
