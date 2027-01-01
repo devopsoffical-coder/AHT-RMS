@@ -554,6 +554,44 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(conflict.status_code, 409, conflict.data)
 
+    def test_attendance_checkin_cannot_override_absence_leave_or_holiday(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف منع تعارض الحضور", "hire_date": "2026-12-01",
+        }, format="json")
+        shift = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"STATE-{uuid4().hex[:8]}", "name": "وردية حالات الحضور",
+            "start_time": "08:00", "end_time": "16:00", "ends_next_day": False,
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        self.assertEqual(shift.status_code, 201, shift.data)
+
+        absent = self.client.post("/api/hr/attendance/", {
+            "action": "mark_absent", "employee_id": employee.data["id"],
+            "shift_id": shift.data["id"], "work_date": "2027-07-01",
+            "reason": "غياب موثق",
+        }, format="json")
+        self.assertEqual(absent.status_code, 201, absent.data)
+        checkin_after_absence = self.client.post("/api/hr/attendance/", {
+            "action": "check_in", "employee_id": employee.data["id"],
+            "shift_id": shift.data["id"], "work_date": "2027-07-01",
+        }, format="json")
+        self.assertEqual(checkin_after_absence.status_code, 409, checkin_after_absence.data)
+        self.assertEqual(
+            HRAttendanceRecord.objects.get(pk=absent.data["id"]).attendance_status,
+            "absent",
+        )
+
+        for status, day in (("leave", "2027-07-02"), ("holiday", "2027-07-03")):
+            HRAttendanceRecord.objects.create(
+                employee_id=employee.data["id"], shift_id=shift.data["id"],
+                work_date=day, attendance_status=status,
+            )
+            conflict = self.client.post("/api/hr/attendance/", {
+                "action": "check_in", "employee_id": employee.data["id"],
+                "shift_id": shift.data["id"], "work_date": day,
+            }, format="json")
+            self.assertEqual(conflict.status_code, 409, conflict.data)
+
     def test_manual_absence_requires_reason_and_prevents_duplicate_record(self):
         employee = self.client.post("/api/hr/employees/", {
             "full_name": "موظف تسجيل غياب", "hire_date": "2026-12-01",
