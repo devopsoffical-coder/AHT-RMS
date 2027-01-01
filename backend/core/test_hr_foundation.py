@@ -598,6 +598,39 @@ class HRFoundationApiTests(APITestCase):
             }, format="json")
             self.assertEqual(absence_conflict.status_code, 409, absence_conflict.data)
 
+    def test_leave_approval_and_cancellation_audit_before_and_after_states(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف مراجعة الإجازة", "hire_date": "2026-12-01",
+        }, format="json")
+        leave = self.client.post("/api/hr/leaves/", {
+            "employee_id": employee.data["id"], "leave_type": "annual",
+            "start_date": "2027-08-10", "end_date": "2027-08-14",
+            "paid": True,
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        self.assertEqual(leave.status_code, 201, leave.data)
+
+        approved = self.client.post(f"/api/hr/leaves/{leave.data['id']}/action/", {
+            "action": "approve",
+        }, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        approval_audit = HRAuditEvent.objects.get(
+            entity_type="HRLeaveRequest", entity_id=leave.data["id"], action="approve",
+        )
+        self.assertEqual(approval_audit.before_data["status"], "requested")
+        self.assertEqual(approval_audit.after_data["status"], "approved")
+        self.assertEqual(approval_audit.after_data["start_date"], "2027-08-10")
+
+        cancelled = self.client.post(f"/api/hr/leaves/{leave.data['id']}/action/", {
+            "action": "cancel",
+        }, format="json")
+        self.assertEqual(cancelled.status_code, 200, cancelled.data)
+        cancellation_audit = HRAuditEvent.objects.get(
+            entity_type="HRLeaveRequest", entity_id=leave.data["id"], action="cancel",
+        )
+        self.assertEqual(cancellation_audit.before_data["status"], "approved")
+        self.assertEqual(cancellation_audit.after_data["status"], "cancelled")
+
     def test_manual_absence_requires_reason_and_prevents_duplicate_record(self):
         employee = self.client.post("/api/hr/employees/", {
             "full_name": "موظف تسجيل غياب", "hire_date": "2026-12-01",
