@@ -404,7 +404,12 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(posted.status_code, 200, posted.data)
 
+        # The UI submits the full row, including unchanged salary components.
+        # Unchanged fields must not be treated as forbidden post-approval edits.
         paid = self.client.patch(f"/api/hr/payroll/entries/{entry_id}/", {
+            "allowances": "500.00", "bonuses": "100.00",
+            "attendance_deduction": "50.00", "advance_deduction": "200.00",
+            "penalty_deduction": "0.00", "other_deductions": "0.00",
             "paid_amount": "2000.00",
         }, format="json")
         self.assertEqual(paid.status_code, 200, paid.data)
