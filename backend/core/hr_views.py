@@ -76,7 +76,7 @@ class HREmployeesAPIView(APIView):
                 raise ValueError
             with transaction.atomic():
                 employee = HREmployee.objects.create(
-                    employee_no=f"TMP-{uuid4().hex}", full_name=name,
+                    employee_no=f"TMP-{uuid4().hex[:25]}", full_name=name,
                     national_id=(str(data.get("national_id", "")).strip() or None),
                     phone=(str(data.get("phone", "")).strip() or None),
                     email=(str(data.get("email", "")).strip() or None),
@@ -288,3 +288,4 @@ class HRLookupsAPIView(APIView):
             return _hr_error("صيغة الوقت أو فترة السماح غير صحيحة.")
         except IntegrityError:
             return _hr_error("الكود مستخدم بالفعل.")
+￿￿
