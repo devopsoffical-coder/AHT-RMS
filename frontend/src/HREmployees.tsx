@@ -23,7 +23,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export default function HREmployees() {
+export default function HREmployees({ permissions, isSuperuser }: { permissions: string[]; isSuperuser: boolean }) {
+  const hasPermission = (code: string) => isSuperuser || permissions.includes(`core.${code}`);
+  const canAddEmployee = hasPermission("add_hremployee");
+  const canChangeEmployee = hasPermission("change_hremployee");
+  const canAddDepartment = hasPermission("add_hrdepartment");
+  const canAddJobTitle = hasPermission("add_hrjobtitle");
+  const canAddShift = hasPermission("add_hrworkshift");
+  const canAddAttendance = hasPermission("add_hrattendancerecord");
+  const canChangeAttendance = hasPermission("change_hrattendancerecord");
   const [rows, setRows] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Lookup[]>([]);
   const [jobs, setJobs] = useState<Lookup[]>([]);
@@ -102,9 +110,9 @@ export default function HREmployees() {
   };
   const filtered = rows.filter(row => [row.employee_no, row.full_name, row.phone, row.national_id].some(v => v.toLowerCase().includes(query.toLowerCase())));
   return <section className="panel">
-    <div className="panel-head"><div><span className="eyebrow">HUMAN RESOURCES</span><h2>ملفات الموظفين</h2><p>السجل الوظيفي الأساسي — الحضور والمرتبات والسلف والجزاءات ستُربط بملف الموظف.</p></div><button className="secondary" type="button" onClick={() => { setForm(blank); setEditing(null); }}>موظف جديد</button></div>
+    <div className="panel-head"><div><span className="eyebrow">HUMAN RESOURCES</span><h2>ملفات الموظفين</h2><p>السجل الوظيفي الأساسي — الحضور والمرتبات والسلف والجزاءات ستُربط بملف الموظف.</p></div>{canAddEmployee && <button className="secondary" type="button" onClick={() => { setForm(blank); setEditing(null); }}>موظف جديد</button>}</div>
     {error && <div className="alert" role="alert">{error}</div>}
-    <form onSubmit={save} className="form-grid">
+    {(canAddEmployee || canChangeEmployee) && <form onSubmit={save} className="form-grid">
       <label>اسم الموظف<input required value={form.full_name} onChange={e => change("full_name", e.target.value)}/></label>
       <label>الرقم القومي<input value={form.national_id} onChange={e => change("national_id", e.target.value)}/></label>
       <label>رقم الهاتف<input value={form.phone} onChange={e => change("phone", e.target.value)}/></label>
@@ -120,29 +128,29 @@ export default function HREmployees() {
       <label style={{gridColumn:"1 / -1"}}>العنوان<textarea value={form.address} onChange={e => change("address", e.target.value)}/></label>
       <label style={{gridColumn:"1 / -1"}}>ملاحظات<textarea value={form.notes} onChange={e => change("notes", e.target.value)}/></label>
       <div style={{gridColumn:"1 / -1",display:"flex",gap:8}}><button className="primary" disabled={busy}>{busy ? "جارٍ الحفظ..." : editing ? "حفظ التعديلات" : "إضافة الموظف"}</button>{editing && <button className="secondary" type="button" onClick={() => {setEditing(null);setForm(blank);}}>إلغاء</button>}</div>
-    </form>
+    </form>}
     <section style={{marginTop:28}}><div className="panel-head"><div><h3>إعدادات شؤون الموظفين</h3><p>إدارة الإدارات والوظائف وتعريف الورديات قبل تشغيل الحضور والانصراف.</p></div></div>
       <div className="form-grid">
-        <form onSubmit={e => { e.preventDefault(); void saveLookup("departments", departmentDraft, () => setDepartmentDraft({code:"",name:""})); }}>
+        {canAddDepartment && <form onSubmit={e => { e.preventDefault(); void saveLookup("departments", departmentDraft, () => setDepartmentDraft({code:"",name:""})); }}>
           <h4>إضافة إدارة</h4><label>كود الإدارة<input required value={departmentDraft.code} onChange={e=>setDepartmentDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الإدارة<input required value={departmentDraft.name} onChange={e=>setDepartmentDraft(v=>({...v,name:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الإدارة</button>
-        </form>
-        <form onSubmit={e => { e.preventDefault(); void saveLookup("job-titles", jobDraft, () => setJobDraft({code:"",name:""})); }}>
+        </form>}
+        {canAddJobTitle && <form onSubmit={e => { e.preventDefault(); void saveLookup("job-titles", jobDraft, () => setJobDraft({code:"",name:""})); }}>
           <h4>إضافة وظيفة</h4><label>كود الوظيفة<input required value={jobDraft.code} onChange={e=>setJobDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الوظيفة<input required value={jobDraft.name} onChange={e=>setJobDraft(v=>({...v,name:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الوظيفة</button>
-        </form>
-        <form onSubmit={saveShift}>
+        </form>}
+        {canAddShift && <form onSubmit={saveShift}>
           <h4>إضافة وردية</h4><label>كود الوردية<input required value={shiftDraft.code} onChange={e=>setShiftDraft(v=>({...v,code:e.target.value}))}/></label><label>اسم الوردية<input required value={shiftDraft.name} onChange={e=>setShiftDraft(v=>({...v,name:e.target.value}))}/></label><label>من<input required type="time" value={shiftDraft.start_time} onChange={e=>setShiftDraft(v=>({...v,start_time:e.target.value}))}/></label><label>إلى<input required type="time" value={shiftDraft.end_time} onChange={e=>setShiftDraft(v=>({...v,end_time:e.target.value}))}/></label><label><input type="checkbox" checked={shiftDraft.ends_next_day} onChange={e=>setShiftDraft(v=>({...v,ends_next_day:e.target.checked}))}/> الوردية تنتهي في اليوم التالي</label><label>السماح بالتأخير (دقيقة)<input type="number" min="0" max="360" value={shiftDraft.grace_minutes} onChange={e=>setShiftDraft(v=>({...v,grace_minutes:e.target.value}))}/></label><button className="secondary" disabled={lookupBusy}>حفظ الوردية</button>
-        </form>
+        </form>}
       </div>
       <div className="table-wrap"><table><thead><tr><th>الوردية</th><th>من</th><th>إلى</th><th>المدة</th><th>السماح</th></tr></thead><tbody>{shifts.map(s=><tr key={s.id}><td>{s.name} · {s.code}</td><td>{s.start_time}</td><td>{s.end_time}{s.ends_next_day ? " (اليوم التالي)" : ""}</td><td>{Math.floor(s.duration_minutes/60)} ساعة و{s.duration_minutes%60} دقيقة</td><td>{s.grace_minutes} دقيقة</td></tr>)}{!shifts.length && <tr><td colSpan={5} className="empty">لا توجد ورديات معرفة.</td></tr>}</tbody></table></div>
     </section>
     <section style={{marginTop:28}}><div className="panel-head"><div><h3>الحضور والانصراف</h3><p>تاريخ العمل هو تاريخ بداية الوردية، حتى لو تم الانصراف بعد منتصف الليل.</p></div></div>
       <div className="form-grid"><label>تاريخ العمل<input type="date" value={attendanceDate} onChange={e=>setAttendanceDate(e.target.value)}/></label><label>الموظف<select value={attendanceEmployeeId} onChange={e=>setAttendanceEmployeeId(e.target.value)}><option value="">اختر الموظف</option>{rows.filter(x=>x.employment_status==="active").map(x=><option key={x.id} value={x.id}>{x.employee_no} · {x.full_name}</option>)}</select></label><label>الوردية<select value={attendanceShiftId} onChange={e=>setAttendanceShiftId(e.target.value)}><option value="">اختر الوردية</option>{shifts.map(x=><option key={x.id} value={x.id}>{x.name} ({x.start_time} - {x.end_time}{x.ends_next_day ? " اليوم التالي" : ""})</option>)}</select></label></div>
-      <div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}><button className="primary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_in")}>تسجيل حضور</button><button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out")}>تسجيل انصراف</button><button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void loadAttendance().catch(e=>setError(e.message))}>عرض سجل اليوم</button></div>
-      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الحضور</th><th>الانصراف</th><th>إجراء</th></tr></thead><tbody>{attendanceRows.map(a=><tr key={a.id}><td>{a.employee_no} · {a.employee_name}</td><td>{a.shift_name}</td><td>{a.check_in_at ? new Date(a.check_in_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_out_at ? new Date(a.check_out_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_in_at && !a.check_out_at ? <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out",a)}>تسجيل الانصراف</button> : "—"}</td></tr>)}{!attendanceRows.length && <tr><td colSpan={5} className="empty">لم يتم تحميل سجلات لهذا اليوم. اضغط عرض سجل اليوم.</td></tr>}</tbody></table></div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}>{canAddAttendance && <button className="primary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_in")}>تسجيل حضور</button>}{canChangeAttendance && <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out")}>تسجيل انصراف</button>}<button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void loadAttendance().catch(e=>setError(e.message))}>عرض سجل اليوم</button></div>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الحضور</th><th>الانصراف</th><th>إجراء</th></tr></thead><tbody>{attendanceRows.map(a=><tr key={a.id}><td>{a.employee_no} · {a.employee_name}</td><td>{a.shift_name}</td><td>{a.check_in_at ? new Date(a.check_in_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_out_at ? new Date(a.check_out_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_in_at && !a.check_out_at && canChangeAttendance ? <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out",a)}>تسجيل الانصراف</button> : "—"}</td></tr>)}{!attendanceRows.length && <tr><td colSpan={5} className="empty">لم يتم تحميل سجلات لهذا اليوم. اضغط عرض سجل اليوم.</td></tr>}</tbody></table></div>
     </section>
     <div className="panel-head" style={{marginTop:24}}><h3>سجل الموظفين ({filtered.length})</h3><input placeholder="بحث بالاسم أو الكود أو الهاتف" value={query} onChange={e => setQuery(e.target.value)} /></div>
     <div className="table-wrap"><table><thead><tr><th>كود الموظف</th><th>الاسم</th><th>الإدارة / الوظيفة</th><th>تاريخ التعيين</th><th>الحالة</th><th>المرتب الأساسي</th><th>إجراء</th></tr></thead><tbody>
-      {filtered.map(row => <tr key={row.id}><td>{row.employee_no}</td><td>{row.full_name}<small>{row.phone}</small></td><td>{row.department_name || "—"}<small>{row.job_title_name}</small></td><td>{row.hire_date}</td><td>{({active:"على رأس العمل",on_leave:"إجازة",suspended:"موقوف",terminated:"منتهي الخدمة"} as Record<string,string>)[row.employment_status] || row.employment_status}</td><td>{Number(row.basic_salary).toLocaleString("ar-EG",{style:"currency",currency:"EGP"})}</td><td><button className="secondary" type="button" onClick={() => startEdit(row)}>تعديل</button></td></tr>)}
+      {filtered.map(row => <tr key={row.id}><td>{row.employee_no}</td><td>{row.full_name}<small>{row.phone}</small></td><td>{row.department_name || "—"}<small>{row.job_title_name}</small></td><td>{row.hire_date}</td><td>{({active:"على رأس العمل",on_leave:"إجازة",suspended:"موقوف",terminated:"منتهي الخدمة"} as Record<string,string>)[row.employment_status] || row.employment_status}</td><td>{Number(row.basic_salary).toLocaleString("ar-EG",{style:"currency",currency:"EGP"})}</td><td>{canChangeEmployee && <button className="secondary" type="button" onClick={() => startEdit(row)}>تعديل</button>}</td></tr>)}
       {!filtered.length && <tr><td colSpan={7} className="empty">لا توجد سجلات موظفين.</td></tr>}
     </tbody></table></div>
   </section>;
