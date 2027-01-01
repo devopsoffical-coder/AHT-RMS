@@ -825,6 +825,23 @@ class ConsumptionPolicyAPIView(APIView):
         } for rule in rows])
 
     @transaction.atomic
+    def delete(self, request, policy_id=None):
+        if not policy_id:
+            return _error("حدد السياسة المطلوب حذفها.", 400)
+        rule = ItemConsumptionRule.objects.select_for_update().filter(pk=policy_id).first()
+        if not rule:
+            return _error("السياسة غير موجودة.", 404)
+        if rule.is_active:
+            return _error("لا يمكن حذف سياسة الاستهلاك الحالية. يمكن حذف السياسات التاريخية غير النشطة فقط.", 409)
+        # Keep policies that may be needed to explain already-calculated return consumption.
+        if ReturnPieceDetail.objects.filter(return_line__item_id=rule.item_id, consumption_amount__isnull=False).exists():
+            return _error("لا يمكن حذف هذه السياسة لأنها مرتبطة بقطع مرتجعات لها حساب استهلاك محفوظ. احتفظ بها كسجل تاريخي.", 409)
+        AuditLog.objects.filter(entity_type="consumption_policy", entity_id=rule.pk).delete()
+        rule.tiers.all().delete()
+        rule.delete()
+        return Response({"deleted": True, "id": policy_id})
+
+    @transaction.atomic
     def post(self, request):
         try:
             item = get_object_or_404(Item, pk=request.data.get("item_id"), is_active=True)
