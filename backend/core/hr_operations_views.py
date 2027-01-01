@@ -265,6 +265,12 @@ class HRLeaveActionAPIView(APIView):
         except HRLeaveRequest.DoesNotExist:
             return _hr_error("طلب الإجازة غير موجود.", 404)
         action = request.data.get("action")
+        before = {
+            "status": row.status,
+            "start_date": row.start_date.isoformat(),
+            "end_date": row.end_date.isoformat(),
+            "paid": row.paid,
+        }
         if action == "approve" and row.status == "requested":
             # Serialize approvals per employee to prevent concurrent overlapping approvals.
             HREmployee.objects.select_for_update().get(pk=row.employee_id)
@@ -282,7 +288,12 @@ class HRLeaveActionAPIView(APIView):
         else:
             return _hr_error("الإجراء غير متاح في الحالة الحالية.", 409)
         row.save()
-        _audit(request, row, action, after={"status": row.status})
+        _audit(request, row, action, before=before, after={
+            "status": row.status,
+            "start_date": row.start_date.isoformat(),
+            "end_date": row.end_date.isoformat(),
+            "paid": row.paid,
+        })
         return Response({"id": row.pk, "status": row.status})
 
 
