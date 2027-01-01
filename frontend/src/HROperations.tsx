@@ -1,0 +1,107 @@
+import { useCallback, useEffect, useState } from "react";
+
+type Employee = { id: number; employee_no: string; full_name: string };
+type Advance = { id: number; employee_id: number; employee_no: string; employee_name: string; request_date: string; amount: string; reason: string; installments: number; status: string; repaid_amount: string };
+type Penalty = { id: number; employee_id: number; employee_no: string; employee_name: string; penalty_date: string; penalty_type: string; reason: string; amount: string; status: string };
+type Leave = { id: number; employee_id: number; employee_no: string; employee_name: string; leave_type: string; start_date: string; end_date: string; paid: boolean; reason: string; status: string };
+type Period = { id: number; period_code: string; period_start: string; period_end: string; status: string; employee_count: number; total_net: string };
+type Section = "payroll" | "advances" | "penalties" | "leaves";
+
+function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, { credentials: "same-origin", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || data.detail || "تعذر تنفيذ العملية.");
+  return data as T;
+}
+const inputStyle = { width: "100%" };
+
+export default function HROperations() {
+  const [section, setSection] = useState<Section>("payroll");
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [advances, setAdvances] = useState<Advance[]>([]);
+  const [penalties, setPenalties] = useState<Penalty[]>([]);
+  const [leaves, setLeaves] = useState<Leave[]>([]);
+  const [periods, setPeriods] = useState<Period[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [advanceForm, setAdvanceForm] = useState({ employee_id: "", request_date: localDate(), amount: "", installments: "1", reason: "" });
+  const [penaltyForm, setPenaltyForm] = useState({ employee_id: "", penalty_date: localDate(), penalty_type: "warning", amount: "0", reason: "" });
+  const [leaveForm, setLeaveForm] = useState({ employee_id: "", leave_type: "annual", start_date: localDate(), end_date: localDate(), paid: true, reason: "" });
+  const [periodForm, setPeriodForm] = useState({ period_code: "", period_start: localDate().slice(0,7)+"-01", period_end: localDate() });
+
+  const load = useCallback(async () => {
+    const [e,a,p,l,pr] = await Promise.all([
+      api<Employee[]>("/api/hr/employees/"), api<Advance[]>("/api/hr/advances/"),
+      api<Penalty[]>("/api/hr/penalties/"), api<Leave[]>("/api/hr/leaves/"),
+      api<Period[]>("/api/hr/payroll/periods/"),
+    ]);
+    setEmployees(e); setAdvances(a); setPenalties(p); setLeaves(l); setPeriods(pr);
+  }, []);
+  useEffect(() => { void load().catch(e => setError(e.message)); }, [load]);
+
+  const submit = async (url: string, data: unknown, reset: () => void) => {
+    setBusy(true); setError("");
+    try { await api(url, { method: "POST", body: JSON.stringify(data) }); reset(); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ العملية."); }
+    finally { setBusy(false); }
+  };
+  const action = async (url: string, actionName: string) => {
+    setBusy(true); setError("");
+    try { await api(url, { method: "POST", body: JSON.stringify({ action: actionName }) }); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الإجراء."); }
+    finally { setBusy(false); }
+  };
+  const employeeSelect = (value: string, onChange: (v: string) => void) => <select required style={inputStyle} value={value} onChange={e=>onChange(e.target.value)}><option value="">اختر الموظف</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_no} · {e.full_name}</option>)}</select>;
+  const nav: [Section,string][] = [["payroll","المرتبات"],["advances","السلف"],["penalties","الجزاءات"],["leaves","الإجازات"]];
+  return <section className="panel">
+    <div className="panel-head"><div><span className="eyebrow">AHT TRADING · HR</span><h2>إدارة شؤون الموظفين</h2><p>المرتبات والسلف والجزاءات والإجازات مع مسارات اعتماد وتسجيل للحركات.</p></div><button className="secondary" type="button" disabled={busy} onClick={()=>void load()}>تحديث البيانات</button></div>
+    {error && <div className="alert" role="alert">{error}</div>}
+    <div className="tabs" style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:20}}>{nav.map(([key,label])=><button key={key} type="button" className={section===key?"primary":"secondary"} onClick={()=>setSection(key)}>{label}</button>)}</div>
+    {section==="payroll" && <>
+      <h3>إنشاء فترة مرتبات</h3>
+      <form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/payroll/periods/",periodForm,()=>setPeriodForm({period_code:"",period_start:localDate().slice(0,7)+"-01",period_end:localDate()}));}}>
+        <label>كود الفترة<input required value={periodForm.period_code} onChange={e=>setPeriodForm(v=>({...v,period_code:e.target.value}))}/></label>
+        <label>من تاريخ<input required type="date" value={periodForm.period_start} onChange={e=>setPeriodForm(v=>({...v,period_start:e.target.value}))}/></label>
+        <label>إلى تاريخ<input required type="date" value={periodForm.period_end} onChange={e=>setPeriodForm(v=>({...v,period_end:e.target.value}))}/></label>
+        <button className="primary" disabled={busy}>إنشاء وحساب المرتبات الأساسية</button>
+      </form>
+      <div className="table-wrap"><table><thead><tr><th>الفترة</th><th>من</th><th>إلى</th><th>الموظفون</th><th>صافي المرتبات</th><th>الحالة</th><th>اعتماد</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{p.period_code}</td><td>{p.period_start}</td><td>{p.period_end}</td><td>{p.employee_count}</td><td>{p.total_net}</td><td>{p.status}</td><td>{p.status==="draft"? <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/payroll/periods/${p.id}/`,"approve")}>اعتماد</button>:p.status==="approved"?<button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/payroll/periods/${p.id}/`,"post")}>ترحيل</button>:"—"}</td></tr>)}</tbody></table></div>
+      <p className="muted">الفترة الحالية تنشئ مسودة بقيمة المرتب الأساسي المحفوظة لكل موظف نشط. الإضافات والخصومات وربط الدفع بالخزينة سيُستكمل قبل اعتماد دورة المرتبات النهائية.</p>
+    </>}
+    {section==="advances" && <>
+      <h3>تسجيل سلفة</h3><form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/advances/",advanceForm,()=>setAdvanceForm({employee_id:"",request_date:localDate(),amount:"",installments:"1",reason:""}));}}>
+        <label>الموظف{employeeSelect(advanceForm.employee_id,v=>setAdvanceForm(x=>({...x,employee_id:v})))}</label>
+        <label>تاريخ الطلب<input required type="date" value={advanceForm.request_date} onChange={e=>setAdvanceForm(v=>({...v,request_date:e.target.value}))}/></label>
+        <label>المبلغ<input required type="number" min="0.01" step="0.01" value={advanceForm.amount} onChange={e=>setAdvanceForm(v=>({...v,amount:e.target.value}))}/></label>
+        <label>عدد الأقساط<input required type="number" min="1" max="36" value={advanceForm.installments} onChange={e=>setAdvanceForm(v=>({...v,installments:e.target.value}))}/></label>
+        <label style={{gridColumn:"1/-1"}}>السبب<input required value={advanceForm.reason} onChange={e=>setAdvanceForm(v=>({...v,reason:e.target.value}))}/></label>
+        <button className="primary" disabled={busy}>حفظ طلب السلفة</button>
+      </form>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>المبلغ</th><th>الأقساط</th><th>المسدد</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>{advances.map(a=><tr key={a.id}><td>{a.employee_name}</td><td>{a.request_date}</td><td>{a.amount}</td><td>{a.installments}</td><td>{a.repaid_amount}</td><td>{a.status}</td><td>{a.status==="requested"? <><button disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"reject")}>رفض</button></>:a.status==="approved"?<button disabled={busy} onClick={()=>void action(`/api/hr/advances/${a.id}/action/`,"pay")}>تأكيد الصرف</button>:"—"}</td></tr>)}</tbody></table></div>
+    </>}
+    {section==="penalties" && <>
+      <h3>تسجيل جزاء</h3><form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/penalties/",penaltyForm,()=>setPenaltyForm({employee_id:"",penalty_date:localDate(),penalty_type:"warning",amount:"0",reason:""}));}}>
+        <label>الموظف{employeeSelect(penaltyForm.employee_id,v=>setPenaltyForm(x=>({...x,employee_id:v})))}</label>
+        <label>تاريخ الجزاء<input required type="date" value={penaltyForm.penalty_date} onChange={e=>setPenaltyForm(v=>({...v,penalty_date:e.target.value}))}/></label>
+        <label>نوع الجزاء<select value={penaltyForm.penalty_type} onChange={e=>setPenaltyForm(v=>({...v,penalty_type:e.target.value}))}><option value="warning">إنذار</option><option value="deduction">خصم مالي</option><option value="suspension">إيقاف</option><option value="other">أخرى</option></select></label>
+        <label>قيمة الخصم<input type="number" min="0" step="0.01" value={penaltyForm.amount} onChange={e=>setPenaltyForm(v=>({...v,amount:e.target.value}))}/></label>
+        <label style={{gridColumn:"1/-1"}}>السبب<input required value={penaltyForm.reason} onChange={e=>setPenaltyForm(v=>({...v,reason:e.target.value}))}/></label>
+        <button className="primary" disabled={busy}>حفظ الجزاء</button>
+      </form>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>النوع</th><th>الخصم</th><th>السبب</th><th>الحالة</th><th>اعتماد</th></tr></thead><tbody>{penalties.map(p=><tr key={p.id}><td>{p.employee_name}</td><td>{p.penalty_date}</td><td>{p.penalty_type}</td><td>{p.amount}</td><td>{p.reason}</td><td>{p.status}</td><td>{p.status==="pending"?<><button disabled={busy} onClick={()=>void action(`/api/hr/penalties/${p.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/penalties/${p.id}/action/`,"reject")}>رفض</button></>:"—"}</td></tr>)}</tbody></table></div>
+    </>}
+    {section==="leaves" && <>
+      <h3>طلب إجازة</h3><form className="form-grid" onSubmit={e=>{e.preventDefault();void submit("/api/hr/leaves/",leaveForm,()=>setLeaveForm({employee_id:"",leave_type:"annual",start_date:localDate(),end_date:localDate(),paid:true,reason:""}));}}>
+        <label>الموظف{employeeSelect(leaveForm.employee_id,v=>setLeaveForm(x=>({...x,employee_id:v})))}</label>
+        <label>نوع الإجازة<select value={leaveForm.leave_type} onChange={e=>setLeaveForm(v=>({...v,leave_type:e.target.value}))}><option value="annual">سنوية</option><option value="sick">مرضية</option><option value="unpaid">بدون أجر</option><option value="emergency">عارضة</option><option value="other">أخرى</option></select></label>
+        <label>من<input required type="date" value={leaveForm.start_date} onChange={e=>setLeaveForm(v=>({...v,start_date:e.target.value}))}/></label>
+        <label>إلى<input required type="date" value={leaveForm.end_date} onChange={e=>setLeaveForm(v=>({...v,end_date:e.target.value}))}/></label>
+        <label><input type="checkbox" checked={leaveForm.paid} onChange={e=>setLeaveForm(v=>({...v,paid:e.target.checked}))}/> إجازة مدفوعة</label>
+        <label style={{gridColumn:"1/-1"}}>السبب<input value={leaveForm.reason} onChange={e=>setLeaveForm(v=>({...v,reason:e.target.value}))}/></label>
+        <button className="primary" disabled={busy}>حفظ طلب الإجازة</button>
+      </form>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>النوع</th><th>من</th><th>إلى</th><th>الأجر</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>{leaves.map(l=><tr key={l.id}><td>{l.employee_name}</td><td>{l.leave_type}</td><td>{l.start_date}</td><td>{l.end_date}</td><td>{l.paid?"مدفوعة":"بدون أجر"}</td><td>{l.status}</td><td>{l.status==="requested"?<><button disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"approve")}>اعتماد</button> <button className="secondary" disabled={busy} onClick={()=>void action(`/api/hr/leaves/${l.id}/action/`,"reject")}>رفض</button></>:"—"}</td></tr>)}</tbody></table></div>
+    </>}
+  </section>;
+}
