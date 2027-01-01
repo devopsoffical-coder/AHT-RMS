@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, timezone as dt_timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -56,6 +57,48 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(HREmployee.objects.filter(full_name="موظف مرتب سالب").count(), 0)
+
+    def test_overnight_attendance_keeps_shift_start_work_date_after_midnight(self):
+        employee_response = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف وردية ليلية",
+            "hire_date": "2026-12-01",
+            "basic_salary": "5000",
+        }, format="json")
+        self.assertEqual(employee_response.status_code, 201, employee_response.data)
+        shift_response = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"N-{uuid4().hex[:8]}", "name": "وردية 18 إلى 2",
+            "start_time": "18:00", "end_time": "02:00", "ends_next_day": True,
+        }, format="json")
+        self.assertEqual(shift_response.status_code, 201, shift_response.data)
+        payload = {
+            "employee_id": employee_response.data["id"],
+            "shift_id": shift_response.data["id"],
+            "work_date": "2027-01-01",
+        }
+        with patch("core.hr_views.timezone.now", return_value=datetime(2027, 1, 1, 16, 0, tzinfo=dt_timezone.utc)):
+            check_in = self.client.post("/api/hr/attendance/", {**payload, "action": "check_in"}, format="json")
+        self.assertEqual(check_in.status_code, 201, check_in.data)
+        with patch("core.hr_views.timezone.now", return_value=datetime(2027, 1, 2, 0, 0, tzinfo=dt_timezone.utc)):
+            check_out = self.client.post("/api/hr/attendance/", {**payload, "action": "check_out"}, format="json")
+        self.assertEqual(check_out.status_code, 200, check_out.data)
+        self.assertEqual(check_out.data["work_date"], "2027-01-01")
+        self.assertLess(check_out.data["check_in_at"], check_out.data["check_out_at"])
+
+    def test_attendance_rejects_checkout_without_checkin(self):
+        employee_response = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف بدون حضور", "hire_date": "2026-12-01",
+        }, format="json")
+        shift_response = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"D-{uuid4().hex[:8]}", "name": "وردية نهارية",
+            "start_time": "08:00", "end_time": "16:00", "ends_next_day": False,
+        }, format="json")
+        response = self.client.post("/api/hr/attendance/", {
+            "employee_id": employee_response.data["id"],
+            "shift_id": shift_response.data["id"],
+            "work_date": "2027-01-01",
+            "action": "check_out",
+        }, format="json")
+        self.assertEqual(response.status_code, 409)
 
     def test_overnight_shift_keeps_explicit_next_day_flag_and_duration(self):
         response = self.client.post("/api/hr/lookups/shifts/", {
