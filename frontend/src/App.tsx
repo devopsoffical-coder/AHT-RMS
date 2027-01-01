@@ -124,7 +124,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
     if (["view_itemconsumptionrule", "view_item", "add_itemconsumptionrule", "change_itemconsumptionrule"].every(hasPermission)) tabs.add("policies");
     if (["view_financialaccount", "add_financialaccount", "change_financialaccount"].every(hasPermission)) tabs.add("financial-accounts");
     if (hasPermission("view_stockmovement")) tabs.add("stock");
-    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); tabs.add("maintenance"); tabs.add("hr-employees"); tabs.add("hr-operations"); }
+    if (isSuperuser) { tabs.add("users"); tabs.add("network-settings"); tabs.add("maintenance"); }
+    if (["view_hremployee", "view_hrdepartment", "view_hrjobtitle", "view_hrworkshift", "view_hrattendancerecord"].every(hasPermission)) tabs.add("hr-employees");
+    if (["view_hremployee", "view_hradvance", "view_hrpenalty", "view_hrleaverequest", "view_hrpayrollperiod", "view_hrpayrollentry"].every(hasPermission)) tabs.add("hr-operations");
     return tabs;
   }, [permissions, isSuperuser, balanceTypes, settlementTypes]);
   useEffect(() => {
@@ -1145,9 +1147,9 @@ function DashboardApp({ isSuperuser, permissions }: { isSuperuser: boolean; perm
         ) : tab === "financial-accounts" ? (
           <FinancialAccounts />
          ) : tab === "hr-employees" ? (
-          <HREmployees />
+          <HREmployees permissions={permissions} isSuperuser={isSuperuser} />
         ) : tab === "hr-operations" ? (
-          <HROperations />
+          <HROperations permissions={permissions} isSuperuser={isSuperuser} />
         ) : tab === "users" ? (
           <UserManagement />
         ) : tab === "network-settings" ? (
