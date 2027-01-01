@@ -63,7 +63,7 @@ class DetailedReturnsReportAPIView(APIView):
             elif mode == "invoice-exchange":
                 with connection.cursor() as cursor:
                     cursor.execute("""
-                        SELECT e.voucher_no, e.created_at::date,
+                        SELECT e.voucher_no, COALESCE(si.invoice_date, pi.invoice_date, e.created_at::date),
                                CASE WHEN e.invoice_type='sales' THEN 'مبيعات' ELSE 'مشتريات' END,
                                COALESCE(si.invoice_no, pi.invoice_no),
                                COALESCE(c.name, s.name), b.name,
@@ -81,8 +81,8 @@ class DetailedReturnsReportAPIView(APIView):
                         LEFT JOIN suppliers s ON s.id=e.supplier_id
                         JOIN branches b ON b.id=COALESCE(si.branch_id, pi.branch_id)
                         LEFT JOIN party_settlements ps ON ps.id=e.cash_settlement_id
-                        WHERE (%s::date IS NULL OR e.created_at::date >= %s)
-                          AND (%s::date IS NULL OR e.created_at::date <= %s)
+                        WHERE (%s::date IS NULL OR COALESCE(si.invoice_date, pi.invoice_date, e.created_at::date) >= %s)
+                          AND (%s::date IS NULL OR COALESCE(si.invoice_date, pi.invoice_date, e.created_at::date) <= %s)
                           AND (%s::bigint IS NULL OR b.id=%s)
                         ORDER BY e.created_at DESC, e.id DESC LIMIT 1001
                     """, [start, start, end, end, branch, branch])
