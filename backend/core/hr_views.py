@@ -1,10 +1,10 @@
 """Human resources foundation API: employee registry and shift definitions."""
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -66,7 +66,7 @@ class HREmployeesAPIView(APIView):
                 raise ValueError
             with transaction.atomic():
                 employee = HREmployee.objects.create(
-                    employee_no="PENDING", full_name=name,
+                    employee_no=f"TMP-{uuid4().hex}", full_name=name,
                     national_id=(str(data.get("national_id", "")).strip() or None),
                     phone=(str(data.get("phone", "")).strip() or None),
                     email=(str(data.get("email", "")).strip() or None),
