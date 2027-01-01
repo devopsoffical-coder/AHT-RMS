@@ -14,6 +14,7 @@ type Shift = Lookup & { start_time: string; end_time: string; ends_next_day: boo
 type Attendance = { id: number; employee_id: number; employee_no: string; employee_name: string; shift_id: number; shift_name: string; work_date: string; check_in_at: string | null; check_out_at: string | null; attendance_status: string; source: string; notes: string };
 
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function localDateTimeInput(value: string) { const d = new Date(value); const pad = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", ...init, headers: {
@@ -125,8 +126,8 @@ export default function HREmployees({ permissions, isSuperuser }: { permissions:
   const beginAttendanceCorrection = (row: Attendance) => {
     setCorrectionId(row.id);
     setCorrectionDraft({
-      check_in_at: row.check_in_at ? new Date(row.check_in_at).toISOString().slice(0,16) : "",
-      check_out_at: row.check_out_at ? new Date(row.check_out_at).toISOString().slice(0,16) : "",
+      check_in_at: row.check_in_at ? localDateTimeInput(row.check_in_at) : "",
+      check_out_at: row.check_out_at ? localDateTimeInput(row.check_out_at) : "",
       reason: "",
     });
   };
