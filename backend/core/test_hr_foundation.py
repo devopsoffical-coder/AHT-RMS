@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from rest_framework.test import APITestCase
 
-from .models import HREmployee, HRWorkShift
+from .models import HRAuditEvent, HRDepartment, HREmployee, HRWorkShift
 
 
 class HRFoundationApiTests(APITestCase):
@@ -264,3 +264,54 @@ class HRFoundationApiTests(APITestCase):
             client.force_authenticate(user=user)
             response = client.get(url)
             self.assertEqual(response.status_code, 200, f"{url}: {response.status_code}")
+
+    def test_lookup_records_can_be_edited_and_deactivated_without_deletion(self):
+        created = self.client.post("/api/hr/lookups/departments/", {
+            "code": f"DEP-{uuid4().hex[:8]}", "name": "إدارة قبل التعديل",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        department_id = created.data["id"]
+
+        changed = self.client.patch("/api/hr/lookups/departments/", {
+            "id": department_id, "name": "إدارة بعد التعديل",
+        }, format="json")
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(changed.data["name"], "إدارة بعد التعديل")
+
+        disabled = self.client.patch("/api/hr/lookups/departments/", {
+            "id": department_id, "is_active": False, "reason": "إيقاف الإدارة للاختبار",
+        }, format="json")
+        self.assertEqual(disabled.status_code, 200, disabled.data)
+        self.assertFalse(disabled.data["is_active"])
+        self.assertTrue(HRDepartment.objects.filter(pk=department_id).exists())
+        self.assertFalse(self.client.get("/api/hr/lookups/departments/").data)
+        self.assertTrue(HRAuditEvent.objects.filter(
+            entity_type="department", entity_id=department_id, action="deactivated",
+            reason="إيقاف الإدارة للاختبار",
+        ).exists())
+
+    def test_lookup_update_rejects_duplicate_code_and_invalid_shift_times(self):
+        first = self.client.post("/api/hr/lookups/job-titles/", {
+            "code": f"JOB-{uuid4().hex[:8]}", "name": "وظيفة أولى",
+        }, format="json")
+        second = self.client.post("/api/hr/lookups/job-titles/", {
+            "code": f"JOB-{uuid4().hex[:8]}", "name": "وظيفة ثانية",
+        }, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(second.status_code, 201, second.data)
+        duplicate = self.client.patch("/api/hr/lookups/job-titles/", {
+            "id": second.data["id"], "code": first.data["code"],
+        }, format="json")
+        self.assertEqual(duplicate.status_code, 400)
+
+        shift = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"SH-{uuid4().hex[:8]}", "name": "وردية اختبار",
+            "start_time": "08:00", "end_time": "16:00", "ends_next_day": False,
+        }, format="json")
+        self.assertEqual(shift.status_code, 201, shift.data)
+        invalid = self.client.patch("/api/hr/lookups/shifts/", {
+            "id": shift.data["id"], "start_time": "18:00", "end_time": "02:00",
+            "ends_next_day": False,
+        }, format="json")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(HRWorkShift.objects.get(pk=shift.data["id"]).start_time.strftime("%H:%M"), "08:00")
