@@ -1,5 +1,6 @@
 """Human resources foundation API: employee registry and shift definitions."""
 from datetime import date
+from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ from django.db.models import Q
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import HRDepartment, HREmployee, HRJobTitle, HRWorkShift
+from .models import HRAttendanceRecord, HRDepartment, HREmployee, HRJobTitle, HRWorkShift
 
 
 def _hr_error(message, status=400):
@@ -136,6 +137,87 @@ class HREmployeeDetailAPIView(APIView):
         except IntegrityError:
             return _hr_error("الرقم القومي مكرر أو توجد بيانات مرتبطة غير صحيحة.")
         return Response(_employee_payload(employee))
+
+
+
+class HRAttendanceAPIView(APIView):
+    """Manual attendance actions; work_date always means the shift start date."""
+
+    def get(self, request):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        rows = HRAttendanceRecord.objects.select_related("employee", "shift").order_by("-work_date", "employee__full_name")
+        work_date = request.query_params.get("work_date")
+        if work_date:
+            try:
+                rows = rows.filter(work_date=date.fromisoformat(work_date))
+            except ValueError:
+                return _hr_error("تاريخ العمل غير صحيح.")
+        employee_id = request.query_params.get("employee_id")
+        if employee_id:
+            rows = rows.filter(employee_id=employee_id)
+        return Response([{
+            "id": row.id, "employee_id": row.employee_id,
+            "employee_no": row.employee.employee_no, "employee_name": row.employee.full_name,
+            "shift_id": row.shift_id, "shift_name": row.shift.name,
+            "work_date": row.work_date.isoformat(),
+            "check_in_at": row.check_in_at.isoformat() if row.check_in_at else None,
+            "check_out_at": row.check_out_at.isoformat() if row.check_out_at else None,
+            "attendance_status": row.attendance_status, "source": row.source,
+            "notes": row.notes or "",
+        } for row in rows[:1000]])
+
+    def post(self, request):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
+        data = request.data
+        action = data.get("action")
+        if action not in {"check_in", "check_out"}:
+            return _hr_error("نوع حركة الحضور غير صحيح.")
+        try:
+            employee_id = int(data.get("employee_id"))
+            shift_id = int(data.get("shift_id"))
+            work_date = date.fromisoformat(str(data.get("work_date", "")))
+            employee = HREmployee.objects.get(pk=employee_id, employment_status="active")
+            shift = HRWorkShift.objects.get(pk=shift_id, is_active=True)
+        except (TypeError, ValueError):
+            return _hr_error("اختر موظفًا ووردية وأدخل تاريخ العمل بصورة صحيحة.")
+        except (HREmployee.DoesNotExist, HRWorkShift.DoesNotExist):
+            return _hr_error("الموظف أو الوردية غير موجودة أو غير نشطة.", 404)
+
+        now = timezone.now()
+        try:
+            if action == "check_in":
+                record, created = HRAttendanceRecord.objects.get_or_create(
+                    employee=employee, shift=shift, work_date=work_date,
+                    defaults={"check_in_at": now, "attendance_status": "present", "source": "manual"},
+                )
+                if not created:
+                    if record.check_in_at:
+                        return _hr_error("تم تسجيل حضور الموظف لهذه الوردية بالفعل.", 409)
+                    record.check_in_at = now
+                    record.attendance_status = "present"
+                    record.save(update_fields=["check_in_at", "attendance_status", "updated_at"])
+            else:
+                record = HRAttendanceRecord.objects.filter(
+                    employee=employee, shift=shift, work_date=work_date
+                ).first()
+                if not record or not record.check_in_at:
+                    return _hr_error("لا يمكن تسجيل الانصراف قبل تسجيل الحضور.", 409)
+                if record.check_out_at:
+                    return _hr_error("تم تسجيل الانصراف لهذه الوردية بالفعل.", 409)
+                record.check_out_at = now
+                record.save(update_fields=["check_out_at", "updated_at"])
+        except IntegrityError:
+            return _hr_error("توجد حركة حضور مسجلة بالفعل لهذا الموظف والوردية والتاريخ.", 409)
+
+        return Response({
+            "id": record.id, "employee_id": record.employee_id, "shift_id": record.shift_id,
+            "work_date": record.work_date.isoformat(),
+            "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None,
+            "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None,
+            "attendance_status": record.attendance_status,
+        }, status=201 if action == "check_in" and record.created_at == record.updated_at else 200)
 
 
 class HRLookupsAPIView(APIView):
