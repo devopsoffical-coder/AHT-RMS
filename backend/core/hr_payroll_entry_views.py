@@ -1,5 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
+from django.db import transaction
+
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -9,11 +11,12 @@ from .models import HRPayrollEntry
 
 
 class HRPayrollEntryAPIView(APIView):
+    @transaction.atomic
     def patch(self, request, entry_id):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
         try:
-            entry = HRPayrollEntry.objects.select_related("period").get(pk=entry_id)
+            entry = HRPayrollEntry.objects.select_for_update().select_related("period").get(pk=entry_id)
         except HRPayrollEntry.DoesNotExist:
             return _hr_error("بند المرتب غير موجود.", 404)
         data = request.data
