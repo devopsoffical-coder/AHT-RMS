@@ -7,7 +7,7 @@ from django.contrib.auth.models import Permission
 from django.utils import timezone as django_timezone
 from rest_framework.test import APITestCase
 
-from .models import HRAuditEvent, HRDepartment, HREmployee, HRWorkShift
+from .models import HRAttendanceRecord, HRAuditEvent, HRDepartment, HREmployee, HRWorkShift
 
 
 class HRFoundationApiTests(APITestCase):
