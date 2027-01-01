@@ -72,7 +72,9 @@ CREATE TABLE hr_attendance_records (
  source varchar(20) NOT NULL DEFAULT 'manual'
    CHECK (source IN ('manual','import','device')),
  notes text,
- reviewed_by_id bigint REFERENCES auth_user(id) ON DELETE RESTRICT,
+ -- Keep reviewer identity as an application-managed reference. A hard FK to auth_user
+ -- prevents Django's test database flush from truncating auth_user between test cases.
+ reviewed_by_id bigint,
  reviewed_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
