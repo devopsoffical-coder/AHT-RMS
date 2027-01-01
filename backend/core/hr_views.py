@@ -301,6 +301,59 @@ class HRLookupsAPIView(APIView):
             } for row in rows])
         return Response([{"id": row.id, "code": row.code, "name": row.name} for row in rows])
 
+    def patch(self, request, kind):
+        if not _hr_access(request):
+            return _hr_error("ليس لديك صلاحية تعديل بيانات الموارد البشرية.", 403)
+        models = {"departments": HRDepartment, "job-titles": HRJobTitle, "shifts": HRWorkShift}
+        model = models.get(kind)
+        if model is None:
+            return _hr_error("نوع البيانات غير صحيح.", 404)
+        try:
+            row = model.objects.select_for_update().get(pk=int(request.data.get("id")))
+        except (TypeError, ValueError):
+            return _hr_error("معرّف السجل غير صحيح.")
+        except model.DoesNotExist:
+            return _hr_error("السجل غير موجود.", 404)
+
+        before = {"code": row.code, "name": row.name, "is_active": row.is_active}
+        data = request.data
+        code = str(data.get("code", row.code)).strip()
+        name = str(data.get("name", row.name)).strip()
+        if not code or not name:
+            return _hr_error("الكود والاسم مطلوبان.")
+        row.code, row.name = code, name
+        if "is_active" in data:
+            if not isinstance(data["is_active"], bool):
+                return _hr_error("حالة التفعيل غير صحيحة.")
+            row.is_active = data["is_active"]
+        if kind == "shifts":
+            from datetime import time
+            try:
+                row.start_time = time.fromisoformat(str(data.get("start_time", row.start_time.strftime("%H:%M"))))
+                row.end_time = time.fromisoformat(str(data.get("end_time", row.end_time.strftime("%H:%M"))))
+                overnight = data.get("ends_next_day", row.ends_next_day)
+                if not isinstance(overnight, bool):
+                    return _hr_error("تحديد امتداد الوردية لليوم التالي غير صحيح.")
+                row.ends_next_day = overnight
+                row.grace_minutes = int(data.get("grace_minutes", row.grace_minutes))
+                if row.grace_minutes < 0 or row.grace_minutes > 360 or (overnight and row.end_time > row.start_time) or (not overnight and row.end_time <= row.start_time):
+                    return _hr_error("راجع توقيت بداية ونهاية الوردية وخيار امتدادها لليوم التالي.")
+            except (ValueError, TypeError):
+                return _hr_error("صيغة الوقت أو فترة السماح غير صحيحة.")
+        try:
+            row.save()
+        except IntegrityError:
+            return _hr_error("الكود مستخدم بالفعل.")
+        after = {"id": row.pk, "code": row.code, "name": row.name, "is_active": row.is_active}
+        if kind == "shifts":
+            after.update({"start_time": row.start_time.strftime("%H:%M"), "end_time": row.end_time.strftime("%H:%M"),
+                          "ends_next_day": row.ends_next_day, "duration_minutes": row.duration_minutes,
+                          "grace_minutes": row.grace_minutes})
+        _hr_audit(request, {"departments": "department", "job-titles": "job_title", "shifts": "shift"}[kind],
+                  row.pk, "updated" if row.is_active else "deactivated", before=before, after=after,
+                  reason=str(data.get("reason", "")).strip() or None)
+        return Response(after)
+
     def post(self, request, kind):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
