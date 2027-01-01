@@ -232,3 +232,35 @@ class HRFoundationApiTests(APITestCase):
             "basic_salary": "5000",
         }, format="json")
         self.assertEqual(created.status_code, 201, created.data)
+
+    def test_hr_read_permissions_are_scoped_to_their_own_areas(self):
+        user = get_user_model().objects.create_user(
+            username=f"hr-area-viewer-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        client = self.client.__class__()
+        client.force_authenticate(user=user)
+        routes = [
+            ("/api/hr/employees/", "view_hremployee"),
+            ("/api/hr/lookups/departments/", "view_hrdepartment"),
+            ("/api/hr/lookups/job-titles/", "view_hrjobtitle"),
+            ("/api/hr/lookups/shifts/", "view_hrworkshift"),
+            ("/api/hr/attendance/", "view_hrattendancerecord"),
+            ("/api/hr/advances/", "view_hradvance"),
+            ("/api/hr/penalties/", "view_hrpenalty"),
+            ("/api/hr/leaves/", "view_hrleaverequest"),
+            ("/api/hr/payroll/periods/", "view_hrpayrollperiod"),
+        ]
+
+        for url, _ in routes:
+            self.assertEqual(client.get(url).status_code, 403, url)
+
+        for url, codename in routes:
+            permission = Permission.objects.get(
+                content_type__app_label="core", codename=codename
+            )
+            user.user_permissions.add(permission)
+            user = get_user_model().objects.get(pk=user.pk)
+            client.force_authenticate(user=user)
+            response = client.get(url)
+            self.assertEqual(response.status_code, 200, f"{url}: {response.status_code}")
