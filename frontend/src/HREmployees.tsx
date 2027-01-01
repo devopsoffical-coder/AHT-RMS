@@ -12,9 +12,9 @@ type Lookup = { id: number; code: string; name: string };
 type Shift = Lookup & { start_time: string; end_time: string; ends_next_day: boolean; duration_minutes: number; grace_minutes: number };
 type Attendance = { id: number; employee_id: number; employee_no: string; employee_name: string; shift_id: number; shift_name: string; work_date: string; check_in_at: string | null; check_out_at: string | null; attendance_status: string; source: string; notes: string };
 
-async function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
-function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", ...init, headers: {
     "Content-Type": "application/json", ...(init?.headers || {}),
   }});
