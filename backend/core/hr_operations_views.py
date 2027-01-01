@@ -154,11 +154,12 @@ class HRPenaltiesAPIView(APIView):
 
 
 class HRPenaltyActionAPIView(APIView):
+    @transaction.atomic
     def post(self, request, penalty_id):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
         try:
-            row = HRPenalty.objects.get(pk=penalty_id)
+            row = HRPenalty.objects.select_for_update().get(pk=penalty_id)
         except HRPenalty.DoesNotExist:
             return _hr_error("الجزاء غير موجود.", 404)
         action = request.data.get("action")
@@ -302,11 +303,12 @@ class HRPayrollPeriodActionAPIView(APIView):
                 "net_salary": str(e.net_salary), "payment_status": e.payment_status, "paid_amount": str(e.paid_amount),
             } for e in entries]})
 
+    @transaction.atomic
     def post(self, request, period_id):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
         try:
-            period = HRPayrollPeriod.objects.get(pk=period_id)
+            period = HRPayrollPeriod.objects.select_for_update().get(pk=period_id)
         except HRPayrollPeriod.DoesNotExist:
             return _hr_error("فترة المرتبات غير موجودة.", 404)
         action = request.data.get("action")
