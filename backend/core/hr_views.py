@@ -282,6 +282,7 @@ class HRLookupsAPIView(APIView):
                           "grace_minutes": grace}
             else:
                 return _hr_error("نوع البيانات غير صحيح.", 404)
+            _hr_audit(request, kind.rstrip("s"), row.pk, "created", after=result)
             return Response(result, status=201)
         except (ValueError, TypeError):
             return _hr_error("صيغة الوقت أو فترة السماح غير صحيحة.")
