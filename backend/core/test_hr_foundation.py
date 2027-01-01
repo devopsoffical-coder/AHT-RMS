@@ -3,6 +3,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from rest_framework.test import APITestCase
 
 from .models import HREmployee, HRWorkShift
@@ -191,3 +192,36 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertFalse(response.data["ends_next_day"])
+
+    def test_hr_employee_permissions_are_separated_for_view_and_create(self):
+        user = get_user_model().objects.create_user(
+            username=f"hr-viewer-{uuid4().hex[:8]}",
+            password="Test-Only-Password-2026!",
+        )
+        client = self.client.__class__()
+        client.force_authenticate(user=user)
+
+        denied = client.get("/api/hr/employees/")
+        self.assertEqual(denied.status_code, 403)
+
+        view_permission = Permission.objects.get(
+            content_type__app_label="core", codename="view_hremployee"
+        )
+        user.user_permissions.add(view_permission)
+        self.assertEqual(client.get("/api/hr/employees/").status_code, 200)
+        self.assertEqual(client.post("/api/hr/employees/", {
+            "full_name": "موظف بصلاحية عرض فقط",
+            "hire_date": "2027-01-01",
+            "basic_salary": "5000",
+        }, format="json").status_code, 403)
+
+        add_permission = Permission.objects.get(
+            content_type__app_label="core", codename="add_hremployee"
+        )
+        user.user_permissions.add(add_permission)
+        created = client.post("/api/hr/employees/", {
+            "full_name": "موظف بصلاحية إضافة",
+            "hire_date": "2027-01-01",
+            "basic_salary": "5000",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
