@@ -1427,6 +1427,12 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [isSuperuser, setIsSuperuser] = useState(false);
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [currentUser, setCurrentUser] = useState<{ username: string; first_name?: string; last_name?: string } | null>(null);
+  const [headerNow, setHeaderNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setHeaderNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
   const checkSession = useCallback(async () => {
     try {
@@ -1441,12 +1447,14 @@ export default function App() {
       }
       const response = await fetch("/api/auth/me/", { credentials: "same-origin" });
       const sessionData = await response.json().catch(() => ({}));
+      setCurrentUser(sessionData.user ? { username: String(sessionData.user.username || ""), first_name: String(sessionData.user.first_name || ""), last_name: String(sessionData.user.last_name || "") } : null);
       setIsSuperuser(Boolean(sessionData.user?.is_superuser));
       setPermissions(Array.isArray(sessionData.user?.permissions) ? sessionData.user.permissions : []);
       setAuthenticated(response.ok);
     } catch {
       setSetupRequired(false);
       setPermissions([]);
+      setCurrentUser(null);
       setIsSuperuser(false);
       setAuthenticated(false);
     }
@@ -1459,11 +1467,16 @@ export default function App() {
   }
   if (setupRequired) return <InitialSetupScreen onComplete={() => { setSetupRequired(false); setIsSuperuser(true); setPermissions([]); setAuthenticated(true); }} />;
   if (!authenticated) return <LoginScreen onLogin={() => { void checkSession(); }} />;
+  const headerUserName = [currentUser?.first_name, currentUser?.last_name].filter(Boolean).join(" ") || currentUser?.username || "مستخدم";
+  const headerDate = new Intl.DateTimeFormat("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(headerNow);
 
   return (
     <>
       <div className="session-bar">
-        <span style={{ fontSize: 13 }}>تم تسجيل الدخول</span>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px 22px", minWidth: 0 }}>
+          <span style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 7 }}><strong>المستخدم:</strong> {headerUserName}</span>
+          <span style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 7 }}><strong>التاريخ:</strong> {headerDate}</span>
+        </div>
         <button onClick={async () => {
           const token = readCsrfToken();
           const response = await fetch("/api/auth/logout/", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": token } });
