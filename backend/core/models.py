@@ -450,8 +450,8 @@ class HRJobTitle(models.Model):
     code = models.CharField(max_length=30, unique=True)
     name = models.CharField(max_length=160)
     is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField()
-    updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         managed = False
@@ -485,8 +485,8 @@ class HREmployee(models.Model):
     contract_end = models.DateField(blank=True, null=True)
     basic_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     notes = models.TextField(blank=True, null=True)
-    created_at = models.DateTimeField()
-    updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         managed = False
@@ -502,8 +502,8 @@ class HRWorkShift(models.Model):
     ends_next_day = models.BooleanField(default=False)
     grace_minutes = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField()
-    updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         managed = False
@@ -536,8 +536,8 @@ class HRAttendanceRecord(models.Model):
     notes = models.TextField(blank=True, null=True)
     reviewed_by_id = models.BigIntegerField(blank=True, null=True)
     reviewed_at = models.DateTimeField(blank=True, null=True)
-    created_at = models.DateTimeField()
-    updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         managed = False
