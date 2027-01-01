@@ -1,5 +1,5 @@
 """Human resources foundation API: employee registry and shift definitions."""
-from datetime import date
+from datetime import date, datetime
 from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -231,6 +231,49 @@ class HRAttendanceAPIView(APIView):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
         data = request.data
         action = data.get("action")
+        if action == "correct":
+            attendance_id = data.get("attendance_id")
+            reason = str(data.get("reason", "")).strip()
+            if not reason:
+                return _hr_error("سبب تصحيح الحضور أو الانصراف مطلوب.")
+            if "check_in_at" not in data and "check_out_at" not in data:
+                return _hr_error("أدخل وقت الحضور أو الانصراف المطلوب تصحيحه.")
+            try:
+                with transaction.atomic():
+                    record = HRAttendanceRecord.objects.select_for_update().get(pk=int(attendance_id))
+                    before = {
+                        "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None,
+                        "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None,
+                    }
+                    for field in ("check_in_at", "check_out_at"):
+                        if field in data:
+                            raw = data[field]
+                            if raw in (None, ""):
+                                setattr(record, field, None)
+                            else:
+                                parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                                if timezone.is_naive(parsed):
+                                    parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+                                setattr(record, field, parsed)
+                    if record.check_in_at and record.check_out_at and record.check_out_at <= record.check_in_at:
+                        return _hr_error("وقت الانصراف يجب أن يكون بعد وقت الحضور.")
+                    if record.check_in_at is None and record.check_out_at is not None:
+                        return _hr_error("لا يمكن تسجيل انصراف دون وقت حضور.")
+                    record.attendance_status = "present" if record.check_in_at or record.check_out_at else "incomplete"
+                    record.reviewed_by_id = request.user.pk
+                    record.reviewed_at = timezone.now()
+                    record.save(update_fields=["check_in_at", "check_out_at", "attendance_status", "reviewed_by_id", "reviewed_at", "updated_at"])
+                    after = {
+                        "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None,
+                        "check_out_at": record.check_out_at.isoformat() if record.check_out_at else None,
+                    }
+                    _hr_audit(request, "attendance", record.pk, "corrected", before=before, after=after, reason=reason)
+                return Response({"id": record.pk, **after, "attendance_status": record.attendance_status})
+            except (TypeError, ValueError):
+                return _hr_error("معرّف السجل أو صيغة التاريخ والوقت غير صحيحة.")
+            except HRAttendanceRecord.DoesNotExist:
+                return _hr_error("سجل الحضور غير موجود.", 404)
+
         if action not in {"check_in", "check_out"}:
             return _hr_error("نوع حركة الحضور غير صحيح.")
         try:
