@@ -100,6 +100,65 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(response.status_code, 409)
 
+    def test_payroll_period_snapshots_active_employee_salary(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف المرتبات", "hire_date": "2026-12-01", "basic_salary": "7500",
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        period = self.client.post("/api/hr/payroll/periods/", {
+            "period_code": f"2027-01-{uuid4().hex[:4]}",
+            "period_start": "2027-01-01", "period_end": "2027-01-31",
+        }, format="json")
+        self.assertEqual(period.status_code, 201, period.data)
+        detail = self.client.get(f"/api/hr/payroll/periods/{period.data['id']}/")
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(len(detail.data["entries"]), 1)
+        self.assertEqual(detail.data["entries"][0]["base_salary"], "7500.00")
+        approved = self.client.post(f"/api/hr/payroll/periods/{period.data['id']}/", {"action": "approve"}, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        posted = self.client.post(f"/api/hr/payroll/periods/{period.data['id']}/", {"action": "post"}, format="json")
+        self.assertEqual(posted.status_code, 200, posted.data)
+        self.assertEqual(posted.data["status"], "posted")
+
+    def test_advance_requires_approval_before_payment_and_tracks_repayment(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف السلفة", "hire_date": "2026-12-01",
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        advance = self.client.post("/api/hr/advances/", {
+            "employee_id": employee.data["id"], "request_date": "2027-01-01",
+            "amount": "3000", "installments": 3, "reason": "ظروف طارئة",
+        }, format="json")
+        self.assertEqual(advance.status_code, 201, advance.data)
+        paid_early = self.client.post(f"/api/hr/advances/{advance.data['id']}/action/", {"action": "pay"}, format="json")
+        self.assertEqual(paid_early.status_code, 409)
+        approved = self.client.post(f"/api/hr/advances/{advance.data['id']}/action/", {"action": "approve"}, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        paid = self.client.post(f"/api/hr/advances/{advance.data['id']}/action/", {"action": "pay"}, format="json")
+        self.assertEqual(paid.status_code, 200, paid.data)
+        repaid = self.client.post(f"/api/hr/advances/{advance.data['id']}/action/", {"action": "repay", "amount": "3000"}, format="json")
+        self.assertEqual(repaid.status_code, 200, repaid.data)
+        self.assertEqual(repaid.data["status"], "closed")
+
+    def test_overlapping_approved_leave_is_rejected(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف الإجازة", "hire_date": "2026-12-01",
+        }, format="json")
+        self.assertEqual(employee.status_code, 201, employee.data)
+        first = self.client.post("/api/hr/leaves/", {
+            "employee_id": employee.data["id"], "leave_type": "annual",
+            "start_date": "2027-01-10", "end_date": "2027-01-15",
+        }, format="json")
+        second = self.client.post("/api/hr/leaves/", {
+            "employee_id": employee.data["id"], "leave_type": "sick",
+            "start_date": "2027-01-12", "end_date": "2027-01-16",
+        }, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertEqual(self.client.post(f"/api/hr/leaves/{first.data['id']}/action/", {"action": "approve"}, format="json").status_code, 200)
+        conflict = self.client.post(f"/api/hr/leaves/{second.data['id']}/action/", {"action": "approve"}, format="json")
+        self.assertEqual(conflict.status_code, 409)
+
     def test_overnight_shift_keeps_explicit_next_day_flag_and_duration(self):
         response = self.client.post("/api/hr/lookups/shifts/", {
             "code": f"N-{uuid4().hex[:8]}",
