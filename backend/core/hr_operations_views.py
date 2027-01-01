@@ -203,8 +203,11 @@ class HRLeavesAPIView(APIView):
             start, end = _date(data.get("start_date")), _date(data.get("end_date"))
             if end < start:
                 raise ValueError
+            paid = data.get("paid", True)
+            if not isinstance(paid, bool):
+                raise ValueError
             row = HRLeaveRequest.objects.create(employee=employee, leave_type=kind, start_date=start,
-                end_date=end, paid=bool(data.get("paid", True)), reason=str(data.get("reason", "")).strip() or None,
+                end_date=end, paid=paid, reason=str(data.get("reason", "")).strip() or None,
                 notes=str(data.get("notes", "")).strip() or None)
             _audit(request, row, "requested", after={"leave_type": kind, "start_date": start.isoformat(), "end_date": end.isoformat()})
             return Response({"id": row.pk, "status": row.status}, status=201)
@@ -215,16 +218,19 @@ class HRLeavesAPIView(APIView):
 
 
 class HRLeaveActionAPIView(APIView):
+    @transaction.atomic
     def post(self, request, leave_id):
         if not _hr_access(request):
             return _hr_error("ليس لديك صلاحية الوصول إلى شؤون الموظفين.", 403)
         try:
-            row = HRLeaveRequest.objects.get(pk=leave_id)
+            row = HRLeaveRequest.objects.select_for_update().get(pk=leave_id)
         except HRLeaveRequest.DoesNotExist:
             return _hr_error("طلب الإجازة غير موجود.", 404)
         action = request.data.get("action")
         if action == "approve" and row.status == "requested":
-            overlapping = HRLeaveRequest.objects.filter(employee=row.employee, status="approved",
+            # Serialize approvals per employee to prevent concurrent overlapping approvals.
+            HREmployee.objects.select_for_update().get(pk=row.employee_id)
+            overlapping = HRLeaveRequest.objects.filter(employee_id=row.employee_id, status="approved",
                 start_date__lte=row.end_date, end_date__gte=row.start_date).exclude(pk=row.pk).exists()
             if overlapping:
                 return _hr_error("توجد إجازة معتمدة متداخلة للموظف.", 409)
@@ -319,3 +325,4 @@ class HRPayrollPeriodActionAPIView(APIView):
         period.save()
         _audit(request, period, action, after={"status": period.status})
         return Response({"id": period.pk, "status": period.status})
+￿￿
