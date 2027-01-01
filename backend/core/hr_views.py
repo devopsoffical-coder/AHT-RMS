@@ -300,8 +300,8 @@ class HRAttendanceAPIView(APIView):
                     defaults={"attendance_status": "absent", "source": "manual", "notes": reason},
                 )
                 if not created:
-                    if record.check_in_at or record.check_out_at or record.attendance_status == "absent":
-                        return _hr_error("يوجد سجل حضور أو غياب مسجل بالفعل لهذه الوردية.", 409)
+                    if record.check_in_at or record.check_out_at or record.attendance_status in {"absent", "leave", "holiday"}:
+                        return _hr_error("يوجد سجل حضور أو غياب أو إجازة أو عطلة مسجل بالفعل لهذه الوردية.", 409)
                     record.attendance_status = "absent"
                     record.notes = reason
                     record.save(update_fields=["attendance_status", "notes", "updated_at"])
@@ -311,6 +311,8 @@ class HRAttendanceAPIView(APIView):
                     defaults={"check_in_at": now, "attendance_status": "present", "source": "manual"},
                 )
                 if not created:
+                    if record.attendance_status in {"absent", "leave", "holiday"}:
+                        return _hr_error("لا يمكن تسجيل الحضور فوق سجل غياب أو إجازة أو عطلة؛ استخدم تصحيح الحضور بسبب موثق.", 409)
                     if record.check_in_at:
                         return _hr_error("تم تسجيل حضور الموظف لهذه الوردية بالفعل.", 409)
                     record.check_in_at = now
