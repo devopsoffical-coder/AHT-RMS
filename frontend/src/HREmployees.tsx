@@ -10,6 +10,7 @@ type Employee = {
 };
 type Lookup = { id: number; code: string; name: string };
 type Shift = Lookup & { start_time: string; end_time: string; ends_next_day: boolean; duration_minutes: number; grace_minutes: number };
+type Attendance = { id: number; employee_id: number; employee_no: string; employee_name: string; shift_id: number; shift_name: string; work_date: string; check_in_at: string | null; check_out_at: string | null; attendance_status: string; source: string; notes: string };
 
 async function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
@@ -31,6 +32,11 @@ export default function HREmployees() {
   const [jobDraft, setJobDraft] = useState({ code: "", name: "" });
   const [shiftDraft, setShiftDraft] = useState({ code: "", name: "", start_time: "08:00", end_time: "16:00", ends_next_day: false, grace_minutes: "10" });
   const [lookupBusy, setLookupBusy] = useState(false);
+  const [attendanceRows, setAttendanceRows] = useState<Attendance[]>([]);
+  const [attendanceDate, setAttendanceDate] = useState(localDate());
+  const [attendanceEmployeeId, setAttendanceEmployeeId] = useState("");
+  const [attendanceShiftId, setAttendanceShiftId] = useState("");
+  const [attendanceBusy, setAttendanceBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,6 +57,16 @@ export default function HREmployees() {
   }, []);
   useEffect(() => { void load().catch(e => setError(e.message)); }, [load]);
   const change = (key: keyof typeof blank, value: string) => setForm(old => ({ ...old, [key]: value }));
+  const loadAttendance = async () => { const rows = await request<Attendance[]>(`/api/hr/attendance/?work_date=${encodeURIComponent(attendanceDate)}`); setAttendanceRows(rows); };
+  const attendanceAction = async (action: "check_in" | "check_out", row?: Attendance) => {
+    const employeeId = row ? String(row.employee_id) : attendanceEmployeeId;
+    const shiftId = row ? String(row.shift_id) : attendanceShiftId;
+    if (!employeeId || !shiftId) { setError("اختر الموظف والوردية أولًا."); return; }
+    setAttendanceBusy(true); setError("");
+    try { await request("/api/hr/attendance/", { method: "POST", body: JSON.stringify({ action, employee_id: Number(employeeId), shift_id: Number(shiftId), work_date: attendanceDate }) }); await loadAttendance(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر تسجيل حركة الحضور."); }
+    finally { setAttendanceBusy(false); }
+  };
   const saveLookup = async (kind: "departments" | "job-titles", draft: { code: string; name: string }, reset: () => void) => {
     setLookupBusy(true); setError("");
     try { await request(`/api/hr/lookups/${kind}/`, { method: "POST", body: JSON.stringify(draft) }); reset(); await load(); }
@@ -118,6 +134,11 @@ export default function HREmployees() {
         </form>
       </div>
       <div className="table-wrap"><table><thead><tr><th>الوردية</th><th>من</th><th>إلى</th><th>المدة</th><th>السماح</th></tr></thead><tbody>{shifts.map(s=><tr key={s.id}><td>{s.name} · {s.code}</td><td>{s.start_time}</td><td>{s.end_time}{s.ends_next_day ? " (اليوم التالي)" : ""}</td><td>{Math.floor(s.duration_minutes/60)} ساعة و{s.duration_minutes%60} دقيقة</td><td>{s.grace_minutes} دقيقة</td></tr>)}{!shifts.length && <tr><td colSpan={5} className="empty">لا توجد ورديات معرفة.</td></tr>}</tbody></table></div>
+    </section>
+    <section style={{marginTop:28}}><div className="panel-head"><div><h3>الحضور والانصراف</h3><p>تاريخ العمل هو تاريخ بداية الوردية، حتى لو تم الانصراف بعد منتصف الليل.</p></div></div>
+      <div className="form-grid"><label>تاريخ العمل<input type="date" value={attendanceDate} onChange={e=>setAttendanceDate(e.target.value)}/></label><label>الموظف<select value={attendanceEmployeeId} onChange={e=>setAttendanceEmployeeId(e.target.value)}><option value="">اختر الموظف</option>{rows.filter(x=>x.employment_status==="active").map(x=><option key={x.id} value={x.id}>{x.employee_no} · {x.full_name}</option>)}</select></label><label>الوردية<select value={attendanceShiftId} onChange={e=>setAttendanceShiftId(e.target.value)}><option value="">اختر الوردية</option>{shifts.map(x=><option key={x.id} value={x.id}>{x.name} ({x.start_time} - {x.end_time}{x.ends_next_day ? " اليوم التالي" : ""})</option>)}</select></label></div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}><button className="primary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_in")}>تسجيل حضور</button><button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out")}>تسجيل انصراف</button><button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void loadAttendance().catch(e=>setError(e.message))}>عرض سجل اليوم</button></div>
+      <div className="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الحضور</th><th>الانصراف</th><th>إجراء</th></tr></thead><tbody>{attendanceRows.map(a=><tr key={a.id}><td>{a.employee_no} · {a.employee_name}</td><td>{a.shift_name}</td><td>{a.check_in_at ? new Date(a.check_in_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_out_at ? new Date(a.check_out_at).toLocaleString("ar-EG") : "—"}</td><td>{a.check_in_at && !a.check_out_at ? <button className="secondary" type="button" disabled={attendanceBusy} onClick={()=>void attendanceAction("check_out",a)}>تسجيل الانصراف</button> : "—"}</td></tr>)}{!attendanceRows.length && <tr><td colSpan={5} className="empty">لم يتم تحميل سجلات لهذا اليوم. اضغط عرض سجل اليوم.</td></tr>}</tbody></table></div>
     </section>
     <div className="panel-head" style={{marginTop:24}}><h3>سجل الموظفين ({filtered.length})</h3><input placeholder="بحث بالاسم أو الكود أو الهاتف" value={query} onChange={e => setQuery(e.target.value)} /></div>
     <div className="table-wrap"><table><thead><tr><th>كود الموظف</th><th>الاسم</th><th>الإدارة / الوظيفة</th><th>تاريخ التعيين</th><th>الحالة</th><th>المرتب الأساسي</th><th>إجراء</th></tr></thead><tbody>
