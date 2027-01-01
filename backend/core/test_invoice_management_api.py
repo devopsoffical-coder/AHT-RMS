@@ -799,7 +799,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
         self.assertEqual(open_invoices.data[0]["outstanding"], "24.99")
         exchange_report = self.client.get(
-            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2026-12-31&branch_id={self.branch.pk}"
+            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2027-01-31&branch_id={self.branch.pk}"
         )
         self.assertEqual(exchange_report.status_code, 200, exchange_report.data)
         self.assertEqual(len(exchange_report.data["rows"]), 1)
@@ -837,7 +837,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(reversed_result.status_code, 200, reversed_result.data)
         self.assertEqual(reversed_result.data["status"], "reversed")
         reversed_report = self.client.get(
-            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2026-12-31&branch_id={self.branch.pk}"
+            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2027-01-31&branch_id={self.branch.pk}"
         )
         self.assertEqual(reversed_report.status_code, 200, reversed_report.data)
         self.assertEqual(reversed_report.data["rows"][0][9], "معكوسة")
@@ -948,7 +948,7 @@ class InvoiceManagementApiTests(APITestCase):
         self.assertEqual(open_invoices.status_code, 200, open_invoices.data)
         self.assertEqual(open_invoices.data[0]["outstanding"], "10.50")
         exchange_report = self.client.get(
-            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2026-12-31&branch_id={self.branch.pk}"
+            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2027-01-31&branch_id={self.branch.pk}"
         )
         self.assertEqual(exchange_report.status_code, 200, exchange_report.data)
         self.assertEqual(len(exchange_report.data["rows"]), 1)
@@ -969,7 +969,7 @@ class InvoiceManagementApiTests(APITestCase):
         )
         self.assertEqual(reversed_result.status_code, 200, reversed_result.data)
         reversed_report = self.client.get(
-            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2026-12-31&branch_id={self.branch.pk}"
+            f"/api/reports/returns/detailed/?mode=invoice-exchange&date_from=2026-12-01&date_to=2027-01-31&branch_id={self.branch.pk}"
         )
         self.assertEqual(reversed_report.status_code, 200, reversed_report.data)
         self.assertEqual(reversed_report.data["rows"][0][9], "معكوسة")
