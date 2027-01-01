@@ -46,6 +46,7 @@ urlpatterns = [
     path("invoice-exchanges/", InvoiceExchangeAPIView.as_view(), name="invoice-exchanges"),
     path("invoice-exchanges/<int:exchange_id>/reverse/", InvoiceExchangeAPIView.as_view(), name="invoice-exchange-reverse"),
     path("consumption-policies/", ConsumptionPolicyAPIView.as_view(), name="consumption-policies"),
+    path("consumption-policies/<int:policy_id>/", ConsumptionPolicyAPIView.as_view(), name="consumption-policy-detail"),
     path("returns/", ReturnListCreateAPIView.as_view(), name="return-list-create"),
     path("returns/<int:return_id>/", ReturnDetailAPIView.as_view(), name="return-detail"),
     path("returns/<int:return_id>/<str:action>/", ReturnActionAPIView.as_view(), name="return-action"),
