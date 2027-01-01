@@ -68,6 +68,8 @@ class RMSRolePermission(BasePermission):
         elif path.startswith("/api/consumption-policies/"):
             if method == "GET":
                 required = "core.view_itemconsumptionrule"
+            elif method == "DELETE":
+                required = "core.delete_itemconsumptionrule"
             else:
                 return user.has_perm("core.add_itemconsumptionrule") or user.has_perm("core.change_itemconsumptionrule")
         elif path.startswith("/api/stock/"):
