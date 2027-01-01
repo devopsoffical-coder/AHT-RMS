@@ -104,3 +104,13 @@ CREATE TABLE hr_audit_events (
 );
 CREATE INDEX ix_hr_audit_entity ON hr_audit_events(entity_type, entity_id, created_at DESC);
 CREATE INDEX ix_hr_audit_created_at ON hr_audit_events(created_at DESC);
+
+-- Audit history is append-only; corrections must be recorded as new events.
+CREATE OR REPLACE FUNCTION prevent_hr_audit_mutation() RETURNS trigger AS $$
+BEGIN
+ RAISE EXCEPTION 'HR audit events are immutable';
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_hr_audit_immutable
+ BEFORE UPDATE OR DELETE ON hr_audit_events
+ FOR EACH ROW EXECUTE FUNCTION prevent_hr_audit_mutation();
