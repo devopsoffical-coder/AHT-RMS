@@ -315,3 +315,43 @@ class HRFoundationApiTests(APITestCase):
         }, format="json")
         self.assertEqual(invalid.status_code, 400)
         self.assertEqual(HRWorkShift.objects.get(pk=shift.data["id"]).start_time.strftime("%H:%M"), "08:00")
+
+    def test_attendance_correction_requires_reason_and_writes_audit(self):
+        employee = self.client.post("/api/hr/employees/", {
+            "full_name": "موظف تصحيح حضور", "hire_date": "2026-12-01",
+        }, format="json")
+        shift = self.client.post("/api/hr/lookups/shifts/", {
+            "code": f"COR-{uuid4().hex[:8]}", "name": "وردية تصحيح",
+            "start_time": "08:00", "end_time": "16:00", "ends_next_day": False,
+        }, format="json")
+        attendance = self.client.post("/api/hr/attendance/", {
+            "employee_id": employee.data["id"], "shift_id": shift.data["id"],
+            "work_date": "2027-01-01", "action": "check_in",
+        }, format="json")
+        self.assertEqual(attendance.status_code, 201, attendance.data)
+
+        denied = self.client.post("/api/hr/attendance/", {
+            "action": "correct", "attendance_id": attendance.data["id"],
+            "check_in_at": "2027-01-01T08:10:00+02:00",
+        }, format="json")
+        self.assertEqual(denied.status_code, 400)
+
+        corrected = self.client.post("/api/hr/attendance/", {
+            "action": "correct", "attendance_id": attendance.data["id"],
+            "check_in_at": "2027-01-01T08:10:00+02:00",
+            "check_out_at": "2027-01-01T16:05:00+02:00",
+            "reason": "تصحيح بناء على سجل البصمة",
+        }, format="json")
+        self.assertEqual(corrected.status_code, 200, corrected.data)
+        self.assertTrue(HRAuditEvent.objects.filter(
+            entity_type="attendance", entity_id=attendance.data["id"],
+            action="corrected", reason="تصحيح بناء على سجل البصمة",
+        ).exists())
+
+        invalid = self.client.post("/api/hr/attendance/", {
+            "action": "correct", "attendance_id": attendance.data["id"],
+            "check_in_at": "2027-01-01T17:00:00+02:00",
+            "check_out_at": "2027-01-01T16:00:00+02:00",
+            "reason": "اختبار ترتيب الأوقات",
+        }, format="json")
+        self.assertEqual(invalid.status_code, 400)
